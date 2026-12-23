@@ -19,9 +19,13 @@ use crate::theme::{Theme, with_alpha};
 use crate::ui::widgets::icon;
 
 /// Height of an action or submenu row.
-pub const ROW_H: f32 = 32.0;
+pub fn row_h() -> f32 {
+    crate::theme::room(32.0, 26.0)
+}
 const SEP_H: f32 = 9.0;
-const HEADER_H: f32 = 28.0;
+fn header_h() -> f32 {
+    crate::theme::room(28.0, 24.0)
+}
 /// Panel padding (inside the 1 px border).
 const PAD: f32 = 4.0;
 /// Minimum distance between a panel and the window edge.
@@ -155,9 +159,9 @@ impl MenuItem {
 
     fn height(&self) -> f32 {
         match self {
-            MenuItem::Action(_) | MenuItem::Submenu { .. } => ROW_H,
+            MenuItem::Action(_) | MenuItem::Submenu { .. } => row_h(),
             MenuItem::Separator => SEP_H,
-            MenuItem::Header(_) => HEADER_H,
+            MenuItem::Header(_) => header_h(),
             MenuItem::Columns(cols) => cols.iter().map(|c| content_height(c)).fold(0.0, f32::max),
         }
     }
@@ -302,7 +306,7 @@ pub fn render<V: 'static, K: PartialEq + 'static>(
     loop {
         let w = panel_width(level_items);
         let full_h = content_height(level_items) + 2.0 * PAD + 2.0;
-        let max_h = (vh - 2.0 * MARGIN).max(ROW_H + 2.0 * PAD + 2.0);
+        let max_h = (vh - 2.0 * MARGIN).max(row_h() + 2.0 * PAD + 2.0);
         let h = full_h.min(max_h);
         let (left, top) = match parent {
             None => match state.anchor {
@@ -392,7 +396,7 @@ fn render_item<V: 'static, K: PartialEq + 'static>(
     match it {
         MenuItem::Separator => div().h(px(SEP_H)).flex_none().flex().items_center().px_1().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))).into_any_element(),
         MenuItem::Header(label) => div()
-            .h(px(HEADER_H))
+            .h(px(header_h()))
             .flex_none()
             .flex()
             .items_center()
@@ -482,7 +486,7 @@ fn row_base(id: ElementId, t: &Theme) -> gpui::Stateful<gpui::Div> {
     let hover = t.surface_hover;
     div()
         .id(id)
-        .h(px(ROW_H))
+        .h(px(row_h()))
         .flex_none()
         .flex()
         .items_center()

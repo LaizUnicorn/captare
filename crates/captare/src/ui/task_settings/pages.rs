@@ -135,7 +135,7 @@ impl TaskWindow {
     pub(super) fn page_cards(&mut self, page: TaskPage, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
         match page {
             TaskPage::Task => self.hotkey_page(t, window, cx),
-            TaskPage::AfterCapture => self.after_capture(c, t),
+            TaskPage::AfterCapture => self.after_capture(c, t, window, cx),
             TaskPage::AfterUpload => self.after_upload(c, t, window, cx),
             TaskPage::Destinations => self.destinations(c, t, cx),
             TaskPage::Files => self.files(c, t, window, cx),
@@ -203,7 +203,7 @@ impl TaskWindow {
         ]
     }
 
-    fn after_capture(&mut self, c: &Config, t: &Theme) -> Vec<Rows> {
+    fn after_capture(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
         let no_action = !c.actions.iter().any(|a| a.enabled);
         let mut list = card(Some(tr("After Capture")), t).child(div().pb_1().child(muted(tr("What happens after each capture, in order."), t)));
         for &task in AfterCaptureTask::all() {
@@ -213,7 +213,96 @@ impl TaskWindow {
                 list = list.child(div().pb_2().text_xs().text_color(t.warning).child(tr("No custom action is turned on. Add one on the Actions page.")));
             }
         }
-        vec![list]
+        let mut cards = vec![list];
+        if self.defaults() {
+            cards.push(self.quick_tasks(c, t, window, cx));
+            cards.push(self.printing(c, t, window, cx));
+        }
+        cards
+    }
+
+    /// The choices of the Quick Task menu.
+    fn quick_tasks(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
+        use TaskGroup::AfterCapture as G;
+        let n = c.quick_task_presets.len();
+        let mut d = card(Some(tr("Quick Tasks")), t).child(div().pb_1().child(muted(tr("The choices offered after a capture when \"Show Quick Task Menu\" is on."), t)));
+        for (i, p) in c.quick_task_presets.iter().enumerate() {
+            let set_name = move |c: &mut Config, v| {
+                if let Some(p) = c.quick_task_presets.get_mut(i) {
+                    p.name = v;
+                }
+            };
+            let name = self.text(&format!("qt-name-{i}"), p.name.clone(), tr("Name"), G, set_name, window, cx);
+            let does = p.tasks.iter().map(|x| tr(x.label())).collect::<Vec<_>>().join(" · ");
+            let pick = self.pick(Pick::Quick(i), if does.is_empty() { tr("Nothing").to_string() } else { does.clone() }, t, cx).w_full().max_w_full();
+            let step = |ic: &'static str, tip: &'static str, what: &str, to: Option<usize>| {
+                let target = self.target.clone();
+                icon_button(ic, tip, t).id(ElementId::Name(format!("ts-qt-{what}-{i}").into())).when(to.is_none(), |b| b.opacity(0.3)).when_some(to, |b, to| {
+                    b.on_click(move |_, _, cx| {
+                        target.edit(G, |c| if i.max(to) < c.quick_task_presets.len() { c.quick_task_presets.swap(i, to) }, cx)
+                    })
+                })
+            };
+            let target = self.target.clone();
+            let remove = move |c: &mut Config| {
+                if i < c.quick_task_presets.len() {
+                    c.quick_task_presets.remove(i);
+                }
+            };
+            let line = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .py_1()
+                .child(div().w(px(180.0)).flex_none().child(name))
+                .child(div().flex_1().min_w_0().child(pick))
+                .child(step("chevron-up", tr("Move Up"), "up", i.checked_sub(1)))
+                .child(step("chevron-down", tr("Move Down"), "down", Some(i + 1).filter(|to| *to < n)))
+                .child(icon_button("trash", tr("Remove"), t).id(ElementId::Name(format!("ts-qt-del-{i}").into())).on_click(move |_, _, cx| target.edit(G, remove, cx)));
+            d = d.child(block(format!("{} {does}", p.name), line));
+        }
+        let (add, back) = (self.target.clone(), self.target.clone());
+        let new = |c: &mut Config| c.quick_task_presets.push(captare_core::config::QuickTaskPreset { name: tr("New Quick Task").into(), tasks: vec![captare_core::AfterCaptureTask::SaveImageToFile] });
+        d.child(block(
+            format!("{} {}", tr("Add Quick Task"), tr("Reset")),
+            div()
+                .pt_1()
+                .flex()
+                .gap_2()
+                .when(n < 20, |d| d.child(button("ts-qt-add", tr("Add Quick Task"), ButtonKind::Normal, t).on_click(move |_, _, cx| add.edit(G, new, cx))))
+                .when(c.quick_task_presets != captare_core::config::QuickTaskPreset::defaults(), |d| {
+                    d.child(button("ts-qt-reset", tr("Reset"), ButtonKind::Ghost, t).on_click(move |_, _, cx| back.edit(G, |c| c.quick_task_presets = captare_core::config::QuickTaskPreset::defaults(), cx)))
+                }),
+        ))
+    }
+
+    /// How "Send Image to Printer" and the editor's Print lay out the page.
+    fn printing(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
+        use TaskGroup::AfterCapture as G;
+        let p = &c.print;
+        let own = fold("ts-print", p.own_layout, window, cx);
+        card(Some(tr("Printing")), t)
+            .child(row(
+                tr("Choose the Page Layout Here"),
+                Some(if cfg!(windows) { tr("Print with the options below. Off: Windows' own print window lays the page out") } else { tr("Print with the options below. Off: the printing system lays the page out") }),
+                self.toggle("print-own", p.own_layout, G, |c| c.print.own_layout = !c.print.own_layout, t),
+                t,
+            ))
+            .group(own, true, |d| {
+                d.when(cfg!(windows), |d| {
+                    d.child(row(tr("Ask for the Printer"), Some(tr("Off: prints on the default printer right away")), self.toggle("print-ask", p.ask, G, |c| c.print.ask = !c.print.ask, t), t))
+                })
+                .child(row(
+                    tr("Margins"),
+                    None,
+                    self.step("print-margin", trf!("{n} mm", n = p.margin_mm), 70.0, G, |c, dir, shift| c.print.margin_mm = (c.print.margin_mm + dir as f32 * if shift { 5.0 } else { 1.0 }).clamp(0.0, 100.0), t, cx),
+                    t,
+                ))
+                .child(row(tr("Rotate to Fit the Page"), Some(tr("Wide pictures are turned sideways on upright paper")), self.toggle("print-rotate", p.rotate, G, |c| c.print.rotate = !c.print.rotate, t), t))
+                .child(row(tr("Shrink to Fit the Page"), Some(tr("Off: large pictures keep their size and are cut at the edge")), self.toggle("print-shrink", p.shrink, G, |c| c.print.shrink = !c.print.shrink, t), t))
+                .child(row(tr("Enlarge to Fill the Page"), None, self.toggle("print-enlarge", p.enlarge, G, |c| c.print.enlarge = !c.print.enlarge, t), t))
+                .child(row(tr("Center on the Page"), None, self.toggle("print-center", p.center, G, |c| c.print.center = !c.print.center, t), t))
+            })
     }
 
     fn after_upload(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
@@ -328,6 +417,18 @@ impl TaskWindow {
             default: captare_core::paths::default_screenshots_dir,
         };
         let dir = self.folder(dir, t, window, cx);
+        let second = self.defaults().then(|| {
+            let f = Folder {
+                key: "dir2",
+                title: tr("Second Folder"),
+                current: c.output.second_dir.display().to_string(),
+                placeholder: tr("Captare's own folder"),
+                group: G,
+                set: |c, d| c.output.second_dir = d,
+                default: Default::default,
+            };
+            self.folder(f, t, window, cx)
+        });
         let sub = self.text("sub", c.task.subfolder_template.clone(), "%y-%mo", G, |c, v| c.task.subfolder_template = v, window, cx);
         let name = self.text("fname", c.task.filename_template.clone(), captare_core::task::DEFAULT_FILENAME_TEMPLATE, G, |c, v| c.task.filename_template = v, window, cx);
         let next = c.output.auto_increment + 1;
@@ -344,6 +445,7 @@ impl TaskWindow {
         };
         vec![card(Some(tr("File Naming")), t)
             .child(row(tr("Folder"), None, dir, t))
+            .children(second.map(|s| row(tr("Second Folder"), Some(tr("Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected")), s, t)))
             .child(row(
                 tr("Organize Folders"),
                 Some(tr("Group screenshots into a folder per month, per week inside each month, or per year")),

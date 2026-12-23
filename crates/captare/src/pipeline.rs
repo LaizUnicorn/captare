@@ -1404,6 +1404,11 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     entry.size = Some(enc.bytes.len() as u64);
     let entry_id = record_history(&entry, Some(image.clone()), cx).await;
     entry.id = entry_id.unwrap_or(0);
+    // (The Recognize Text task keeps what it finds too.)
+    if entry.id > 0 && config.history.read_text && !has(T::PerformOcr) {
+        let (image, file, ocr) = (image.clone(), entry.file_path.clone(), config.ocr.clone());
+        cx.update(|cx| crate::ui::reading::later(entry.id, image, file, ocr, cx));
+    }
 
     // Saved nowhere, not even in Captare's own folder: kept for the alert's Try Again.
     if saved.is_none()
@@ -1468,9 +1473,10 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         if has(T::SendImageToPrinter) {
             let p2 = p.clone();
             let deleted_soon = temporary || has(T::DeleteFileAfterUpload);
-            let print = move || if deleted_soon { crate::ui::task_windows::print_before_delete(&p2) } else { crate::ui::task_windows::print_file(&p2) };
-            match cx.background_spawn(async move { print() }).await {
-                Ok(()) => {
+            let how = cx.update(|cx| AppState::config(cx).print.clone());
+            match cx.background_spawn(async move { crate::ui::task_windows::print_picture(&p2, &how, deleted_soon) }).await {
+                Ok(false) => log::info!("{t}not printed: cancelled"),
+                Ok(true) => {
                     log::info!("{t}sent to the printer");
                     cx.update(|cx| notify_text_for(&task, tr("Sent to printer"), p.display().to_string(), cx))
                 }
@@ -1670,11 +1676,11 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
 /// fails (shown to the user). Returns the file and what went wrong.
 async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str, bytes: &Arc<Vec<u8>>, config: &Config, cx: &mut AsyncApp) -> (Option<PathBuf>, Option<String>) {
     let t = trail::current();
-    let (task, ctx, bytes, dir) = (task.clone(), ctx.clone(), bytes.clone(), config.output.screenshots_dir.clone());
+    let (task, ctx, bytes, dir, spare) = (task.clone(), ctx.clone(), bytes.clone(), config.output.screenshots_dir.clone(), config.output.spare_dirs());
     let (hist, integrity) = (cx.update(|cx| AppState::get(cx).history.clone()), config.integrity.clone());
     let (saved, failed) = cx
         .background_spawn(t.follow(async move {
-            let r = headless::save_image(&task, &ctx, ext, &bytes, &dir, &paths::data_dir().join("captures"));
+            let r = headless::save_image(&task, &ctx, ext, &bytes, &dir, &spare);
             if let Some(p) = &r.0 {
                 crate::integrity::record_bytes(&hist, &integrity, p, &bytes);
             }
@@ -1768,6 +1774,7 @@ pub fn retry_save(id: u64, save_as: bool, cx: &mut App) {
         return notify_text(tr("Not available any more"), tr("The screenshot was saved already, or Captare was restarted."), cx);
     };
     let t = trail::current();
+    let spare = AppState::config(cx).output.spare_dirs();
     cx.spawn(async move |cx| {
         let u2 = u.clone();
         let r: anyhow::Result<Option<PathBuf>> = cx
@@ -1781,7 +1788,7 @@ pub fn retry_save(id: u64, save_as: bool, cx: &mut App) {
                     fsutil::atomic_write(&p, &u2.bytes, 0o644)?;
                     return Ok(Some(p));
                 }
-                match headless::save_image(&u2.task, &u2.ctx, u2.ext, &u2.bytes, &u2.dir, &paths::data_dir().join("captures")) {
+                match headless::save_image(&u2.task, &u2.ctx, u2.ext, &u2.bytes, &u2.dir, &spare) {
                     (Some(p), _) => Ok(Some(p)),
                     (None, Some(e)) => Err(e),
                     (None, None) => Err(anyhow!("nothing was written")),
@@ -1885,11 +1892,8 @@ async fn run_actions(config: &Config, path: &Path, cx: &mut AsyncApp) {
 /// history entry's (now dangling) file path.
 async fn delete_after_upload(files: &[PathBuf], entry_id: i64, cx: &mut AsyncApp) {
     let files = files.to_vec();
-    let failed: Vec<String> = cx
-        .background_spawn(async move {
-            files.iter().filter_map(|p| std::fs::remove_file(p).err().filter(|e| e.kind() != std::io::ErrorKind::NotFound).map(|e| format!("{}: {e}", p.display()))).collect()
-        })
-        .await;
+    let to_trash = cx.update(|cx| AppState::config(cx).general.delete_to_trash);
+    let failed = cx.background_spawn(async move { crate::deleting::delete_all(&files, to_trash) }).await;
     cx.update(|cx| {
         if !failed.is_empty() {
             error(tr("Deleting the file after upload failed"), &anyhow!(failed.join("\n")), cx);
@@ -2270,7 +2274,7 @@ pub async fn shorten(url: String, task: &TaskSettings, cx: &mut AsyncApp) -> any
 }
 
 /// Keep the text recognized in a capture with its History entry, so a search finds it.
-async fn keep_recognized_text(id: i64, text: String, cx: &mut AsyncApp) {
+pub(crate) async fn keep_recognized_text(id: i64, text: String, cx: &mut AsyncApp) {
     let t = trail::current();
     let history = cx.update(|cx| AppState::get(cx).history.clone());
     let kept = cx

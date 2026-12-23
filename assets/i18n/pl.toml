@@ -1611,7 +1611,7 @@
 "Delete File from Disk (Shift+Delete)" = "Usuń plik z dysku (Shift+Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "Usunąć plik z dysku? Tej operacji nie można cofnąć."
+"Delete the file from disk?" = "Usunąć plik z dysku?"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "Usuń plik"
@@ -7305,8 +7305,6 @@
 "Delete Files" = "Usuń pliki"
 "Ctrl+click adds or removes an item, Shift+click selects a range, Ctrl+A selects all." = "Ctrl+klik dodaje lub usuwa element, Shift+klik zaznacza zakres, Ctrl+A zaznacza wszystko."
 "{n} item selected" = { one = "Zaznaczono {n} element", few = "Zaznaczono {n} elementy", many = "Zaznaczono {n} elementów" }
-"Delete {n} file from disk? This cannot be undone." = { one = "Usunąć {n} plik z dysku? Tej operacji nie można cofnąć.", few = "Usunąć {n} pliki z dysku? Tej operacji nie można cofnąć.", many = "Usunąć {n} plików z dysku? Tej operacji nie można cofnąć." }
-
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Sidebar Logo" = "Logo na pasku bocznym"
 "Show the Captare logo and name above the Home tab" = "Pokazuj logo i nazwę Captare nad kartą Start"
@@ -7734,3 +7732,111 @@
 "The folder can't be shown" = "Nie można pokazać folderu"
 "No Uploader Is Turned On" = "Żadna usługa przesyłania nie jest włączona"
 "Choose one under Destinations." = "Wybierz jedną w Miejscach docelowych."
+
+"The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "Kosz nie może go przyjąć (dysk sieciowy lub bardzo duży plik), więc nie został usunięty. Aby usuwać takie pliki na stałe, wyłącz „Przenoś usunięte pliki do Kosza” w ustawieniach."
+
+"The trash can't take it, so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Trash in Settings." = "Kosz nie może go przyjąć, więc nie został usunięty. Aby usuwać takie pliki na stałe, wyłącz „Przenoś usunięte pliki do kosza” w ustawieniach."
+
+"You can restore it from the Recycle Bin." = "Można go przywrócić z Kosza."
+
+"You can restore it from the trash." = "Można go przywrócić z kosza."
+
+"Accent Color" = "Kolor akcentu"
+
+"The color of switches, buttons and selections. Automatic follows your desktop" = "Kolor przełączników, przycisków i zaznaczeń. Automatycznie: zgodnie z pulpitem"
+
+"Compact Mode" = "Tryb kompaktowy"
+
+"Less space between settings, menu entries and pages, so more fits on the screen" = "Mniej odstępów między ustawieniami, pozycjami menu i stronami, aby więcej zmieściło się na ekranie"
+
+"Remember Window Size" = "Zapamiętuj rozmiar okien"
+
+"Windows open at the size they were left at" = "Okna otwierają się w ostatnim rozmiarze"
+
+"Remember Window Position" = "Zapamiętuj położenie okien"
+
+"Windows open where they were left" = "Okna otwierają się tam, gdzie były ostatnio"
+
+"Progress on the Taskbar" = "Postęp na pasku zadań"
+
+"Show how far uploads are on Captare's taskbar button" = "Pokazuje postęp przesyłania na przycisku Captare na pasku zadań"
+
+"Pause Shortcuts During Full Screen" = "Wstrzymaj skróty na pełnym ekranie"
+
+"Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording" = "Skróty nic nie robią, gdy gra, film lub prezentacja zajmuje cały ekran, z wyjątkiem nagrywania"
+
+"Search Text in Screenshots" = "Wyszukiwanie tekstu na zrzutach"
+
+"Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture" = "Odczytuje na tym komputerze tekst z każdego nowego zrzutu, aby wyszukiwanie w historii go znajdowało. Po każdym zrzucie zużywa trochę mocy procesora"
+
+"No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "Brak rozpoznawania tekstu. Zainstaluj Tesseract albo język z rozpoznawaniem tekstu w Windows."
+
+"Move Deleted Files to the Recycle Bin" = "Przenoś usunięte pliki do Kosza"
+
+"Move Deleted Files to the Trash" = "Przenoś usunięte pliki do kosza"
+
+"Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good" = "Pliki usunięte ze strony głównej i historii lub po przesłaniu można przywrócić. Wyłączone: są usuwane na stałe"
+
+"Progress on the Tray Icon" = "Postęp na ikonie w zasobniku"
+
+"Show how far uploads are as a small bar on the icon" = "Pokazuje postęp przesyłania jako mały pasek na ikonie"
+
+"Reset Settings" = "Zresetuj ustawienia"
+
+"Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first" = "Wszystkie ustawienia i skróty wracają do wartości domyślnych. Pliki, historia, konta i foldery zostają, a obecne ustawienia są najpierw zapisywane w pliku"
+
+"Put every setting and hotkey back to its default?" = "Przywrócić wszystkie ustawienia i skróty do wartości domyślnych?"
+
+"The settings used now are saved in a file first; Import Settings brings them back." = "Obecne ustawienia są najpierw zapisywane w pliku; „Importuj ustawienia” je przywraca."
+
+"These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups." = "Zostają: pliki, historia, konta i miejsca docelowe, foldery, zestawy efektów, własne akcje, formaty kopiowania, obserwowane foldery, archiwa i kopie zapasowe."
+
+"Settings reset" = "Ustawienia zresetowane"
+
+"The earlier settings are in {path}" = "Poprzednie ustawienia są w {path}"
+
+"The settings were not reset" = "Ustawienia nie zostały zresetowane"
+
+"Printing" = "Drukowanie"
+
+"Margins" = "Marginesy"
+
+"Rotate to Fit the Page" = "Obróć, aby dopasować do strony"
+
+"Shrink to Fit the Page" = "Zmniejsz, aby zmieścić na stronie"
+
+"Enlarge to Fill the Page" = "Powiększ, aby wypełnić stronę"
+
+"Center on the Page" = "Wyśrodkuj na stronie"
+
+"Second Folder" = "Drugi folder"
+
+"The choices offered after a capture when \"Show Quick Task Menu\" is on." = "Opcje proponowane po zrzucie, gdy włączone jest „Pokaż menu szybkich zadań”."
+
+"Nothing" = "Nic"
+
+"New Quick Task" = "Nowe szybkie zadanie"
+
+"Add Quick Task" = "Dodaj szybkie zadanie"
+
+"Choose the Page Layout Here" = "Wybierz układ strony tutaj"
+
+"Print with the options below. Off: Windows' own print window lays the page out" = "Drukuje z opcjami poniżej. Wyłączone: układ ustala okno drukowania Windows"
+
+"Print with the options below. Off: the printing system lays the page out" = "Drukuje z opcjami poniżej. Wyłączone: układ ustala system drukowania"
+
+"Ask for the Printer" = "Pytaj o drukarkę"
+
+"Off: prints on the default printer right away" = "Wyłączone: drukuje od razu na drukarce domyślnej"
+
+"{n} mm" = "{n} mm"
+
+"Wide pictures are turned sideways on upright paper" = "Szerokie obrazy są obracane na papierze w pionie"
+
+"Off: large pictures keep their size and are cut at the edge" = "Wyłączone: duże obrazy zachowują rozmiar i są przycinane na krawędzi"
+
+"Captare's own folder" = "Własny folder Captare"
+
+"Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "Zrzuty i nagrania trafiają tutaj, gdy w pierwszym folderze nie można zapisywać, na przykład gdy dysk nie jest podłączony"
+
+"Edit Quick Tasks…" = "Edytuj szybkie zadania…"

@@ -1627,7 +1627,7 @@
 "Delete File from Disk (Shift+Delete)" = "Удалить файл с диска (Shift+Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "Удалить файл с диска? Это действие нельзя отменить."
+"Delete the file from disk?" = "Удалить файл с диска?"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "Удалить файл"
@@ -7321,8 +7321,6 @@
 "Delete Files" = "Удалить файлы"
 "Ctrl+click adds or removes an item, Shift+click selects a range, Ctrl+A selects all." = "Ctrl+щелчок добавляет или убирает элемент, Shift+щелчок выделяет диапазон, Ctrl+A выделяет всё."
 "{n} item selected" = { one = "Выбран {n} элемент", few = "Выбрано {n} элемента", many = "Выбрано {n} элементов" }
-"Delete {n} file from disk? This cannot be undone." = { one = "Удалить {n} файл с диска? Это действие нельзя отменить.", few = "Удалить {n} файла с диска? Это действие нельзя отменить.", many = "Удалить {n} файлов с диска? Это действие нельзя отменить." }
-
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Sidebar Logo" = "Логотип на боковой панели"
 "Show the Captare logo and name above the Home tab" = "Показывать логотип и название Captare над вкладкой «Главная»"
@@ -7750,3 +7748,111 @@
 "The folder can't be shown" = "Не удаётся показать папку"
 "No Uploader Is Turned On" = "Ни один загрузчик не включён"
 "Choose one under Destinations." = "Выберите его в разделе «Назначения»."
+
+"The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "Корзина не может его принять (сетевой диск или очень большой файл), поэтому он не удалён. Чтобы удалять такие файлы навсегда, выключите «Перемещать удалённые файлы в Корзину» в настройках."
+
+"The trash can't take it, so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Trash in Settings." = "Корзина не может его принять, поэтому он не удалён. Чтобы удалять такие файлы навсегда, выключите «Перемещать удалённые файлы в корзину» в настройках."
+
+"You can restore it from the Recycle Bin." = "Его можно восстановить из Корзины."
+
+"You can restore it from the trash." = "Его можно восстановить из корзины."
+
+"Accent Color" = "Цвет акцента"
+
+"The color of switches, buttons and selections. Automatic follows your desktop" = "Цвет переключателей, кнопок и выделения. «Автоматически» следует рабочему столу"
+
+"Compact Mode" = "Компактный режим"
+
+"Less space between settings, menu entries and pages, so more fits on the screen" = "Меньше места между настройками, пунктами меню и страницами, чтобы на экране помещалось больше"
+
+"Remember Window Size" = "Запоминать размер окон"
+
+"Windows open at the size they were left at" = "Окна открываются в последнем размере"
+
+"Remember Window Position" = "Запоминать положение окон"
+
+"Windows open where they were left" = "Окна открываются там, где были"
+
+"Progress on the Taskbar" = "Ход загрузки на панели задач"
+
+"Show how far uploads are on Captare's taskbar button" = "Показывает ход загрузок на кнопке Captare на панели задач"
+
+"Pause Shortcuts During Full Screen" = "Приостанавливать горячие клавиши в полноэкранном режиме"
+
+"Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording" = "Горячие клавиши не действуют, пока игра, видео или презентация занимает весь экран, кроме времени записи"
+
+"Search Text in Screenshots" = "Поиск текста на снимках"
+
+"Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture" = "Читает текст каждого нового снимка на этом компьютере, чтобы поиск в истории его находил. После каждого снимка немного нагружает процессор"
+
+"No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "Распознавание текста недоступно. Установите Tesseract или язык с распознаванием текста в Windows."
+
+"Move Deleted Files to the Recycle Bin" = "Перемещать удалённые файлы в Корзину"
+
+"Move Deleted Files to the Trash" = "Перемещать удалённые файлы в корзину"
+
+"Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good" = "Файлы, удалённые на главной странице, в истории или после загрузки, можно восстановить. Выключено: удаляются навсегда"
+
+"Progress on the Tray Icon" = "Ход загрузки на значке в трее"
+
+"Show how far uploads are as a small bar on the icon" = "Показывает ход загрузок маленькой полоской на значке"
+
+"Reset Settings" = "Сбросить настройки"
+
+"Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first" = "Все настройки и горячие клавиши вернутся к значениям по умолчанию. Файлы, история, учётные записи и папки останутся, а текущие настройки сначала сохранятся в файл"
+
+"Put every setting and hotkey back to its default?" = "Вернуть все настройки и горячие клавиши к значениям по умолчанию?"
+
+"The settings used now are saved in a file first; Import Settings brings them back." = "Текущие настройки сначала сохраняются в файл; «Импорт настроек» вернёт их."
+
+"These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups." = "Останутся: файлы, история, учётные записи и места загрузки, папки, наборы эффектов, свои действия, форматы копирования, отслеживаемые папки, архивы и резервные копии."
+
+"Settings reset" = "Настройки сброшены"
+
+"The earlier settings are in {path}" = "Прежние настройки находятся в {path}"
+
+"The settings were not reset" = "Настройки не сброшены"
+
+"Printing" = "Печать"
+
+"Margins" = "Поля"
+
+"Rotate to Fit the Page" = "Повернуть по размеру страницы"
+
+"Shrink to Fit the Page" = "Уменьшить по размеру страницы"
+
+"Enlarge to Fill the Page" = "Увеличить на всю страницу"
+
+"Center on the Page" = "По центру страницы"
+
+"Second Folder" = "Вторая папка"
+
+"The choices offered after a capture when \"Show Quick Task Menu\" is on." = "Варианты, которые предлагаются после снимка, когда включено «Показать меню быстрых задач»."
+
+"Nothing" = "Ничего"
+
+"New Quick Task" = "Новая быстрая задача"
+
+"Add Quick Task" = "Добавить быструю задачу"
+
+"Choose the Page Layout Here" = "Выбрать макет страницы здесь"
+
+"Print with the options below. Off: Windows' own print window lays the page out" = "Печать с параметрами ниже. Выключено: макет задаёт окно печати Windows"
+
+"Print with the options below. Off: the printing system lays the page out" = "Печать с параметрами ниже. Выключено: макет задаёт система печати"
+
+"Ask for the Printer" = "Спрашивать принтер"
+
+"Off: prints on the default printer right away" = "Выключено: сразу печатает на принтере по умолчанию"
+
+"{n} mm" = "{n} мм"
+
+"Wide pictures are turned sideways on upright paper" = "Широкие изображения поворачиваются на вертикальной бумаге"
+
+"Off: large pictures keep their size and are cut at the edge" = "Выключено: большие изображения сохраняют размер и обрезаются по краю"
+
+"Captare's own folder" = "Собственная папка Captare"
+
+"Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "Снимки и записи попадают сюда, пока в первую папку нельзя записать, например если диск не подключён"
+
+"Edit Quick Tasks…" = "Изменить быстрые задачи…"

@@ -9,8 +9,6 @@ const NAV_ICON_EXTRA: f32 = if cfg!(windows) { 2.0 } else { 0.0 };
 /// Heights of the menu's parts.
 const LOGO_H: f32 = 56.0;
 const NO_LOGO_H: f32 = 8.0;
-const ROW_H: f32 = 34.0;
-const LIGHT_ROW_H: f32 = 28.0;
 const SEP_H: f32 = 9.0;
 /// The sections at the top whose rows are drawn at full size: what Captare does, and what
 /// happens to its results. The settings and folders after them are smaller and lighter.
@@ -29,13 +27,21 @@ pub(super) fn height(items: &[(Nav, &'static str, &'static str)], logo: bool) ->
                 section += 1;
                 SEP_H
             } else if section >= MAIN_SECTIONS {
-                LIGHT_ROW_H
+                light_row_h()
             } else {
-                ROW_H
+                row_h()
             }
         })
         .sum();
     (if logo { LOGO_H } else { NO_LOGO_H }) + rows + GAP * items.len().saturating_sub(1) as f32 + BOTTOM
+}
+
+fn row_h() -> f32 {
+    crate::theme::room(34.0, 28.0)
+}
+
+fn light_row_h() -> f32 {
+    crate::theme::room(28.0, 24.0)
 }
 
 impl MainWindow {
@@ -95,7 +101,7 @@ impl MainWindow {
                 .gap_3()
                 .px_3()
                 // Long (translated) names wrap to a second line instead of being cut.
-                .min_h(px(if light { LIGHT_ROW_H } else { ROW_H }))
+                .min_h(px(if light { light_row_h() } else { row_h() }))
                 .py(px(3.0))
                 .rounded(px(t.radius))
                 .cursor_pointer()

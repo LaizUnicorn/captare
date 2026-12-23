@@ -10,6 +10,7 @@ rust-version.workspace = true
 captare-core.workspace = true
 captare-media.workspace = true
 anyhow.workspace = true
+thiserror.workspace = true
 log.workspace = true
 image.workspace = true
 serde.workspace = true
@@ -38,6 +39,8 @@ global-hotkey = "0.7"
 notify-rust = { version = "4", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+# What `#[windows::core::implement]` names in its code; part of `windows`.
+windows-core = "0.61"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -61,6 +64,8 @@ windows = { version = "0.61", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",
     "Win32_System_SystemInformation",
+    "Win32_Storage_Xps",
+    "Win32_UI_Controls_Dialogs",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

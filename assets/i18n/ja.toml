@@ -1627,7 +1627,7 @@
 "Delete File from Disk (Shift+Delete)" = "ディスクからファイルを削除 (Shift+Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "ディスクからファイルを削除しますか？ この操作は元に戻せません。"
+"Delete the file from disk?" = "ディスクからファイルを削除しますか？"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "ファイルを削除"
@@ -7321,8 +7321,6 @@
 "Delete Files" = "ファイルを削除"
 "Ctrl+click adds or removes an item, Shift+click selects a range, Ctrl+A selects all." = "Ctrl+クリックで項目を追加・除外、Shift+クリックで範囲を選択、Ctrl+A ですべて選択します。"
 "{n} item selected" = { other = "{n} 件を選択中" }
-"Delete {n} file from disk? This cannot be undone." = { other = "{n} 個のファイルをディスクから削除しますか？この操作は元に戻せません。" }
-
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Sidebar Logo" = "サイドバーのロゴ"
 "Show the Captare logo and name above the Home tab" = "「ホーム」タブの上に Captare のロゴと名前を表示"
@@ -7750,3 +7748,111 @@
 "The folder can't be shown" = "フォルダーを表示できません"
 "No Uploader Is Turned On" = "オンのアップローダーがありません"
 "Choose one under Destinations." = "「アップロード先」で選んでください。"
+
+"The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "ごみ箱に入れられないため（ネットワークドライブまたは非常に大きいファイル）、削除しませんでした。このようなファイルを完全に削除するには、設定の「削除したファイルをごみ箱に移動」をオフにしてください。"
+
+"The trash can't take it, so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Trash in Settings." = "ゴミ箱に入れられないため、削除しませんでした。このようなファイルを完全に削除するには、設定の「削除したファイルをゴミ箱に移動」をオフにしてください。"
+
+"You can restore it from the Recycle Bin." = "ごみ箱から元に戻せます。"
+
+"You can restore it from the trash." = "ゴミ箱から元に戻せます。"
+
+"Accent Color" = "アクセントカラー"
+
+"The color of switches, buttons and selections. Automatic follows your desktop" = "スイッチ、ボタン、選択範囲の色。自動はデスクトップに合わせます"
+
+"Compact Mode" = "コンパクトモード"
+
+"Less space between settings, menu entries and pages, so more fits on the screen" = "設定、メニュー項目、ページの間隔を詰めて、画面により多く表示します"
+
+"Remember Window Size" = "ウィンドウのサイズを記憶"
+
+"Windows open at the size they were left at" = "ウィンドウを前回のサイズで開きます"
+
+"Remember Window Position" = "ウィンドウの位置を記憶"
+
+"Windows open where they were left" = "ウィンドウを前回の位置に開きます"
+
+"Progress on the Taskbar" = "タスクバーに進行状況を表示"
+
+"Show how far uploads are on Captare's taskbar button" = "アップロードの進行状況を Captare のタスクバーボタンに表示します"
+
+"Pause Shortcuts During Full Screen" = "全画面表示中はショートカットを停止"
+
+"Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording" = "ゲーム、動画、プレゼンテーションが画面全体に表示されている間、ショートカットは動作しません（録画中を除く）"
+
+"Search Text in Screenshots" = "スクリーンショット内の文字を検索"
+
+"Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture" = "新しいキャプチャの文字をこのコンピューターで読み取り、履歴の検索で見つかるようにします。キャプチャのたびに少し処理時間を使います"
+
+"No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "文字認識が利用できません。Tesseract をインストールするか、Windows に文字認識対応の言語を追加してください。"
+
+"Move Deleted Files to the Recycle Bin" = "削除したファイルをごみ箱に移動"
+
+"Move Deleted Files to the Trash" = "削除したファイルをゴミ箱に移動"
+
+"Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good" = "ホームや履歴から、またはアップロード後に削除したファイルを元に戻せます。オフ: 完全に削除します"
+
+"Progress on the Tray Icon" = "トレイアイコンに進行状況を表示"
+
+"Show how far uploads are as a small bar on the icon" = "アップロードの進行状況をアイコン上の小さなバーで表示します"
+
+"Reset Settings" = "設定をリセット"
+
+"Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first" = "すべての設定とホットキーを既定値に戻します。ファイル、履歴、アカウント、フォルダーはそのまま残り、現在の設定は先にファイルへ保存されます"
+
+"Put every setting and hotkey back to its default?" = "すべての設定とホットキーを既定値に戻しますか？"
+
+"The settings used now are saved in a file first; Import Settings brings them back." = "現在の設定は先にファイルへ保存されます。「設定をインポート」で元に戻せます。"
+
+"These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups." = "次のものは残ります: ファイル、履歴、アカウントとアップロード先、フォルダー、エフェクトのプリセット、カスタムアクション、コピー形式、監視フォルダー、アーカイブ、バックアップ。"
+
+"Settings reset" = "設定をリセットしました"
+
+"The earlier settings are in {path}" = "以前の設定は {path} にあります"
+
+"The settings were not reset" = "設定はリセットされませんでした"
+
+"Printing" = "印刷"
+
+"Margins" = "余白"
+
+"Rotate to Fit the Page" = "ページに合わせて回転"
+
+"Shrink to Fit the Page" = "ページに収まるように縮小"
+
+"Enlarge to Fill the Page" = "ページいっぱいに拡大"
+
+"Center on the Page" = "ページの中央に配置"
+
+"Second Folder" = "2 つ目のフォルダー"
+
+"The choices offered after a capture when \"Show Quick Task Menu\" is on." = "「クイックタスクメニューを表示」がオンのとき、キャプチャ後に表示される選択肢です。"
+
+"Nothing" = "なし"
+
+"New Quick Task" = "新しいクイックタスク"
+
+"Add Quick Task" = "クイックタスクを追加"
+
+"Choose the Page Layout Here" = "ページレイアウトをここで選ぶ"
+
+"Print with the options below. Off: Windows' own print window lays the page out" = "下のオプションで印刷します。オフ: Windows の印刷ウィンドウがレイアウトします"
+
+"Print with the options below. Off: the printing system lays the page out" = "下のオプションで印刷します。オフ: 印刷システムがレイアウトします"
+
+"Ask for the Printer" = "プリンターを確認する"
+
+"Off: prints on the default printer right away" = "オフ: 既定のプリンターですぐに印刷します"
+
+"{n} mm" = "{n} mm"
+
+"Wide pictures are turned sideways on upright paper" = "横長の画像は縦向きの用紙で回転します"
+
+"Off: large pictures keep their size and are cut at the edge" = "オフ: 大きい画像は元のサイズのまま、端が切れます"
+
+"Captare's own folder" = "Captare 専用フォルダー"
+
+"Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "ドライブが接続されていないなど、1 つ目のフォルダーに書き込めない間、キャプチャと録画はここに保存されます"
+
+"Edit Quick Tasks…" = "クイックタスクを編集…"

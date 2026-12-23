@@ -26,7 +26,9 @@ const WIDTH: f32 = 368.0;
 const TOOLBAR_MENU_WIDTH: f32 = 220.0;
 /// The recording bar's frame rates (with monitor names).
 const FRAME_RATE_MENU_WIDTH: f32 = 280.0;
-const ROW: f32 = 28.0;
+fn row_h() -> f32 {
+    crate::theme::room(28.0, 24.0)
+}
 const SEP: f32 = 9.0;
 /// The buttons at the top: how many are in a row, their height and the space between.
 const PER_ROW: usize = 4;
@@ -76,7 +78,7 @@ fn header_height(menu: Menu, cx: &App) -> f32 {
 }
 
 fn height(items: &[Entry]) -> f32 {
-    items.iter().map(|r| if matches!(r, Entry::Separator) { SEP } else { ROW }).sum::<f32>() + 16.0
+    items.iter().map(|r| if matches!(r, Entry::Separator) { SEP } else { row_h() }).sum::<f32>() + 16.0
 }
 
 /// The entries at `path` (indices of the open submenus) and the submenu's name.
@@ -97,7 +99,7 @@ fn level(mut items: Vec<Entry>, path: &[usize]) -> (Vec<Entry>, Option<String>) 
 /// Height of the level at `path` (the top level has the header, others a back row).
 fn level_height(menu: Menu, path: &[usize], cx: &App) -> f32 {
     let (items, title) = level(entries(menu, cx), path);
-    height(&items) + if title.is_none() { header_height(menu, cx) } else { ROW }
+    height(&items) + if title.is_none() { header_height(menu, cx) } else { row_h() }
 }
 
 pub struct TrayMenu {
@@ -196,7 +198,7 @@ impl Render for TrayMenu {
             list = list.child(match e {
                 Entry::Separator => div().h(px(SEP)).flex_none().flex().items_center().px_2().child(div().h(px(1.0)).w_full().bg(with_alpha(t.border, 0.8))).into_any_element(),
                 Entry::Header(h) => div()
-                    .h(px(ROW))
+                    .h(px(row_h()))
                     .flex_none()
                     .flex()
                     .items_end()
@@ -337,7 +339,7 @@ fn header(t: &Theme, cx: &App) -> gpui::Div {
 
 fn row_base(id: ElementId, t: &Theme) -> gpui::Stateful<gpui::Div> {
     let hover = with_alpha(t.accent, 0.14);
-    div().id(id).h(px(ROW)).flex_none().flex().items_center().gap_2p5().px_2p5().rounded(px(t.radius)).cursor_pointer().hover(move |s| s.bg(hover))
+    div().id(id).h(px(row_h())).flex_none().flex().items_center().gap_2p5().px_2p5().rounded(px(t.radius)).cursor_pointer().hover(move |s| s.bg(hover))
 }
 
 /// Debug builds: the submenu a test opens the menu in.

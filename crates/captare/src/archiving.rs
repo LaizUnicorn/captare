@@ -63,6 +63,7 @@ pub fn roots(cfg: &Config) -> Vec<PathBuf> {
     let mut r = Vec::new();
     if cfg.archive.include_screenshots {
         r.push(cfg.output.screenshots_dir.clone());
+        r.extend(cfg.output.second());
     }
     if cfg.archive.include_recordings {
         r.push(cfg.recording.output_dir.clone());

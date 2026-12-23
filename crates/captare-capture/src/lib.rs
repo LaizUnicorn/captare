@@ -30,9 +30,12 @@ pub mod file_manager;
 pub mod hotkeys;
 pub mod notify;
 pub mod portal;
+pub mod print;
 pub mod record;
 pub mod services;
 pub mod shell;
+pub mod taskbar;
+pub mod trash;
 mod util;
 
 #[cfg(target_os = "linux")]

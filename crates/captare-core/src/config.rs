@@ -33,6 +33,7 @@ pub struct Config {
     pub watch_folders: Vec<WatchFolder>,
     /// Presets offered by the "Show quick task menu" after-capture task.
     pub quick_task_presets: Vec<QuickTaskPreset>,
+    pub print: PrintSettings,
     /// Effect preset used by the "Beautify image" task.
     pub beautify_preset: String,
     /// Sharing service used by the "Share URL" after-upload task (see `captare_upload::share`).
@@ -441,6 +442,18 @@ pub struct General {
     /// it existed load as Automatic.
     #[serde(default)]
     pub render: RenderMode,
+    /// Deleting a file moves it to the Recycle Bin (the desktop's trash on Linux).
+    pub delete_to_trash: bool,
+    /// Windows open at the size they were left at, and where they were left.
+    pub remember_window_size: bool,
+    pub remember_window_position: bool,
+    /// Upload progress on Captare's taskbar button, and on the tray icon.
+    pub taskbar_progress: bool,
+    pub tray_progress: bool,
+    /// Shortcuts do nothing while a game, video or presentation fills the screen.
+    pub pause_hotkeys_in_fullscreen: bool,
+    /// Less room between settings, menu entries and pages.
+    pub compact: bool,
 }
 
 impl General {
@@ -559,6 +572,13 @@ impl Default for General {
             show_tray_icon: true,
             sidebar_logo: false,
             start_in_tray: false,
+            delete_to_trash: true,
+            remember_window_size: true,
+            remember_window_position: true,
+            taskbar_progress: true,
+            tray_progress: true,
+            pause_hotkeys_in_fullscreen: false,
+            compact: false,
             close_to_tray: true,
             check_updates: true,
             update_check_time: "00:00".into(),
@@ -965,6 +985,10 @@ impl ImageFormat {
 #[serde(default)]
 pub struct OutputSettings {
     pub screenshots_dir: PathBuf,
+    /// Where captures go while `screenshots_dir` can't be written to; empty: Captare's own
+    /// folder.
+    #[serde(skip_serializing_if = "is_empty_path")]
+    pub second_dir: PathBuf,
     pub format: ImageFormat,
     pub jpeg_quality: u8,
     /// Switch to `large_image_format` when the PNG would exceed this many KiB (0 = never).
@@ -991,6 +1015,7 @@ impl Default for OutputSettings {
     fn default() -> Self {
         Self {
             screenshots_dir: paths::default_screenshots_dir(),
+            second_dir: PathBuf::new(),
             format: ImageFormat::Png,
             jpeg_quality: 90,
             large_image_threshold_kib: 0,
@@ -1001,6 +1026,44 @@ impl Default for OutputSettings {
             auto_increment: 0,
             strip_metadata: true,
         }
+    }
+}
+
+fn is_empty_path(p: &Path) -> bool {
+    p.as_os_str().is_empty()
+}
+
+impl OutputSettings {
+    /// The second screenshots folder, when there is one.
+    pub fn second(&self) -> Option<PathBuf> {
+        Some(self.second_dir.clone()).filter(|d| !is_empty_path(d))
+    }
+
+    /// The folders to try, in order, when `screenshots_dir` fails.
+    pub fn spare_dirs(&self) -> Vec<PathBuf> {
+        let own = paths::data_dir().join("captures");
+        self.second().into_iter().chain([own]).collect()
+    }
+}
+
+/// How pictures are printed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrintSettings {
+    /// With the page layout below; off: as the system prints pictures.
+    pub own_layout: bool,
+    /// Ask for the printer first (Windows); off: the default printer.
+    pub ask: bool,
+    pub margin_mm: f32,
+    pub rotate: bool,
+    pub shrink: bool,
+    pub enlarge: bool,
+    pub center: bool,
+}
+
+impl Default for PrintSettings {
+    fn default() -> Self {
+        Self { own_layout: false, ask: true, margin_mm: 5.0, rotate: true, shrink: true, enlarge: false, center: true }
     }
 }
 
@@ -1048,6 +1111,8 @@ pub struct HistorySettings {
     pub preview_quality: PreviewQuality,
     /// How the preview draws a picture zoomed in past twice its size.
     pub preview_zoom_pixels: ResolutionFilter,
+    /// Read the text in every capture in the background, so a search finds it.
+    pub read_text: bool,
 }
 
 /// How the History preview draws a picture shrunk to fit the screen.
@@ -1074,6 +1139,7 @@ impl Default for HistorySettings {
             show_file_type: true,
             preview_quality: PreviewQuality::High,
             preview_zoom_pixels: ResolutionFilter::Sharp,
+            read_text: false,
         }
     }
 }
@@ -1365,6 +1431,7 @@ impl Default for Config {
             auto_capture: AutoCaptureSettings::default(),
             watch_folders: Vec::new(),
             quick_task_presets: QuickTaskPreset::defaults(),
+            print: PrintSettings::default(),
             beautify_preset: "Showcase".into(),
             share_service: "email".into(),
             uploaders: BTreeMap::new(),
@@ -1960,6 +2027,43 @@ impl Config {
         self.effect_presets.iter().find(|p| p.name == name)
     }
 
+    /// Every setting and hotkey back to its default. What the user made or set up stays:
+    /// accounts and servers and which of them uploads go to, copy formats, effect presets, custom actions and watch folders, and what
+    /// keeps files safe or decides how many of them stay (History, archives, backups, file
+    /// checks, the folders captures are saved in).
+    pub fn reset(&self) -> Config {
+        let d = Config::default();
+        let c = self.clone();
+        Config {
+            general: General { language: c.general.language, autostart: c.general.autostart, ..d.general },
+            output: OutputSettings { screenshots_dir: c.output.screenshots_dir, second_dir: c.output.second_dir, auto_increment: c.output.auto_increment, ..d.output },
+            recording: RecordingSettings { output_dir: c.recording.output_dir, ..d.recording },
+            history: HistorySettings { enabled: c.history.enabled, max_entries: c.history.max_entries, keep_thumbnails: c.history.keep_thumbnails, ..d.history },
+            // Without its proxy an upload would go out another way than the user wants, and
+            // turned off uploads must not come back on.
+            upload: UploadSettings { proxy: c.upload.proxy, disabled: c.upload.disabled, copy_formats: c.upload.copy_formats, ..d.upload },
+            // Else uploads would go to a public host instead of the one set up.
+            task: TaskSettings {
+                image_destination: c.task.image_destination,
+                text_destination: c.task.text_destination,
+                file_destination: c.task.file_destination,
+                url_shortener: c.task.url_shortener,
+                fallbacks: c.task.fallbacks,
+                ..d.task
+            },
+            effect_presets: c.effect_presets,
+            actions: c.actions,
+            watch_folders: c.watch_folders,
+            uploaders: c.uploaders,
+            ai: c.ai,
+            archive: c.archive,
+            backup: c.backup,
+            integrity: c.integrity,
+            load_error: c.load_error,
+            ..d
+        }
+    }
+
     /// Make an imported settings file safe to adopt: custom actions run programs, so any
     /// action not already present (same program and arguments) is imported *disabled*,
     /// and the hidden `api_base` override (which would send an uploader's stored tokens to
@@ -2264,6 +2368,60 @@ mod dpapi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reset_keeps_what_the_user_set_up() {
+        let mut c = Config::default();
+        assert_eq!(c.reset(), c, "nothing to reset");
+        // Settings go back.
+        c.general.compact = true;
+        c.general.accent = Rgba([1, 2, 3, 255]);
+        c.output.format = ImageFormat::Webp;
+        c.capture.play_shutter_sound = !c.capture.play_shutter_sound;
+        c.workflows.clear();
+        c.quick_task_presets.clear();
+        c.task.after_capture.clear();
+        c.print.own_layout = true;
+        assert_eq!(c.reset(), Config::default());
+        // These stay.
+        c.output.screenshots_dir = "/tmp/shots".into();
+        c.output.second_dir = "/tmp/second".into();
+        c.output.auto_increment = 77;
+        c.recording.output_dir = "/tmp/films".into();
+        c.history.max_entries = 0;
+        c.history.keep_thumbnails = false;
+        c.task.image_destination = "sftp".into();
+        c.task.fallbacks.image = vec!["s3".into()];
+        c.upload.disabled = true;
+        c.upload.proxy = Some("http://127.0.0.1:1".into());
+        c.uploaders.insert("sftp".into(), Default::default());
+        c.effect_presets.clear();
+        c.archive.enabled = true;
+        c.archive.public_keys = vec!["age1pq1mine".into()];
+        c.backup.include_settings = !c.backup.include_settings;
+        c.integrity.enabled = !c.integrity.enabled;
+        let r = c.reset();
+        assert_eq!((&r.output.screenshots_dir, &r.output.second_dir, r.output.auto_increment, &r.recording.output_dir), (&c.output.screenshots_dir, &c.output.second_dir, 77, &c.recording.output_dir));
+        assert_eq!((r.history.max_entries, r.history.keep_thumbnails), (0, false), "nothing leaves History");
+        assert_eq!((r.task.image_destination.as_str(), &r.task.fallbacks), ("sftp", &c.task.fallbacks), "uploads never start going elsewhere");
+        assert!(r.upload.disabled && r.upload.proxy == c.upload.proxy);
+        assert_eq!((&r.uploaders, &r.effect_presets, &r.archive, &r.backup, &r.integrity), (&c.uploaders, &c.effect_presets, &c.archive, &c.backup, &c.integrity));
+        assert!(!r.general.compact && r.output.format == ImageFormat::Png);
+    }
+
+    #[test]
+    fn older_settings_files_keep_working_as_they_did() {
+        let c = Config::parse("[general]\ntheme = \"dark\"\n[output]\njpeg_quality = 70\n").unwrap();
+        assert!(c.general.delete_to_trash && c.general.remember_window_size && c.general.remember_window_position);
+        assert!(!c.general.compact && !c.general.pause_hotkeys_in_fullscreen && !c.history.read_text && !c.print.own_layout);
+        assert_eq!(c.output.spare_dirs(), [paths::data_dir().join("captures")]);
+        // An empty second folder isn't written, a set one comes back.
+        assert!(!toml::to_string(&c).unwrap().contains("second_dir"));
+        let mut c = c;
+        c.output.second_dir = "/mnt/other".into();
+        let back = Config::parse(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.output.spare_dirs()[0], PathBuf::from("/mnt/other"));
+    }
 
     #[test]
     fn the_render_mode_defaults_to_the_graphics_card_and_round_trips() {

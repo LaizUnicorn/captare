@@ -209,7 +209,7 @@ pub fn chain_key(cfg: &Config) -> String {
         b.include_history,
         b.include_settings,
         b.encrypt
-    )
+    ) + &cfg.output.second().map(|d| format!("|second={}", d.display())).unwrap_or_default()
 }
 
 /// Whether the next backup must be a full one: by the count, because the chain changed since
@@ -298,8 +298,9 @@ pub(crate) fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<H
     // Never the backups themselves, nor what a run works with.
     let skip = vec![b.folder.clone(), work.to_path_buf(), crate::archiving::scratch_dir()];
     let newer = |m: &std::fs::Metadata| since.is_none_or(|s| m.modified().is_ok_and(|t| t > s));
-    for (on, dir, prefix) in [(b.include_screenshots, &cfg.output.screenshots_dir, "Screenshots"), (b.include_recordings, &cfg.recording.output_dir, "Recordings")] {
-        if !on && !b.include_archives {
+    let second = cfg.output.second_dir.clone();
+    for (on, dir, prefix) in [(b.include_screenshots, &cfg.output.screenshots_dir, "Screenshots"), (b.include_screenshots, &second, "Second Folder"), (b.include_recordings, &cfg.recording.output_dir, "Recordings")] {
+        if (!on && !b.include_archives) || dir.as_os_str().is_empty() {
             continue;
         }
         // Archives go in when chosen; other files when their folder is.

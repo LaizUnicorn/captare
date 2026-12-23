@@ -1626,7 +1626,7 @@
 "Delete File from Disk (Shift+Delete)" = "Datei von der Festplatte löschen (Shift+Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "Datei von der Festplatte löschen? Dies kann nicht rückgängig gemacht werden."
+"Delete the file from disk?" = "Datei von der Festplatte löschen?"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "Datei löschen"
@@ -7320,8 +7320,6 @@
 "Delete Files" = "Dateien löschen"
 "Ctrl+click adds or removes an item, Shift+click selects a range, Ctrl+A selects all." = "Strg+Klick fügt ein Element hinzu oder entfernt es, Umschalt+Klick wählt einen Bereich, Strg+A wählt alles."
 "{n} item selected" = { one = "{n} Element ausgewählt", other = "{n} Elemente ausgewählt" }
-"Delete {n} file from disk? This cannot be undone." = { one = "{n} Datei von der Festplatte löschen? Dies kann nicht rückgängig gemacht werden.", other = "{n} Dateien von der Festplatte löschen? Dies kann nicht rückgängig gemacht werden." }
-
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Sidebar Logo" = "Seitenleisten-Logo"
 "Show the Captare logo and name above the Home tab" = "Captare-Logo und -Name über dem Tab „Start“ anzeigen"
@@ -7749,3 +7747,111 @@
 "The folder can't be shown" = "Der Ordner kann nicht angezeigt werden"
 "No Uploader Is Turned On" = "Kein Uploader ist eingeschaltet"
 "Choose one under Destinations." = "Wählen Sie einen unter „Ziele“."
+
+"The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "Der Papierkorb kann sie nicht aufnehmen (Netzlaufwerk oder sehr große Datei), daher wurde sie nicht gelöscht. Um solche Dateien endgültig zu löschen, „Gelöschte Dateien in den Papierkorb verschieben“ in den Einstellungen ausschalten."
+
+"The trash can't take it, so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Trash in Settings." = "Der Papierkorb kann sie nicht aufnehmen, daher wurde sie nicht gelöscht. Um solche Dateien endgültig zu löschen, „Gelöschte Dateien in den Papierkorb verschieben“ in den Einstellungen ausschalten."
+
+"You can restore it from the Recycle Bin." = "Sie lässt sich aus dem Papierkorb wiederherstellen."
+
+"You can restore it from the trash." = "Sie lässt sich aus dem Papierkorb wiederherstellen."
+
+"Accent Color" = "Akzentfarbe"
+
+"The color of switches, buttons and selections. Automatic follows your desktop" = "Die Farbe von Schaltern, Schaltflächen und Auswahlen. Automatisch folgt dem Desktop"
+
+"Compact Mode" = "Kompakter Modus"
+
+"Less space between settings, menu entries and pages, so more fits on the screen" = "Weniger Abstand zwischen Einstellungen, Menüeinträgen und Seiten, damit mehr auf den Bildschirm passt"
+
+"Remember Window Size" = "Fenstergröße merken"
+
+"Windows open at the size they were left at" = "Fenster öffnen sich in ihrer letzten Größe"
+
+"Remember Window Position" = "Fensterposition merken"
+
+"Windows open where they were left" = "Fenster öffnen sich dort, wo sie zuletzt waren"
+
+"Progress on the Taskbar" = "Fortschritt in der Taskleiste"
+
+"Show how far uploads are on Captare's taskbar button" = "Zeigt den Fortschritt von Uploads auf Captares Schaltfläche in der Taskleiste"
+
+"Pause Shortcuts During Full Screen" = "Tastenkürzel bei Vollbild pausieren"
+
+"Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording" = "Tastenkürzel tun nichts, solange ein Spiel, Video oder eine Präsentation den Bildschirm füllt, außer während einer Aufzeichnung"
+
+"Search Text in Screenshots" = "Text in Screenshots durchsuchen"
+
+"Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture" = "Liest den Text jeder neuen Aufnahme auf diesem Computer, damit eine Suche im Verlauf ihn findet. Braucht nach jeder Aufnahme etwas Rechenzeit"
+
+"No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "Keine Texterkennung verfügbar. Tesseract installieren oder in Windows eine Sprache mit Texterkennung."
+
+"Move Deleted Files to the Recycle Bin" = "Gelöschte Dateien in den Papierkorb verschieben"
+
+"Move Deleted Files to the Trash" = "Gelöschte Dateien in den Papierkorb verschieben"
+
+"Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good" = "Dateien, die auf der Startseite, im Verlauf oder nach dem Upload gelöscht werden, lassen sich wiederherstellen. Aus: Sie werden endgültig gelöscht"
+
+"Progress on the Tray Icon" = "Fortschritt auf dem Tray-Symbol"
+
+"Show how far uploads are as a small bar on the icon" = "Zeigt den Fortschritt von Uploads als kleinen Balken auf dem Symbol"
+
+"Reset Settings" = "Einstellungen zurücksetzen"
+
+"Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first" = "Alle Einstellungen und Tastenkürzel auf Standard. Dateien, Verlauf, Konten und Ordner bleiben, und die jetzigen Einstellungen werden vorher in einer Datei gespeichert"
+
+"Put every setting and hotkey back to its default?" = "Alle Einstellungen und Tastenkürzel auf Standard zurücksetzen?"
+
+"The settings used now are saved in a file first; Import Settings brings them back." = "Die jetzigen Einstellungen werden vorher in einer Datei gespeichert; „Einstellungen importieren“ bringt sie zurück."
+
+"These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups." = "Das bleibt: Dateien, Verlauf, Konten und Ziele, Ordner, Effektvorlagen, eigene Aktionen, Kopierformate, überwachte Ordner, Archive und Backups."
+
+"Settings reset" = "Einstellungen zurückgesetzt"
+
+"The earlier settings are in {path}" = "Die früheren Einstellungen sind in {path}"
+
+"The settings were not reset" = "Die Einstellungen wurden nicht zurückgesetzt"
+
+"Printing" = "Drucken"
+
+"Margins" = "Ränder"
+
+"Rotate to Fit the Page" = "Passend zur Seite drehen"
+
+"Shrink to Fit the Page" = "Auf Seitengröße verkleinern"
+
+"Enlarge to Fill the Page" = "Auf Seitengröße vergrößern"
+
+"Center on the Page" = "Auf der Seite zentrieren"
+
+"Second Folder" = "Zweiter Ordner"
+
+"The choices offered after a capture when \"Show Quick Task Menu\" is on." = "Die Auswahl nach einer Aufnahme, wenn „Schnellaufgaben-Menü anzeigen“ eingeschaltet ist."
+
+"Nothing" = "Nichts"
+
+"New Quick Task" = "Neue Schnellaufgabe"
+
+"Add Quick Task" = "Schnellaufgabe hinzufügen"
+
+"Choose the Page Layout Here" = "Seitenlayout hier festlegen"
+
+"Print with the options below. Off: Windows' own print window lays the page out" = "Mit den Optionen unten drucken. Aus: Das Druckfenster von Windows bestimmt das Layout"
+
+"Print with the options below. Off: the printing system lays the page out" = "Mit den Optionen unten drucken. Aus: Das Drucksystem bestimmt das Layout"
+
+"Ask for the Printer" = "Nach dem Drucker fragen"
+
+"Off: prints on the default printer right away" = "Aus: druckt sofort auf dem Standarddrucker"
+
+"{n} mm" = "{n} mm"
+
+"Wide pictures are turned sideways on upright paper" = "Breite Bilder werden auf hochkantem Papier quer gedreht"
+
+"Off: large pictures keep their size and are cut at the edge" = "Aus: Große Bilder behalten ihre Größe und werden am Rand abgeschnitten"
+
+"Captare's own folder" = "Captares eigener Ordner"
+
+"Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "Aufnahmen und Aufzeichnungen kommen hierher, solange in den ersten Ordner nicht geschrieben werden kann, etwa weil ein Laufwerk nicht verbunden ist"
+
+"Edit Quick Tasks…" = "Schnellaufgaben bearbeiten…"

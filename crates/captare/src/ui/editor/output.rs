@@ -193,10 +193,14 @@ impl Editor {
     pub(super) fn action_print(&mut self, cx: &mut Context<Self>) {
         self.finish_text(cx);
         let doc = self.doc.clone();
+        let how = AppState::config(cx).print.clone();
         cx.spawn(async move |_, cx| {
             let res = cx
                 .background_spawn(async move {
                     let img = doc.render();
+                    if how.own_layout {
+                        return crate::ui::task_windows::print_image(&img, &how);
+                    }
                     // The app's private runtime folder (never the shared temp folder: the
                     // image is the user's screenshot), a fresh name each time, removed
                     // once printing no longer needs it.
@@ -220,11 +224,12 @@ impl Editor {
                     }
                     #[cfg(not(windows))]
                     let _ = std::fs::remove_file(&path);
-                    r
+                    r.map(|()| true)
                 })
                 .await;
             cx.update(|cx| match res {
-                Ok(()) => {
+                Ok(false) => log::info!("editor: not printed, cancelled"),
+                Ok(true) => {
                     log::info!("editor: image sent to the printer");
                     crate::pipeline::notify_text(tr("Sent to the printer"), "", cx)
                 }

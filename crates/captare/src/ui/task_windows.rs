@@ -59,7 +59,7 @@ impl AfterCaptureView {
     }
 }
 
-fn selectable(t: AfterCaptureTask) -> bool {
+pub(crate) fn selectable(t: AfterCaptureTask) -> bool {
     !matches!(t, AfterCaptureTask::ShowQuickTaskMenu | AfterCaptureTask::ShowAfterCaptureWindow)
 }
 
@@ -101,6 +101,9 @@ impl AfterCaptureView {
             side = side.child(div().pt_2().child(button("ac-custom", tr("Customize…"), ButtonKind::Ghost, &t).on_click(cx.listener(|v, _, _, cx| {
                 v.quick = false;
                 cx.notify();
+            }))))
+            .child(div().child(button("ac-edit-quick", tr("Edit Quick Tasks…"), ButtonKind::Ghost, &t).on_click(cx.listener(|_, _, _, cx| {
+                AppState::get(cx).commands.send(Command::ShowTaskSettings { page: Some(crate::ui::task_settings::TaskPage::AfterCapture) });
             }))));
         } else {
             side = side.child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(tr("Tasks for This Capture")));
@@ -551,6 +554,22 @@ pub fn after_upload_window(result: UploadResult, file: Option<PathBuf>, file_nam
 #[cfg(windows)]
 pub fn print_file(path: &std::path::Path) -> anyhow::Result<()> {
     captare_capture::print_file(path)
+}
+
+/// Print the picture in `path` as Settings says; `deleted_soon`: the file goes right after.
+/// `Ok(false)`: the user cancelled it.
+pub fn print_picture(path: &std::path::Path, s: &captare_core::config::PrintSettings, deleted_soon: bool) -> anyhow::Result<bool> {
+    if s.own_layout {
+        let img = captare_image::encode::open(path)?;
+        return print_image(&img, s);
+    }
+    if deleted_soon { print_before_delete(path) } else { print_file(path) }.map(|()| true)
+}
+
+/// Print `img` with the layout chosen in Settings.
+pub fn print_image(img: &RgbaImage, s: &captare_core::config::PrintSettings) -> anyhow::Result<bool> {
+    let layout = captare_capture::print::Layout { margin_mm: s.margin_mm, rotate: s.rotate, shrink: s.shrink, enlarge: s.enlarge, center: s.center };
+    captare_capture::print::print(img, &layout, s.ask, "Captare")
 }
 
 /// Print a file that is about to be deleted: on Windows from a private copy that stays a

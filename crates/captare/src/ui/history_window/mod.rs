@@ -672,28 +672,46 @@ impl HistoryWindow {
                 } else {
                     self.confirm_delete = false;
                     self.close_player(cx);
-                    let mut gone = Vec::new();
-                    let mut failed = Vec::new();
-                    // Only entries whose file is deleted now leave History: those without a
-                    // file here (links only, files packed into archives) keep their record.
-                    for e in &entries {
-                        match bulk_delete_outcome(e.file_path.as_ref().map(std::fs::remove_file)) {
-                            BulkDelete::Deleted => gone.push(e.id),
-                            BulkDelete::NoFile => {}
-                            BulkDelete::Failed(err) => failed.push(format!("{}: {err}", e.file_path.as_ref().map(|p| p.display().to_string()).unwrap_or_default())),
-                        }
-                    }
-                    log::info!("history: deleted the files of {} of {} entries, {} failed", gone.len(), entries.len(), failed.len());
-                    self.forget(gone, cx);
-                    if !failed.is_empty() {
-                        let e = anyhow::anyhow!("{}", failed.join("; "));
-                        crate::pipeline::error(tr("Cannot delete file"), &e, cx);
-                        self.notice = Some(trf!("Cannot delete the file: {error}", error = e));
-                    }
+                    self.delete_files(entries.iter().filter_map(|e| Some((e.id, e.file_path.clone()?))).collect(), false, cx);
                 }
             }
         }
         cx.notify();
+    }
+
+    /// Delete these entries' files off the UI thread; the entries whose file is deleted then
+    /// leave History, and with `gone_too` also those whose file was gone already.
+    fn delete_files(&mut self, files: Vec<(i64, PathBuf)>, gone_too: bool, cx: &mut Context<Self>) {
+        let to_trash = AppState::config(cx).general.delete_to_trash;
+        cx.spawn(async move |hw, cx| {
+            let total = files.len();
+            let (gone, failed) = cx
+                .background_spawn(async move {
+                    let (mut gone, mut failed) = (Vec::new(), Vec::new());
+                    for (id, p) in files {
+                        match crate::deleting::delete(&p, to_trash) {
+                            Ok(deleted) if deleted || gone_too => gone.push(id),
+                            Ok(_) => {}
+                            Err(e) => failed.push(format!("{e:#}")),
+                        }
+                    }
+                    (gone, failed)
+                })
+                .await;
+            log::info!("history: deleted the files of {} of {total} entries, {} failed", gone.len(), failed.len());
+            // Closed meanwhile: what is deleted still leaves History.
+            let Some(hw) = hw.upgrade() else { return cx.update(|cx| crate::ui::main_window::forget_entries(gone, cx)) };
+            hw.update(cx, |hw, cx| {
+                hw.forget(gone, cx);
+                if !failed.is_empty() {
+                    let e = anyhow::anyhow!("{}", failed.join("; "));
+                    crate::pipeline::error(tr("Cannot delete file"), &e, cx);
+                    hw.notice = Some(trf!("Cannot delete the file: {error}", error = e));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Stop playing before a file is changed: on Windows it can't be deleted or renamed
@@ -840,21 +858,10 @@ impl HistoryWindow {
                 } else {
                     self.confirm_delete = false;
                     self.close_player(cx);
-                    if let Some(p) = e.file_path.clone()
-                        && let Err(err) = std::fs::remove_file(&p)
-                        && err.kind() != std::io::ErrorKind::NotFound
-                    {
-                        let e = anyhow::anyhow!("{}: {err}", p.display());
-                        crate::pipeline::error(tr("Cannot delete file"), &e, cx);
-                        self.notice = Some(trf!("Cannot delete the file: {error}", error = e));
-                        cx.notify();
-                        return;
+                    match e.file_path.clone() {
+                        Some(p) => self.delete_files(vec![(id, p)], true, cx),
+                        None => self.forget(vec![id], cx),
                     }
-                    log::info!("history: entry {id} removed, its file deleted");
-                    self.with_history(cx, move |h| h.delete(id).map_err(Into::into));
-                    crate::pipeline::remove_thumbnail(id);
-                    self.entries.retain(|x| x.id != id);
-                    self.drop_missing();
                 }
             }
         }
@@ -1244,24 +1251,6 @@ pub(crate) fn kind_icon(k: EntryKind) -> &'static str {
     }
 }
 
-/// What "Delete Files from Disk" did with one entry's file.
-#[derive(Debug)]
-enum BulkDelete {
-    Deleted,
-    /// No file, or it was gone already: the entry stays in History.
-    NoFile,
-    Failed(std::io::Error),
-}
-
-fn bulk_delete_outcome(r: Option<std::io::Result<()>>) -> BulkDelete {
-    match r {
-        Some(Ok(())) => BulkDelete::Deleted,
-        Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => BulkDelete::NoFile,
-        Some(Err(e)) => BulkDelete::Failed(e),
-        None => BulkDelete::NoFile,
-    }
-}
-
 pub(crate) fn kind_label(k: EntryKind) -> &'static str {
     match k {
         EntryKind::Image => tr("Image"),
@@ -1425,15 +1414,6 @@ mod tests {
         assert!(on_disk.get(&e).file.is_none());
         on_disk.forget();
         assert_eq!(on_disk.get(&e), &OnDiskFacts::default());
-    }
-
-    #[test]
-    fn bulk_delete_keeps_entries_without_a_file() {
-        use std::io::{Error, ErrorKind};
-        assert!(matches!(bulk_delete_outcome(Some(Ok(()))), BulkDelete::Deleted));
-        assert!(matches!(bulk_delete_outcome(None), BulkDelete::NoFile));
-        assert!(matches!(bulk_delete_outcome(Some(Err(Error::from(ErrorKind::NotFound)))), BulkDelete::NoFile));
-        assert!(matches!(bulk_delete_outcome(Some(Err(Error::from(ErrorKind::PermissionDenied)))), BulkDelete::Failed(_)));
     }
 
     #[test]

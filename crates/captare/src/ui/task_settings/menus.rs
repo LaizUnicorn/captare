@@ -1,6 +1,6 @@
 //! The drop-down lists of the Task Settings window.
 
-use captare_core::TaskSettings;
+use captare_core::{AfterCaptureTask, TaskSettings};
 use captare_core::config::{ToastClickAction, ToastPlacement};
 use captare_upload::DataKind;
 
@@ -25,6 +25,8 @@ pub(super) enum Pick {
     Beautify,
     /// The service of "Share URL".
     Share,
+    /// What the quick task at this place does: ticks add or remove.
+    Quick(usize),
     /// The frame rate of videos (false) or animations (true).
     Fps(bool),
 }
@@ -160,6 +162,22 @@ impl TaskWindow {
                     self.choice(name.clone(), c.beautify_preset == name, TaskGroup::Effects, move |c| c.beautify_preset = name.clone())
                 })
                 .collect(),
+            Pick::Quick(i) => {
+                let tasks = c.quick_task_presets.get(i).map(|p| p.tasks.clone()).unwrap_or_default();
+                AfterCaptureTask::all()
+                    .iter()
+                    .copied()
+                    .filter(|x| crate::ui::task_windows::selectable(*x))
+                    .map(|x| {
+                        self.choice(tr(x.label()), tasks.contains(&x), TaskGroup::AfterCapture, move |c| {
+                            if let Some(p) = c.quick_task_presets.get_mut(i) {
+                                crate::tray::toggle_task(&mut p.tasks, x);
+                            }
+                        })
+                        .keep_open(true)
+                    })
+                    .collect()
+            }
             Pick::Fps(gif) => {
                 let r = &c.recording;
                 let (fixed, monitor) = if gif { (r.gif_fps, r.gif_fps_monitor) } else { (r.fps, r.fps_monitor) };

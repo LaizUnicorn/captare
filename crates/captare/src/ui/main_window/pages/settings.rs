@@ -31,6 +31,12 @@ fn installed_icon_themes() -> Vec<(String, String)> {
     cached(&CACHE, crate::icon_theme::installed)
 }
 
+/// Whether text in pictures can be read here (looked up again after a while).
+fn recognizer_ready(engine: captare_core::config::OcrEngine) -> bool {
+    static CACHE: LookupCache<bool> = Mutex::new(None);
+    cached(&CACHE, || captare_tools::ocr::engine_available(engine))
+}
+
 impl MainWindow {
     pub(in crate::ui::main_window) fn page_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         // Copy only the sections shown here; the closures below need `cx` mutably.
@@ -66,6 +72,8 @@ impl MainWindow {
         let proxy_error = upload.proxy.as_deref().and_then(|p| ureq::Proxy::new(p).err()).map(|e| trf!("Invalid proxy: {error}", error = e));
         let autostart_on = crate::ui::autostart::is_enabled().unwrap_or(general.autostart);
         let updates_fold = fold("set-updates", general.check_updates, window, cx);
+        let ocr_ready = !history.read_text || recognizer_ready(AppState::config(cx).ocr.engine);
+        let accent = accent_picker(&general, t, window, cx);
         let mut cards: Vec<Rows> = Vec::new();
         cards.push(
             card(Some(tr("General")), t)
@@ -84,14 +92,38 @@ impl MainWindow {
                         &general.theme,
                         move |v, cx| {
                             AppState::update_config(cx, |c| c.general.theme = v);
-                            let appearance = cx.window_appearance();
-                            let st = AppState::config(cx).general.clone();
-                            let def = captare_core::config::General::default().accent;
-                            cx.set_global(Theme::detect(st.theme, appearance, (st.accent != def).then(|| crate::theme::from_core(st.accent))));
-                            cx.refresh_windows();
+                            crate::theme::apply(cx);
                         },
                         t,
                     ),
+                    t,
+                ))
+                .child(row(tr("Accent Color"), Some(tr("The color of switches, buttons and selections. Automatic follows your desktop")), accent, t))
+                .child(row(
+                    tr("Compact Mode"),
+                    Some(tr("Less space between settings, menu entries and pages, so more fits on the screen")),
+                    switch("compact", general.compact, t).on_click(|_, _, cx| {
+                        AppState::update_config(cx, |c| c.general.compact = !c.general.compact);
+                        crate::theme::apply(cx);
+                    }),
+                    t,
+                ))
+                .child(row(
+                    tr("Remember Window Size"),
+                    Some(tr("Windows open at the size they were left at")),
+                    self.toggle("win-size", general.remember_window_size, |c| c.general.remember_window_size = !c.general.remember_window_size, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Remember Window Position"),
+                    Some(tr("Windows open where they were left")),
+                    self.toggle("win-pos", general.remember_window_position, |c| c.general.remember_window_position = !c.general.remember_window_position, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Progress on the Taskbar"),
+                    Some(tr("Show how far uploads are on Captare's taskbar button")),
+                    self.toggle("bar-progress", general.taskbar_progress, |c| c.general.taskbar_progress = !c.general.taskbar_progress, t),
                     t,
                 ))
                 .child(row(tr("Icons"), Some(tr("Use Captare's own icons, your desktop's icon theme, or any installed theme")), self.icon_theme_picker(t, cx), t))
@@ -174,6 +206,15 @@ impl MainWindow {
                     ),
                     t,
                 ))
+                // Only Windows says whether a program fills the screen.
+                .when(cfg!(windows), |d| {
+                    d.child(row(
+                        tr("Pause Shortcuts During Full Screen"),
+                        Some(tr("Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording")),
+                        self.toggle("hk-fullscreen", general.pause_hotkeys_in_fullscreen, |c| c.general.pause_hotkeys_in_fullscreen = !c.general.pause_hotkeys_in_fullscreen, t),
+                        t,
+                    ))
+                })
                 .when(crate::render::SUPPORTED, |d| d.child(row(
                     tr("Rendering"),
                     Some(tr("Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare.")),
@@ -550,6 +591,13 @@ impl MainWindow {
                     t,
                 ))
                 .child(row(
+                    tr("Search Text in Screenshots"),
+                    Some(tr("Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture")),
+                    self.toggle("read-text", history.read_text, |c| c.history.read_text = !c.history.read_text, t),
+                    t,
+                ))
+                .when(history.read_text && !ocr_ready, |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("No text recognizer is available. Install Tesseract, or a language with text recognition in Windows."))))
+                .child(row(
                     tr("Show File Type"),
                     Some(tr("Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark")),
                     self.toggle("show-file-type", history.show_file_type, |c| c.history.show_file_type = !c.history.show_file_type, t),
@@ -637,7 +685,14 @@ impl MainWindow {
             cards.push(shell_settings(t));
         }
         cards.push(
-            card(Some(tr("Files")), t).child(block(
+            card(Some(tr("Files")), t)
+                .child(row(
+                    if cfg!(windows) { tr("Move Deleted Files to the Recycle Bin") } else { tr("Move Deleted Files to the Trash") },
+                    Some(tr("Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good")),
+                    self.toggle("to-trash", general.delete_to_trash, |c| c.general.delete_to_trash = !c.general.delete_to_trash, t),
+                    t,
+                ))
+                .child(block(
                 format!("{} {}", tr("Open Config Folder"), tr("Reload Config")),
                 div()
                     .flex()
@@ -959,6 +1014,12 @@ impl MainWindow {
                     ),
                     t,
                 ))
+                .child(row(
+                    tr("Progress on the Tray Icon"),
+                    Some(tr("Show how far uploads are as a small bar on the icon")),
+                    self.toggle("tray-progress", general.tray_progress, |c| c.general.tray_progress = !c.general.tray_progress, t),
+                    t,
+                ))
                 .children([tr("Left Click"), tr("Double Click"), tr("Triple Click"), tr("Middle Click")].into_iter().enumerate().map(|(n, label)| {
                     let n = n as u8;
                     let mut g = general.clone();
@@ -986,7 +1047,12 @@ impl MainWindow {
                 .child(block(tr("Toolbar Buttons"), self.action_list(ActionList::Toolbar, tr("Toolbar Buttons"), tr("A line separates different kinds of actions"), t, cx))),
         );
         cards.push(
-            card(Some(tr("Export and Import")), t).child(block(
+            card(Some(tr("Export and Import")), t).child(row(
+                tr("Reset Settings"),
+                Some(tr("Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first")),
+                button("reset-cfg", tr("Reset…"), ButtonKind::Danger, t).on_click(|_, _, cx| ask_reset(cx)),
+                t,
+            )).child(block(
                 format!("{} {}", tr("Export Settings…"), tr("Import Settings…")),
                 div()
                     .flex()
@@ -1048,6 +1114,103 @@ impl MainWindow {
         );
         cards
     }
+}
+
+/// The colors offered for the accent.
+const ACCENTS: [u32; 9] = [0x2563eb, 0x0891b2, 0x16a34a, 0xca8a04, 0xea580c, 0xdc2626, 0xdb2777, 0x7c3aed, 0x64748b];
+
+fn set_accent(a: Option<captare_core::effects::Rgba>, cx: &mut App) {
+    AppState::update_config(cx, |c| c.general.accent = a.map_or(captare_core::config::General::default().accent, crate::theme::stored_accent));
+    crate::theme::apply(cx);
+}
+
+/// Automatic, a few colors, or any other one: typed, or picked from the screen.
+fn accent_picker(g: &captare_core::config::General, t: &Theme, window: &mut Window, cx: &mut App) -> gpui::Div {
+    use captare_core::effects::Rgba;
+    let own = crate::theme::own_accent(g);
+    let hex = own.map(|c| format!("#{:02x}{:02x}{:02x}", c.0[0], c.0[1], c.0[2])).unwrap_or_default();
+    let (typed, field) = edited_text_field("accent-hex".into(), &hex, "#2563eb".into(), window, cx);
+    if let Some(c) = typed.and_then(|s| Rgba::parse(&s)).map(crate::theme::stored_accent)
+        && own != Some(c)
+    {
+        // Not while this is being drawn.
+        cx.defer(move |cx| set_accent(Some(c), cx));
+    }
+    let auto = button("accent-auto", tr("Automatic"), if own.is_none() { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(|_, _, cx| set_accent(None, cx));
+    let swatches = ACCENTS.map(|c| {
+        let c = Rgba([(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]);
+        let on = own == Some(c);
+        crate::ui::widgets::color_swatch(ElementId::Name(format!("accent-{:?}", c.0).into()), crate::theme::from_core(c), 22.0, on, if on { t.text } else { t.border }).on_click(move |_, _, cx| set_accent(Some(c), cx))
+    });
+    let pick = crate::ui::widgets::icon_button("color", tr("Pick from Screen"), t).on_click(|_, _, cx| {
+        cx.spawn(async move |cx| {
+            if let Some(c) = crate::ui::tools::pick_screen_color(cx).await {
+                cx.update(|cx| set_accent(Some(Rgba(c)), cx));
+            }
+        })
+        .detach();
+    });
+    div().flex().flex_wrap().items_center().justify_end().gap_2().child(auto).children(swatches).child(div().w(px(100.0)).child(field)).child(pick)
+}
+
+/// Ask, then put every setting back to its default (see [`Config::reset`]).
+fn ask_reset(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let answer = crate::ui::confirm::ask(
+            crate::ui::confirm::Confirm {
+                title: tr("Reset Settings").into(),
+                heading: tr("Put every setting and hotkey back to its default?").into(),
+                warning: Vec::new(),
+                message: tr("The settings used now are saved in a file first; Import Settings brings them back.").into(),
+                details: vec![
+                    tr("These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups.").into(),
+                ],
+                changes: Vec::new(),
+                confirm: tr("Reset Settings").into(),
+                cancel: tr("Cancel").into(),
+                danger: true,
+                checkbox: None,
+                type_to_confirm: None,
+            },
+            cx,
+        )
+        .await;
+        if !answer.confirmed {
+            return log::info!("settings not reset: cancelled");
+        }
+        let r = cx.update(|cx| {
+            // What was typed just now belongs in the copy.
+            crate::ui::main_window::flush_edits(cx);
+            let before = AppState::config(cx).clone();
+            let copy = save_copy(&before, &captare_core::paths::config_dir())?;
+            let after = before.reset();
+            AppState::update_config(cx, |c| *c = after);
+            crate::app::apply_config(&before, cx);
+            log::info!("settings reset; the earlier ones are in {}", copy.display());
+            anyhow::Ok(copy)
+        });
+        cx.update(|cx| match r {
+            Ok(copy) => {
+                let show = vec![(Command::RevealPath { path: copy.clone() }, tr("Show in Folder"))];
+                crate::pipeline::notify(tr("Settings reset"), trf!("The earlier settings are in {path}", path = copy.display()), None, show, cx)
+            }
+            // Nothing was changed: the copy comes first.
+            Err(e) => crate::pipeline::error(tr("The settings were not reset"), &e, cx),
+        });
+    })
+    .detach();
+}
+
+/// Write `c` to a new file in `dir`, readable by the user only, and make sure it reads back
+/// as the same.
+fn save_copy(c: &Config, dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    let text = toml::to_string_pretty(c)?;
+    let path = dir.join(captare_core::naming::expand("captare-settings-%y-%mo-%d-%h%mi%s.toml", &Default::default()));
+    anyhow::ensure!(!path.exists(), "{} is there already", path.display());
+    captare_core::fsutil::ensure_private_dir(dir)?;
+    captare_core::fsutil::atomic_write(&path, text.as_bytes(), 0o600)?;
+    anyhow::ensure!(std::fs::read_to_string(&path)? == text && Config::parse(&text)? == Config { load_error: None, ..c.clone() }, "{} can't be read back", path.display());
+    Ok(path)
 }
 
 /// ShareX's Integration settings: Explorer's right-click menu, Send To, `.sxcu` files.
@@ -1211,5 +1374,28 @@ mod lookup_cache_tests {
         let Some(old) = Instant::now().checked_sub(Duration::from_secs(11)) else { return };
         cache.lock().unwrap().as_mut().unwrap().0 = old;
         assert_eq!(cached(&cache, look), 2);
+    }
+
+    #[test]
+    fn the_settings_are_kept_before_a_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = super::Config::default();
+        c.output.jpeg_quality = 61;
+        let copy = super::save_copy(&c, dir.path()).unwrap();
+        assert_eq!(super::Config::parse(&std::fs::read_to_string(&copy).unwrap()).unwrap(), c);
+        // Never over an earlier copy.
+        if super::save_copy(&c, dir.path()).is_ok() {
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn an_accent_is_never_taken_for_the_desktops() {
+        let mut g = captare_core::config::General::default();
+        assert_eq!(crate::theme::own_accent(&g), None);
+        g.accent = crate::theme::stored_accent(g.accent);
+        assert!(crate::theme::own_accent(&g).is_some());
+        // Never see-through.
+        assert_eq!(crate::theme::stored_accent(captare_core::effects::Rgba([1, 2, 3, 4])).0, [1, 2, 3, 255]);
     }
 }

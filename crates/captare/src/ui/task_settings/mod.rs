@@ -136,14 +136,18 @@ impl TaskPage {
     pub(crate) fn settings(self) -> Vec<&'static str> {
         match self {
             TaskPage::Task => vec![],
-            TaskPage::AfterCapture => captare_core::AfterCaptureTask::all().iter().map(|a| tr(a.label())).collect(),
+            TaskPage::AfterCapture => captare_core::AfterCaptureTask::all()
+                .iter()
+                .map(|a| tr(a.label()))
+                .chain([tr("Quick Tasks"), tr("Printing"), tr("Margins"), tr("Rotate to Fit the Page"), tr("Shrink to Fit the Page"), tr("Enlarge to Fill the Page"), tr("Center on the Page")])
+                .collect(),
             TaskPage::AfterUpload => captare_core::AfterUploadTask::all()
                 .iter()
                 .map(|a| tr(a.label()))
                 .chain([tr("Link Format"), tr("Notification Text"), tr("Rewrite Links Matching"), tr("Force HTTPS"), tr("Shorten Long Links"), tr("Share URL"), tr("Your Copy Formats")])
                 .collect(),
             TaskPage::Destinations => vec![tr("Images"), tr("Text"), tr("Files"), tr("URL Shortener"), tr("Fallbacks When an Upload Fails")],
-            TaskPage::Files => vec![tr("Folder"), tr("Organize Folders"), tr("Subfolder"), tr("File Name"), tr("Next Counter Number")],
+            TaskPage::Files => vec![tr("Folder"), tr("Second Folder"), tr("Organize Folders"), tr("Subfolder"), tr("File Name"), tr("Next Counter Number")],
             TaskPage::Notifications => vec![tr("Style"), tr("Position"), tr("Screen"), tr("Shown For"), tr("Fade Out"), tr("Width"), tr("Left Click"), tr("Right Click"), tr("Middle Click"), tr("Sounds")],
             TaskPage::Image => vec![tr("Format"), tr("PNG Compression"), tr("JPEG Quality"), tr("Use Another Format for Large Images"), tr("Remove Private Metadata"), tr("Thumbnails")],
             TaskPage::Effects => vec![tr("Add Image Effects"), tr("Beautify Image"), tr("Effect Presets")],

@@ -131,6 +131,7 @@ fn ask_delete_files(entries: Vec<HistoryEntry>, window: &mut Window, cx: &mut Ap
     let files: Vec<(i64, Option<PathBuf>)> = entries.iter().map(|e| (e.id, e.file_path.clone())).collect();
     let names = entries.iter().take(10).map(|e| e.file_name.clone()).collect::<Vec<_>>().join("\n");
     let names = if entries.len() > 10 { format!("{names}\n…") } else { names };
+    let names = format!("{names}\n\n{}", crate::deleting::consequence(AppState::config(cx).general.delete_to_trash));
     let question = trn!("Delete {n} file from disk?", "Delete {n} files from disk?", entries.len());
     let answer = window.prompt(gpui::PromptLevel::Warning, &question, Some(&names), &[tr("Delete"), tr("Cancel")], cx);
     cx.spawn(async move |cx| {

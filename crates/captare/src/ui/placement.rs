@@ -146,13 +146,26 @@ fn restored(saved: Option<Placement>, default: Bounds<Pixels>, remember: Remembe
     })
 }
 
+/// What to bring back of a window that would get `remember` back, and whether its place is
+/// part of it, by the settings for sizes and positions; `None`: nothing.
+fn wanted(remember: Remember, sizes: bool, positions: bool, positions_work: bool) -> Option<(Remember, bool)> {
+    match (sizes, positions) {
+        (true, true) => Some((remember, positions_work)),
+        (true, false) => (remember == Remember::All).then_some((remember, false)),
+        (false, true) => positions_work.then_some((Remember::Place, true)),
+        (false, false) => None,
+    }
+}
+
 /// The bounds a window named `title` opens with: where it was left, else `opts`'s own.
 pub fn apply(title: &str, remember: Remember, opts: &mut gpui::WindowOptions, cx: &App) -> bool {
     let Some(WindowBounds::Windowed(default)) = opts.window_bounds else { return false };
     let screens: Vec<_> = cx.displays().iter().map(|d| d.bounds()).collect();
-    follow(title, true);
+    let g = &crate::state::AppState::config(cx).general;
+    follow(title, g.remember_window_position);
+    let Some((remember, positions)) = wanted(remember, g.remember_window_size, g.remember_window_position, positions_work()) else { return false };
     let saved = with(|m| m.get(&key(title)).copied());
-    match restored(saved, default, remember, &screens, positions_work()) {
+    match restored(saved, default, remember, &screens, positions) {
         Some(b) => {
             log::debug!("window \"{}\" opens where it was left: {b:?}", key(title));
             opts.window_bounds = Some(b);
@@ -302,6 +315,17 @@ mod tests {
 
     fn b(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    #[test]
+    fn sizes_and_places_are_brought_back_as_set() {
+        use Remember::{All, Place};
+        assert_eq!((wanted(All, true, true, true), wanted(Place, true, true, true)), (Some((All, true)), Some((Place, true))));
+        // Wayland: as before.
+        assert_eq!(wanted(All, true, true, false), Some((All, false)));
+        assert_eq!((wanted(All, true, false, true), wanted(Place, true, false, true)), (Some((All, false)), None));
+        assert_eq!((wanted(All, false, true, true), wanted(All, false, true, false)), (Some((Place, true)), None));
+        assert_eq!(wanted(All, false, false, true), None);
     }
 
     #[test]

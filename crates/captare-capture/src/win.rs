@@ -834,6 +834,13 @@ pub fn foreground_window() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }
 
+/// Whether `hwnd` is one of this process's windows.
+pub(crate) fn is_own_window(hwnd: isize) -> bool {
+    let mut pid = 0;
+    // SAFETY: only asks who owns the window; a handle that is no window answers nobody.
+    hwnd != 0 && unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid)) } != 0 && pid == std::process::id()
+}
+
 /// Bring a window of this process to the front and give it the focus, even when it
 /// opened without user input (after an update), where Windows would only flash its
 /// taskbar button.

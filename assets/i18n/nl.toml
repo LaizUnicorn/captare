@@ -1627,7 +1627,7 @@
 "Delete File from Disk (Shift+Delete)" = "Bestand van schijf verwijderen (Shift+Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "Het bestand van de schijf verwijderen? Dit kan niet ongedaan worden gemaakt."
+"Delete the file from disk?" = "Het bestand van de schijf verwijderen?"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "Bestand verwijderen"
@@ -7321,8 +7321,6 @@
 "Delete Files" = "Bestanden verwijderen"
 "Ctrl+click adds or removes an item, Shift+click selects a range, Ctrl+A selects all." = "Ctrl+klik voegt een item toe of verwijdert het, Shift+klik selecteert een bereik, Ctrl+A selecteert alles."
 "{n} item selected" = { one = "{n} item geselecteerd", other = "{n} items geselecteerd" }
-"Delete {n} file from disk? This cannot be undone." = { one = "{n} bestand van schijf verwijderen? Dit kan niet ongedaan worden gemaakt.", other = "{n} bestanden van schijf verwijderen? Dit kan niet ongedaan worden gemaakt." }
-
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Sidebar Logo" = "Logo in zijbalk"
 "Show the Captare logo and name above the Home tab" = "Het Captare-logo en de naam boven het tabblad Start tonen"
@@ -7750,3 +7748,111 @@
 "The folder can't be shown" = "De map kan niet worden getoond"
 "No Uploader Is Turned On" = "Er staat geen uploader aan"
 "Choose one under Destinations." = "Kies er een onder Bestemmingen."
+
+"The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "De Prullenbak kan het niet opnemen (een netwerkstation of een heel groot bestand), dus het is niet verwijderd. Zet \"Verwijderde bestanden naar de Prullenbak verplaatsen\" uit in de instellingen om zulke bestanden definitief te verwijderen."
+
+"The trash can't take it, so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Trash in Settings." = "De prullenbak kan het niet opnemen, dus het is niet verwijderd. Zet \"Verwijderde bestanden naar de prullenbak verplaatsen\" uit in de instellingen om zulke bestanden definitief te verwijderen."
+
+"You can restore it from the Recycle Bin." = "Je kunt het terugzetten vanuit de Prullenbak."
+
+"You can restore it from the trash." = "Je kunt het terugzetten vanuit de prullenbak."
+
+"Accent Color" = "Accentkleur"
+
+"The color of switches, buttons and selections. Automatic follows your desktop" = "De kleur van schakelaars, knoppen en selecties. Automatisch volgt je bureaublad"
+
+"Compact Mode" = "Compacte modus"
+
+"Less space between settings, menu entries and pages, so more fits on the screen" = "Minder ruimte tussen instellingen, menu-items en pagina's, zodat er meer op het scherm past"
+
+"Remember Window Size" = "Venstergrootte onthouden"
+
+"Windows open at the size they were left at" = "Vensters openen in hun laatste grootte"
+
+"Remember Window Position" = "Vensterpositie onthouden"
+
+"Windows open where they were left" = "Vensters openen waar ze het laatst stonden"
+
+"Progress on the Taskbar" = "Voortgang op de taakbalk"
+
+"Show how far uploads are on Captare's taskbar button" = "Toon hoe ver uploads zijn op de taakbalkknop van Captare"
+
+"Pause Shortcuts During Full Screen" = "Sneltoetsen pauzeren bij volledig scherm"
+
+"Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording" = "Sneltoetsen doen niets zolang een game, video of presentatie het scherm vult, behalve tijdens een opname"
+
+"Search Text in Screenshots" = "Tekst in schermafbeeldingen doorzoeken"
+
+"Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture" = "Leest op deze computer de tekst in elke nieuwe opname, zodat zoeken in de geschiedenis die vindt. Kost na elke opname wat processortijd"
+
+"No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "Er is geen tekstherkenning beschikbaar. Installeer Tesseract, of een taal met tekstherkenning in Windows."
+
+"Move Deleted Files to the Recycle Bin" = "Verwijderde bestanden naar de Prullenbak verplaatsen"
+
+"Move Deleted Files to the Trash" = "Verwijderde bestanden naar de prullenbak verplaatsen"
+
+"Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good" = "Bestanden die je verwijdert op de startpagina, in de geschiedenis of na het uploaden, zijn terug te zetten. Uit: ze worden definitief verwijderd"
+
+"Progress on the Tray Icon" = "Voortgang op het systeemvakpictogram"
+
+"Show how far uploads are as a small bar on the icon" = "Toon hoe ver uploads zijn als een klein balkje op het pictogram"
+
+"Reset Settings" = "Instellingen herstellen"
+
+"Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first" = "Alle instellingen en sneltoetsen terug naar standaard. Bestanden, geschiedenis, accounts en mappen blijven, en de huidige instellingen worden eerst in een bestand opgeslagen"
+
+"Put every setting and hotkey back to its default?" = "Alle instellingen en sneltoetsen terugzetten naar standaard?"
+
+"The settings used now are saved in a file first; Import Settings brings them back." = "De huidige instellingen worden eerst in een bestand opgeslagen; \"Instellingen importeren\" brengt ze terug."
+
+"These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups." = "Dit blijft: je bestanden, geschiedenis, accounts en bestemmingen, mappen, effectvoorinstellingen, eigen acties, kopieerformaten, bewaakte mappen, archieven en back-ups."
+
+"Settings reset" = "Instellingen hersteld"
+
+"The earlier settings are in {path}" = "De eerdere instellingen staan in {path}"
+
+"The settings were not reset" = "De instellingen zijn niet hersteld"
+
+"Printing" = "Afdrukken"
+
+"Margins" = "Marges"
+
+"Rotate to Fit the Page" = "Draaien om op de pagina te passen"
+
+"Shrink to Fit the Page" = "Verkleinen om op de pagina te passen"
+
+"Enlarge to Fill the Page" = "Vergroten om de pagina te vullen"
+
+"Center on the Page" = "Centreren op de pagina"
+
+"Second Folder" = "Tweede map"
+
+"The choices offered after a capture when \"Show Quick Task Menu\" is on." = "De keuzes na een opname als \"Menu met snelle taken tonen\" aan staat."
+
+"Nothing" = "Niets"
+
+"New Quick Task" = "Nieuwe snelle taak"
+
+"Add Quick Task" = "Snelle taak toevoegen"
+
+"Choose the Page Layout Here" = "Pagina-indeling hier kiezen"
+
+"Print with the options below. Off: Windows' own print window lays the page out" = "Afdrukken met de opties hieronder. Uit: het afdrukvenster van Windows deelt de pagina in"
+
+"Print with the options below. Off: the printing system lays the page out" = "Afdrukken met de opties hieronder. Uit: het afdruksysteem deelt de pagina in"
+
+"Ask for the Printer" = "Naar de printer vragen"
+
+"Off: prints on the default printer right away" = "Uit: drukt meteen af op de standaardprinter"
+
+"{n} mm" = "{n} mm"
+
+"Wide pictures are turned sideways on upright paper" = "Brede afbeeldingen worden gedraaid op staand papier"
+
+"Off: large pictures keep their size and are cut at the edge" = "Uit: grote afbeeldingen houden hun grootte en worden aan de rand afgesneden"
+
+"Captare's own folder" = "De eigen map van Captare"
+
+"Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "Schermafbeeldingen en opnames gaan hierheen zolang er niet naar de eerste map geschreven kan worden, bijvoorbeeld een station dat niet verbonden is"
+
+"Edit Quick Tasks…" = "Snelle taken bewerken…"
