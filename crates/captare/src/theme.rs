@@ -57,7 +57,41 @@ pub fn from_core(c: captare_core::effects::Rgba) -> Rgba {
     Rgba::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a as f32 / 255.0)
 }
 
+/// Compact Mode is on.
+static COMPACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `normal`, or `tight` in Compact Mode.
+pub fn room(normal: f32, tight: f32) -> f32 {
+    if COMPACT.load(std::sync::atomic::Ordering::Relaxed) { tight } else { normal }
+}
+
+/// The accent color set in `g`; `None`: the desktop's.
+pub fn own_accent(g: &captare_core::config::General) -> Option<captare_core::effects::Rgba> {
+    Some(g.accent).filter(|a| *a != captare_core::config::General::default().accent)
+}
+
+/// `c` as the setting stores it: the default color there stands for "the desktop's", so
+/// that very color is kept as the one next to it.
+pub fn stored_accent(c: captare_core::effects::Rgba) -> captare_core::effects::Rgba {
+    let [r, g, b, _] = c.0;
+    let c = captare_core::effects::Rgba([r, g, b, 255]);
+    if c == captare_core::config::General::default().accent { captare_core::effects::Rgba([r, g, b + 1, 255]) } else { c }
+}
+
+/// Use the theme, accent and spacing of the settings, now.
+pub fn apply(cx: &mut App) {
+    let t = Theme::of(&cx.global::<crate::state::AppState>().config.general, cx.window_appearance());
+    cx.set_global(t);
+    cx.refresh_windows();
+}
+
 impl Theme {
+    /// What `g` chooses.
+    pub fn of(g: &captare_core::config::General, appearance: WindowAppearance) -> Theme {
+        COMPACT.store(g.compact, std::sync::atomic::Ordering::Relaxed);
+        Theme::detect(g.theme, appearance, own_accent(g).map(from_core))
+    }
+
     /// The danger colour for text: moved a little toward the text colour, so red words
     /// read as well as the rest on light and dark backgrounds (about 5.5:1 with the
     /// default themes, where plain danger is 3.7:1).
@@ -165,13 +199,8 @@ impl Theme {
 
     /// Re-detect (e.g. when the system switches dark/light) and store globally.
     pub fn follow_system(appearance: WindowAppearance, cx: &mut App) {
-        let (pref, accent) = {
-            let st = cx.global::<crate::state::AppState>();
-            let c = &st.config.general;
-            let def = captare_core::config::General::default().accent;
-            (c.theme, (c.accent != def).then(|| from_core(c.accent)))
-        };
-        cx.set_global(Theme::detect(pref, appearance, accent));
+        let t = Theme::of(&cx.global::<crate::state::AppState>().config.general, appearance);
+        cx.set_global(t);
     }
 }
 
@@ -210,8 +239,7 @@ pub fn probe(cx: &mut App) {
             cx.update(|cx| {
                 let st = cx.global::<crate::state::AppState>();
                 let g = st.config.general.clone();
-                let def = captare_core::config::General::default().accent;
-                cx.set_global(Theme::detect(g.theme, cx.window_appearance(), (g.accent != def).then(|| from_core(g.accent))));
+                cx.set_global(Theme::of(&g, cx.window_appearance()));
                 crate::icon_theme::set(&g.icon_theme);
                 crate::app::refresh_tray_color(cx);
                 cx.refresh_windows();

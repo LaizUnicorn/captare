@@ -60,9 +60,10 @@ pub fn output_path(task: &TaskSettings, ctx: &NameContext, ext: &str, base: &Pat
 }
 
 /// Save an encoded image in `dir` under the task's names or, when that fails (a drive that
-/// is missing, full or read-only), in `spare`, so the capture isn't lost. Returns the file
-/// and what went wrong in `dir`.
-pub fn save_image(task: &TaskSettings, ctx: &NameContext, ext: &str, bytes: &[u8], dir: &Path, spare: &Path) -> (Option<PathBuf>, Option<anyhow::Error>) {
+/// is missing, full or read-only), in the first of `spare` that works, so the capture isn't
+/// lost. The last of those is Captare's own folder. Returns the file and what went wrong in
+/// `dir`.
+pub fn save_image(task: &TaskSettings, ctx: &NameContext, ext: &str, bytes: &[u8], dir: &Path, spare: &[PathBuf]) -> (Option<PathBuf>, Option<anyhow::Error>) {
     save_image_tries(task, ctx, ext, bytes, dir, spare, SAVE_RETRIES)
 }
 
@@ -77,7 +78,7 @@ pub fn save_image_tries(
     ext: &str,
     bytes: &[u8],
     dir: &Path,
-    spare: &Path,
+    spare: &[PathBuf],
     retries: &[std::time::Duration],
 ) -> (Option<PathBuf>, Option<anyhow::Error>) {
     let save = |task: &TaskSettings, dir: &Path| -> anyhow::Result<PathBuf> {
@@ -101,12 +102,17 @@ pub fn save_image_tries(
         Ok(p) => return (Some(p), None),
         Err(e) => e,
     };
-    let flat = TaskSettings { subfolder_template: String::new(), ..task.clone() };
-    let copy = fsutil::ensure_private_dir(spare).map_err(anyhow::Error::from).and_then(|_| save(&flat, spare));
-    if let Err(e) = &copy {
-        log::error!("{}no copy in {} either: {e:#}", trail::current(), spare.display());
+    let (flat, spares) = (TaskSettings { subfolder_template: String::new(), ..task.clone() }, spare.len());
+    for (i, spare) in spare.iter().enumerate() {
+        // The user's second folder is laid out like the first; Captare's own is private.
+        let own = i + 1 == spares;
+        let copy = if own { fsutil::ensure_private_dir(spare).map_err(anyhow::Error::from).and_then(|_| save(&flat, spare)) } else { save(task, spare) };
+        match copy {
+            Ok(p) => return (Some(p), Some(error)),
+            Err(e) => log::error!("{}no copy in {} either: {e:#}", trail::current(), spare.display()),
+        }
     }
-    (copy.ok(), Some(error))
+    (None, Some(error))
 }
 
 /// The image format for a file extension.
@@ -978,15 +984,21 @@ mod tests {
     #[test]
     fn a_capture_that_cannot_be_saved_gets_a_copy() {
         let dir = tempfile::tempdir().unwrap();
-        let (shots, spare) = (dir.path().join("shots"), dir.path().join("spare"));
+        let (shots, second, spare) = (dir.path().join("shots"), dir.path().join("second"), dir.path().join("spare"));
         let task = TaskSettings { subfolder_template: "%y".into(), ..TaskSettings::default() };
-        let save = || save_image_tries(&task, &NameContext::default(), "png", b"PNG", &shots, &spare, &[]);
+        let save = || save_image_tries(&task, &NameContext::default(), "png", b"PNG", &shots, &[second.clone(), spare.clone()], &[]);
         let (p, e) = save();
         assert!(p.is_some_and(|p| p.starts_with(&shots)) && e.is_none());
         assert!(!spare.exists());
         std::fs::remove_dir_all(&shots).unwrap();
         // A file where the folder should be, like a drive that isn't there.
         std::fs::write(&shots, b"").unwrap();
+        // The second folder comes next, with the same subfolders.
+        let (p, e) = save();
+        let p = p.unwrap();
+        assert!(p.starts_with(&second) && p.parent() != Some(second.as_path()) && e.is_some() && !spare.exists());
+        std::fs::remove_dir_all(&second).unwrap();
+        std::fs::write(&second, b"").unwrap();
         let (p, e) = save();
         let p = p.unwrap();
         assert_eq!((p.parent(), std::fs::read(&p).unwrap()), (Some(spare.as_path()), b"PNG".to_vec()));
@@ -1011,7 +1023,7 @@ mod tests {
             }
         });
         let retries = [std::time::Duration::from_millis(400)];
-        let (p, e) = save_image_tries(&TaskSettings::default(), &NameContext::default(), "png", b"PNG", &shots, &spare, &retries);
+        let (p, e) = save_image_tries(&TaskSettings::default(), &NameContext::default(), "png", b"PNG", &shots, std::slice::from_ref(&spare), &retries);
         back.join().unwrap();
         let p = p.unwrap();
         assert!(p.starts_with(&shots) && e.is_none(), "{p:?} {e:?}");

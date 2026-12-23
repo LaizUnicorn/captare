@@ -92,7 +92,33 @@ pub fn tray_image(size: u32, recording: bool, mono: Option<[u8; 3]>) -> RgbaImag
     if badge_on() {
         draw_badge(&mut img);
     }
+    let progress = PROGRESS.load(std::sync::atomic::Ordering::Relaxed);
+    if progress != NO_PROGRESS {
+        draw_progress(&mut img, progress);
+    }
     img
+}
+
+/// Percent of the upload the tray icon shows; [`NO_PROGRESS`]: none.
+static PROGRESS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(NO_PROGRESS);
+const NO_PROGRESS: u8 = u8::MAX;
+
+pub fn set_progress(percent: Option<u8>) {
+    PROGRESS.store(percent.map_or(NO_PROGRESS, |p| p.min(100)), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A bar along the bottom edge, filled to `percent`: green on a dark track, to be seen on
+/// light and dark panels.
+fn draw_progress(img: &mut RgbaImage, percent: u8) {
+    let (w, h) = img.dimensions();
+    let thick = (h / 5).max(3);
+    let filled = (w * u32::from(percent) + 50) / 100;
+    for y in h.saturating_sub(thick)..h {
+        for x in 0..w {
+            let edge = y == h - thick || y + 1 == h || x == 0 || x + 1 == w;
+            img.put_pixel(x, y, if x < filled && !edge { Rgba([0x4a, 0xde, 0x80, 255]) } else { Rgba([0x1f, 0x29, 0x37, 255]) });
+        }
+    }
 }
 
 /// A red disc with a white "!" in the top-right corner ("an update is available").
@@ -277,5 +303,16 @@ mod tests {
             }
         }
     }
-}
 
+    #[test]
+    fn progress_is_a_bar_at_the_bottom() {
+        for size in [16, 20, 32] {
+            let plain = super::draw(size, false);
+            let mut img = plain.clone();
+            super::draw_progress(&mut img, 50);
+            let green = |x: u32| img.get_pixel(x, size - 2).0 == [0x4a, 0xde, 0x80, 255];
+            assert!(green(2) && green(size / 2 - 1) && !green(size / 2) && !green(size - 2));
+            assert_eq!(img.get_pixel(size / 2, size / 2), plain.get_pixel(size / 2, size / 2), "the icon stays above it");
+        }
+    }
+}

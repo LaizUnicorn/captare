@@ -1627,7 +1627,7 @@
 "Delete File from Disk (Shift+Delete)" = "Elimina file dal disco (Shift+Canc)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "Eliminare il file dal disco? L'operazione non può essere annullata."
+"Delete the file from disk?" = "Eliminare il file dal disco?"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "Elimina file"
@@ -7321,8 +7321,6 @@
 "Delete Files" = "Elimina file"
 "Ctrl+click adds or removes an item, Shift+click selects a range, Ctrl+A selects all." = "Ctrl+clic aggiunge o rimuove un elemento, Maiusc+clic seleziona un intervallo, Ctrl+A seleziona tutto."
 "{n} item selected" = { one = "{n} elemento selezionato", other = "{n} elementi selezionati" }
-"Delete {n} file from disk? This cannot be undone." = { one = "Eliminare {n} file dal disco? L'operazione non può essere annullata.", other = "Eliminare {n} file dal disco? L'operazione non può essere annullata." }
-
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Sidebar Logo" = "Logo della barra laterale"
 "Show the Captare logo and name above the Home tab" = "Mostra il logo e il nome di Captare sopra la scheda Home"
@@ -7750,3 +7748,117 @@
 "The folder can't be shown" = "Impossibile mostrare la cartella"
 "No Uploader Is Turned On" = "Nessun servizio di caricamento è attivo"
 "Choose one under Destinations." = "Scegline uno in Destinazioni."
+
+"The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "Il Cestino non può contenerlo (unità di rete o file molto grande), quindi non è stato eliminato. Per eliminare definitivamente questi file, disattiva «Sposta i file eliminati nel Cestino» nelle impostazioni."
+
+"The trash can't take it, so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Trash in Settings." = "Il cestino non può contenerlo, quindi non è stato eliminato. Per eliminare definitivamente questi file, disattiva «Sposta i file eliminati nel cestino» nelle impostazioni."
+
+"You can restore it from the Recycle Bin." = "Puoi ripristinarlo dal Cestino."
+
+"You can restore it from the trash." = "Puoi ripristinarlo dal cestino."
+
+"Accent Color" = "Colore di evidenziazione"
+
+"The color of switches, buttons and selections. Automatic follows your desktop" = "Il colore di interruttori, pulsanti e selezioni. Automatico segue il desktop"
+
+"Compact Mode" = "Modalità compatta"
+
+"Less space between settings, menu entries and pages, so more fits on the screen" = "Meno spazio tra impostazioni, voci di menu e pagine, per vedere di più sullo schermo"
+
+"Remember Window Size" = "Ricorda la dimensione delle finestre"
+
+"Windows open at the size they were left at" = "Le finestre si aprono con l'ultima dimensione"
+
+"Remember Window Position" = "Ricorda la posizione delle finestre"
+
+"Windows open where they were left" = "Le finestre si aprono dov'erano"
+
+"Progress on the Taskbar" = "Avanzamento sulla barra delle applicazioni"
+
+"Show how far uploads are on Captare's taskbar button" = "Mostra l'avanzamento dei caricamenti sul pulsante di Captare nella barra delle applicazioni"
+
+"Pause Shortcuts During Full Screen" = "Sospendi le scorciatoie a schermo intero"
+
+"Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording" = "Le scorciatoie non fanno nulla mentre un gioco, un video o una presentazione occupa lo schermo, tranne durante una registrazione"
+
+"Search Text in Screenshots" = "Cerca il testo negli screenshot"
+
+"Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture" = "Legge su questo computer il testo di ogni nuova cattura, così una ricerca nella cronologia lo trova. Usa un po' di processore dopo ogni cattura"
+
+"No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "Nessun riconoscimento del testo disponibile. Installa Tesseract, o una lingua con riconoscimento del testo in Windows."
+
+"Move Deleted Files to the Recycle Bin" = "Sposta i file eliminati nel Cestino"
+
+"Move Deleted Files to the Trash" = "Sposta i file eliminati nel cestino"
+
+"Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good" = "I file eliminati dalla Home e dalla cronologia, o dopo il caricamento, si possono ripristinare. Disattivato: vengono eliminati definitivamente"
+
+"Progress on the Tray Icon" = "Avanzamento sull'icona nell'area di notifica"
+
+"Show how far uploads are as a small bar on the icon" = "Mostra l'avanzamento dei caricamenti come una piccola barra sull'icona"
+
+"Reset Settings" = "Ripristina impostazioni"
+
+"Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first" = "Tutte le impostazioni e scorciatoie tornano ai valori predefiniti. File, cronologia, account e cartelle restano, e le impostazioni attuali vengono prima salvate in un file"
+
+"Put every setting and hotkey back to its default?" = "Riportare tutte le impostazioni e scorciatoie ai valori predefiniti?"
+
+"The settings used now are saved in a file first; Import Settings brings them back." = "Le impostazioni attuali vengono prima salvate in un file; «Importa impostazioni» le recupera."
+
+"These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups." = "Restano: i tuoi file, la cronologia, gli account e le destinazioni, le cartelle, i preset degli effetti, le azioni personalizzate, i formati di copia, le cartelle monitorate, gli archivi e i backup."
+
+"Settings reset" = "Impostazioni ripristinate"
+
+"The earlier settings are in {path}" = "Le impostazioni precedenti sono in {path}"
+
+"The settings were not reset" = "Le impostazioni non sono state ripristinate"
+
+"Printing" = "Stampa"
+
+"Margins" = "Margini"
+
+"Rotate to Fit the Page" = "Ruota per adattare alla pagina"
+
+"Shrink to Fit the Page" = "Riduci per adattare alla pagina"
+
+"Enlarge to Fill the Page" = "Ingrandisci per riempire la pagina"
+
+"Center on the Page" = "Centra nella pagina"
+
+"Second Folder" = "Seconda cartella"
+
+"The choices offered after a capture when \"Show Quick Task Menu\" is on." = "Le scelte offerte dopo una cattura quando «Mostra menu attività rapide» è attivo."
+
+"Nothing" = "Niente"
+
+"New Quick Task" = "Nuova attività rapida"
+
+"Add Quick Task" = "Aggiungi attività rapida"
+
+"Choose the Page Layout Here" = "Scegli qui il layout della pagina"
+
+"Print with the options below. Off: Windows' own print window lays the page out" = "Stampa con le opzioni qui sotto. Disattivato: la finestra di stampa di Windows impagina"
+
+"Print with the options below. Off: the printing system lays the page out" = "Stampa con le opzioni qui sotto. Disattivato: il sistema di stampa impagina"
+
+"Ask for the Printer" = "Chiedi la stampante"
+
+"Off: prints on the default printer right away" = "Disattivato: stampa subito sulla stampante predefinita"
+
+"{n} mm" = "{n} mm"
+
+"Wide pictures are turned sideways on upright paper" = "Le immagini larghe vengono ruotate sulla carta verticale"
+
+"Off: large pictures keep their size and are cut at the edge" = "Disattivato: le immagini grandi mantengono la dimensione e vengono tagliate al bordo"
+
+"Captare's own folder" = "La cartella propria di Captare"
+
+"Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "Catture e registrazioni vanno qui finché non si può scrivere nella prima cartella, ad esempio se un'unità non è collegata"
+
+"Edit Quick Tasks…" = "Modifica attività rapide…"
+
+"Preview Background" = "Sfondo dell'anteprima"
+
+"The dark area around the picture. See-Through lets what is behind it show faintly" = "L'area scura intorno all'immagine. Traslucido lascia intravedere ciò che c'è dietro"
+
+"See-Through" = "Traslucido"

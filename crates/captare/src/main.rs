@@ -21,6 +21,7 @@ mod command;
 mod console;
 mod crash;
 mod debug_hooks;
+mod deleting;
 mod diagnostics;
 mod headless;
 mod icon;

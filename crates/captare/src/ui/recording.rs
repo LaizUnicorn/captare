@@ -51,6 +51,7 @@ pub fn is_recording(cx: &App) -> bool {
 
 /// A recording is being set up (region selection, countdown, portal dialog).
 static STARTING: AtomicBool = AtomicBool::new(false);
+
 /// The recording being set up should not start (Cancel on the bar, the hotkey again,
 /// `captare record stop`).
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -607,17 +608,16 @@ fn options(gif: bool, region: Option<Rect>, window: bool, shown: Option<Rect>, t
     let output = match reserve_in(task, &ctx, format.extension(), &r.output_dir) {
         Ok(o) => o,
         Err(e) => {
-            // The folder is missing, full or read-only: record into Captare's own folder
-            // rather than not at all.
-            let spare = captare_core::paths::data_dir().join("captures");
+            // The folder is missing, full or read-only: record into the second one, else into
+            // Captare's own, rather than not at all.
             let flat = TaskSettings { subfolder_template: String::new(), ..task.clone() };
-            let o = match fsutil::ensure_private_dir(&spare).map_err(anyhow::Error::from).and_then(|_| reserve_in(&flat, &ctx, format.extension(), &spare)) {
-                Ok(o) => o,
-                Err(e2) => {
-                    log::error!("{}no recording file in {} either: {e2:#}", crate::trail::current(), spare.display());
-                    return Err(e);
-                }
+            let spares = c.output.spare_dirs();
+            let reserve = |(i, spare): (usize, &std::path::PathBuf)| {
+                let own = i + 1 == spares.len();
+                let r = if own { fsutil::ensure_private_dir(spare).map_err(anyhow::Error::from).and_then(|_| reserve_in(&flat, &ctx, format.extension(), spare)) } else { reserve_in(task, &ctx, format.extension(), spare) };
+                r.inspect_err(|e2| log::error!("{}no recording file in {} either: {e2:#}", crate::trail::current(), spare.display())).ok()
             };
+            let Some(o) = spares.iter().enumerate().find_map(reserve) else { return Err(e) };
             let shown = anyhow::anyhow!("{e:#}\n{}", trf!("The recording is saved to {path}", path = o.0.display()));
             log::error!("{}the recordings folder can't be used: {shown:#}", crate::trail::current());
             crate::pipeline::show_error(tr("Cannot record into the recordings folder"), &shown, cx);

@@ -1627,7 +1627,7 @@
 "Delete File from Disk (Shift+Delete)" = "从磁盘删除文件 (Shift+Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "从磁盘删除该文件？此操作无法撤销。"
+"Delete the file from disk?" = "从磁盘删除该文件？"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "删除文件"
@@ -7321,8 +7321,6 @@
 "Delete Files" = "删除文件"
 "Ctrl+click adds or removes an item, Shift+click selects a range, Ctrl+A selects all." = "Ctrl+单击添加或移除项目，Shift+单击选择范围，Ctrl+A 全选。"
 "{n} item selected" = { other = "已选择 {n} 项" }
-"Delete {n} file from disk? This cannot be undone." = { other = "从磁盘删除 {n} 个文件？此操作无法撤销。" }
-
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Sidebar Logo" = "侧边栏标志"
 "Show the Captare logo and name above the Home tab" = "在“主页”标签上方显示 Captare 标志和名称"
@@ -7750,3 +7748,117 @@
 "The folder can't be shown" = "无法显示该文件夹"
 "No Uploader Is Turned On" = "没有开启任何上传服务"
 "Choose one under Destinations." = "请在“目标”中选择一个。"
+
+"The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "回收站无法接收该文件（网络驱动器或文件过大），因此未删除。要永久删除此类文件，请在设置中关闭“将删除的文件移到回收站”。"
+
+"The trash can't take it, so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Trash in Settings." = "废纸篓无法接收该文件，因此未删除。要永久删除此类文件，请在设置中关闭“将删除的文件移到废纸篓”。"
+
+"You can restore it from the Recycle Bin." = "可以从回收站还原。"
+
+"You can restore it from the trash." = "可以从废纸篓还原。"
+
+"Accent Color" = "强调色"
+
+"The color of switches, buttons and selections. Automatic follows your desktop" = "开关、按钮和选中内容的颜色。自动跟随桌面"
+
+"Compact Mode" = "紧凑模式"
+
+"Less space between settings, menu entries and pages, so more fits on the screen" = "缩小设置、菜单项和页面之间的间距，让屏幕显示更多内容"
+
+"Remember Window Size" = "记住窗口大小"
+
+"Windows open at the size they were left at" = "窗口以上次的大小打开"
+
+"Remember Window Position" = "记住窗口位置"
+
+"Windows open where they were left" = "窗口在上次的位置打开"
+
+"Progress on the Taskbar" = "在任务栏显示进度"
+
+"Show how far uploads are on Captare's taskbar button" = "在 Captare 的任务栏按钮上显示上传进度"
+
+"Pause Shortcuts During Full Screen" = "全屏时暂停快捷键"
+
+"Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording" = "游戏、视频或演示文稿占满屏幕时快捷键不起作用，录制期间除外"
+
+"Search Text in Screenshots" = "搜索截图中的文字"
+
+"Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture" = "在本机读取每张新截图中的文字，以便在历史记录中搜索到。每次截图后会占用少量处理器时间"
+
+"No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "没有可用的文字识别。请安装 Tesseract，或在 Windows 中安装支持文字识别的语言。"
+
+"Move Deleted Files to the Recycle Bin" = "将删除的文件移到回收站"
+
+"Move Deleted Files to the Trash" = "将删除的文件移到废纸篓"
+
+"Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good" = "从主页和历史记录中删除或上传后删除的文件可以还原。关闭：永久删除"
+
+"Progress on the Tray Icon" = "在托盘图标显示进度"
+
+"Show how far uploads are as a small bar on the icon" = "在图标上用小条显示上传进度"
+
+"Reset Settings" = "重置设置"
+
+"Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first" = "所有设置和快捷键恢复默认。文件、历史记录、账户和文件夹保留，当前设置会先保存到文件"
+
+"Put every setting and hotkey back to its default?" = "将所有设置和快捷键恢复为默认值？"
+
+"The settings used now are saved in a file first; Import Settings brings them back." = "当前设置会先保存到文件；使用“导入设置”可以恢复。"
+
+"These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups." = "以下内容会保留：您的文件、历史记录、账户和目标、文件夹、效果预设、自定义操作、复制格式、监视文件夹、归档和备份。"
+
+"Settings reset" = "设置已重置"
+
+"The earlier settings are in {path}" = "之前的设置保存在 {path}"
+
+"The settings were not reset" = "设置未重置"
+
+"Printing" = "打印"
+
+"Margins" = "页边距"
+
+"Rotate to Fit the Page" = "旋转以适合页面"
+
+"Shrink to Fit the Page" = "缩小以适合页面"
+
+"Enlarge to Fill the Page" = "放大以填满页面"
+
+"Center on the Page" = "在页面居中"
+
+"Second Folder" = "第二文件夹"
+
+"The choices offered after a capture when \"Show Quick Task Menu\" is on." = "开启“显示快捷任务菜单”时，截图后提供的选项。"
+
+"Nothing" = "无"
+
+"New Quick Task" = "新建快捷任务"
+
+"Add Quick Task" = "添加快捷任务"
+
+"Choose the Page Layout Here" = "在此选择页面布局"
+
+"Print with the options below. Off: Windows' own print window lays the page out" = "使用下面的选项打印。关闭：由 Windows 打印窗口排版"
+
+"Print with the options below. Off: the printing system lays the page out" = "使用下面的选项打印。关闭：由打印系统排版"
+
+"Ask for the Printer" = "询问打印机"
+
+"Off: prints on the default printer right away" = "关闭：立即使用默认打印机打印"
+
+"{n} mm" = "{n} 毫米"
+
+"Wide pictures are turned sideways on upright paper" = "宽图片在纵向纸张上会旋转"
+
+"Off: large pictures keep their size and are cut at the edge" = "关闭：大图片保持原尺寸，超出边缘的部分会被裁掉"
+
+"Captare's own folder" = "Captare 自己的文件夹"
+
+"Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "第一个文件夹无法写入时（例如驱动器未连接），截图和录制会保存到这里"
+
+"Edit Quick Tasks…" = "编辑快捷任务…"
+
+"Preview Background" = "预览背景"
+
+"The dark area around the picture. See-Through lets what is behind it show faintly" = "图片周围的深色区域。半透明会隐约显示后面的内容"
+
+"See-Through" = "半透明"

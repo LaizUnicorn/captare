@@ -149,7 +149,7 @@ impl HistoryWindow {
                     .bg(with_alpha(t.danger, 0.12))
                     .border_1()
                     .border_color(with_alpha(t.danger, 0.5))
-                    .child(div().text_xs().child(tr("Delete the file from disk? This cannot be undone.")))
+                    .child(div().text_xs().child(format!("{} {}", tr("Delete the file from disk?"), crate::deleting::consequence(AppState::config(cx).general.delete_to_trash))))
                     .child(
                         div()
                             .flex()
@@ -327,7 +327,7 @@ impl HistoryWindow {
                     .bg(with_alpha(t.danger, 0.12))
                     .border_1()
                     .border_color(with_alpha(t.danger, 0.5))
-                    .child(div().text_xs().child(trn!("Delete {n} file from disk? This cannot be undone.", "Delete {n} files from disk? This cannot be undone.", n)))
+                    .child(div().text_xs().child(format!("{} {}", trn!("Delete {n} file from disk?", "Delete {n} files from disk?", n), crate::deleting::consequence(AppState::config(cx).general.delete_to_trash))))
                     .child(
                         div()
                             .flex()

@@ -82,9 +82,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         std::thread::spawn(crate::import::cleanup_old);
         let registry = Arc::new(captare_upload::Registry::load(&config));
 
-        let accent_default = captare_core::config::General::default().accent;
-        let accent = (config.general.accent != accent_default).then(|| crate::theme::from_core(config.general.accent));
-        cx.set_global(Theme::detect(config.general.theme, cx.window_appearance(), accent));
+        cx.set_global(Theme::of(&config.general, cx.window_appearance()));
 
         crate::icon_theme::set(&config.general.icon_theme);
         set_file_manager(&config.general.file_manager);
@@ -419,7 +417,7 @@ pub fn start_hotkeys(cx: &mut App) {
     log::debug!("global shortcuts to register ({:?}): {}", cfg.general.hotkey_backend, bindings.iter().map(|b| format!("{} = {}", b.accelerator, b.id)).collect::<Vec<_>>().join(", "));
     set_applied(bindings.clone());
     let backend = cfg.general.hotkey_backend;
-    let commands = st.commands.from("a global shortcut");
+    let commands = st.commands.from(SHORTCUT);
     if let Some(h) = AppState::get(cx).hotkeys.clone() {
         // The portal may show a dialog: never wait for it on the UI thread. Refresh once
         // it answered, so Hotkey Settings shows the keys the desktop actually kept.
@@ -596,6 +594,13 @@ pub fn refresh_tray_color(cx: &mut App) {
     }
 }
 
+/// Draw the tray icon again (its progress changed).
+pub fn refresh_tray_icon(cx: &App) {
+    if let Some(Some(t)) = cx.try_global::<TrayGlobal>().map(|g| g.0.as_ref()) {
+        t.refresh_icon();
+    }
+}
+
 /// Show or remove the tray icon now.
 pub fn set_tray_visible(on: bool, cx: &mut App) {
     let shown = cx.global::<TrayGlobal>().0.is_some();
@@ -673,8 +678,7 @@ pub fn apply_config(before: &Config, cx: &mut App) {
     let registry = captare_upload::Registry::load(AppState::config(cx));
     AppState::get_mut(cx).registry = Arc::new(registry);
     let g = AppState::config(cx).general.clone();
-    let def = captare_core::config::General::default().accent;
-    cx.set_global(Theme::detect(g.theme, cx.window_appearance(), (g.accent != def).then(|| crate::theme::from_core(g.accent))));
+    cx.set_global(Theme::of(&g, cx.window_appearance()));
     crate::icon_theme::set(&g.icon_theme);
     set_file_manager(&g.file_manager);
     apply_language(cx);
@@ -771,8 +775,26 @@ impl AppState {
     }
 }
 
+/// Who sends the commands of global shortcuts.
+const SHORTCUT: &str = "a global shortcut";
+
+/// Whether a shortcut does nothing now: a program fills the screen, and Settings says to
+/// stay out of its way then. While recording they always work (one of them stops it), and so
+/// does the one that turns shortcuts on and off.
+fn held_back(cmd: &Command, cx: &App) -> bool {
+    let c = AppState::config(cx);
+    if !c.general.pause_hotkeys_in_fullscreen || ui::recording::is_busy(cx) || !ui::toast::fullscreen_in_front() {
+        return false;
+    }
+    let Command::Run { action: HotkeyAction::RunWorkflow(name), .. } = cmd else { return false };
+    !c.workflows.iter().any(|w| w.name == *name && w.action == HotkeyAction::ToggleHotkeys)
+}
+
 /// `from`: who sent it, for the log.
 pub fn dispatch(cmd: Command, reply: Option<crate::command::Responder>, from: &str, cx: &mut App) {
+    if from == SHORTCUT && held_back(&cmd, cx) {
+        return log::info!("shortcut ignored, a program fills the screen: {cmd}");
+    }
     crate::ui::window::mark_command();
     // What Captare does by itself, and what a script asks again and again, only in detail.
     let quiet = matches!(cmd, Command::Toast { .. } | Command::ShowMessage { .. } | Command::TrayMenu { .. } | Command::Status | Command::WaitForOverlay);

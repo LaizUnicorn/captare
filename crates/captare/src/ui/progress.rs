@@ -5,10 +5,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use captare_capture::taskbar::Progress;
 use captare_core::config::{NotificationSettings, ProgressNotification};
 use gpui::App;
 
 use crate::i18n::tr;
+use crate::state::AppState;
 use crate::ui::widgets::human_size;
 
 /// One running upload (its destination's name) or save (no destination), and how far it is.
@@ -79,6 +81,7 @@ fn watch(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut shown = None;
         let mut popup = None;
+        let mut marks = Marks::default();
         loop {
             while !idle() {
                 cx.background_executor().timer(Duration::from_millis(200)).await;
@@ -88,7 +91,9 @@ fn watch(cx: &mut App) {
                     cx.update(crate::ui::main_window::redraw);
                 }
                 cx.update(|cx| tell(&mut popup, cx));
+                marks.show(mark(&RUNNING.lock().unwrap_or_else(|e| e.into_inner()), Instant::now()), cx);
             }
+            marks.show(Progress::None, cx);
             TICKING.store(false, Ordering::SeqCst);
             // An upload that began between the last look and now saw the timer still
             // running and started none: carry on for it.
@@ -101,6 +106,69 @@ fn watch(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// The progress on the taskbar button and the tray icon.
+struct Marks {
+    taskbar: Progress,
+    tray: Progress,
+}
+
+impl Default for Marks {
+    fn default() -> Self {
+        Self { taskbar: Progress::None, tray: Progress::None }
+    }
+}
+
+impl Marks {
+    /// Show `p` on both, where Settings has them on; drawn only when it changes.
+    fn show(&mut self, p: Progress, cx: &mut gpui::AsyncApp) {
+        cx.update(|cx| {
+            let g = &AppState::config(cx).general;
+            let (bar, tray) = (if g.taskbar_progress { p } else { Progress::None }, if g.tray_progress { tray_step(p) } else { Progress::None });
+            if bar != self.taskbar {
+                self.taskbar = bar;
+                #[cfg(windows)]
+                if let Some(w) = AppState::get(cx).main_window
+                    && let Ok(Some(hwnd)) = w.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window))
+                {
+                    captare_capture::taskbar::show(hwnd, bar);
+                }
+                #[cfg(target_os = "linux")]
+                captare_capture::taskbar::show_soon(bar);
+            }
+            if tray != self.tray {
+                self.tray = tray;
+                crate::icon::set_progress(match tray {
+                    Progress::None => None,
+                    Progress::Busy => Some(0),
+                    Progress::Percent(n) => Some(n),
+                });
+                crate::app::refresh_tray_icon(cx);
+            }
+        });
+    }
+}
+
+/// The tray icon is small: its bar moves in tenths.
+fn tray_step(p: Progress) -> Progress {
+    match p {
+        Progress::Percent(n) => Progress::Percent(n / 10 * 10),
+        p => p,
+    }
+}
+
+/// What the uploads in `r` come to together. Those over in a moment show nothing.
+fn mark(r: &[Running], now: Instant) -> Progress {
+    let r: Vec<&Running> = r.iter().filter(|u| u.host.is_some()).collect();
+    if !r.iter().any(|u| now - u.begun >= FIRST_LOOK) {
+        return Progress::None;
+    }
+    let (done, total) = r.iter().fold((0u64, 0u64), |(d, t), u| (d.saturating_add(u.done.min(u.total)), t.saturating_add(u.total)));
+    if total == 0 || done >= total {
+        return Progress::Busy;
+    }
+    Progress::Percent((done as f64 / total as f64 * 100.0) as u8)
 }
 
 fn idle() -> bool {
@@ -334,5 +402,19 @@ mod tests {
         assert_eq!(telling(&[Running { told: false, ..u(None, "x", 0, 0, 9) }], now), None);
         assert_eq!(left_text(Duration::from_secs(61)).as_deref(), Some("About 2 min left"));
         assert_eq!(left_text(Duration::from_secs(200_000)), None);
+    }
+
+    #[test]
+    fn the_taskbar_shows_uploads_that_take_a_while() {
+        let now = Instant::now();
+        let long = now.checked_sub(Duration::from_secs(5)).unwrap_or(now);
+        let run = |host: Option<&str>, done, total, begun| Running { id: 1, host: host.map(Into::into), what: String::new(), done, total, begun, notify: None, told: false };
+        assert_eq!(mark(&[], now), Progress::None);
+        assert_eq!(mark(&[run(Some("a"), 5, 10, now)], now), Progress::None, "over in a moment");
+        assert_eq!(mark(&[run(None, 5, 10, long)], now), Progress::None, "a save");
+        assert_eq!(mark(&[run(Some("a"), 5, 10, long), run(Some("b"), 0, 90, now)], now), Progress::Percent(5));
+        assert_eq!(mark(&[run(Some("a"), 10, 10, long)], now), Progress::Busy, "waiting for the server");
+        assert_eq!(mark(&[run(Some("a"), 0, 0, long)], now), Progress::Busy);
+        assert_eq!((tray_step(Progress::Percent(59)), tray_step(Progress::Busy)), (Progress::Percent(50), Progress::Busy));
     }
 }

@@ -126,11 +126,11 @@ impl Search {
             }
         }
         // A folder inside the other one is reached from there.
-        let roots = [&cfg.output.screenshots_dir, &cfg.recording.output_dir];
+        let roots = [&cfg.output.screenshots_dir, &cfg.recording.output_dir, &cfg.output.second_dir];
         let mut todo: Vec<(PathBuf, usize)> = Vec::new();
         for (i, r) in roots.iter().enumerate() {
-            let other = roots[1 - i];
-            if !r.as_os_str().is_empty() && !(r.starts_with(other) && (r != &other || i == 1)) {
+            let reached = |(j, other): (usize, &&PathBuf)| i != j && !other.as_os_str().is_empty() && r.starts_with(other) && (r != other || i > j);
+            if !r.as_os_str().is_empty() && !roots.iter().enumerate().any(reached) {
                 todo.push((r.to_path_buf(), 0));
             }
         }

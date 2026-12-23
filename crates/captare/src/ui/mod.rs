@@ -25,6 +25,7 @@ pub mod placement;
 pub mod placement_kwin;
 pub mod player;
 pub mod progress;
+pub mod reading;
 pub mod recording;
 pub mod scroll_capture;
 pub mod task_settings;

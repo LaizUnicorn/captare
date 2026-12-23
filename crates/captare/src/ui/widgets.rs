@@ -6,6 +6,7 @@ use gpui::{App, AssetSource, Div, ElementId, Hsla, IntoElement, Rgba, SharedStri
 use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, text_input};
 
 use crate::i18n::tr;
+use crate::theme::room;
 use crate::theme::{Theme, with_alpha};
 
 mod embedded {
@@ -158,7 +159,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bu
         .items_center()
         .justify_center()
         .gap_2()
-        .h(px(32.0))
+        .h(px(room(32.0, 27.0)))
         .px_3()
         .rounded(px(theme.radius))
         .border_1()
@@ -211,7 +212,7 @@ pub fn row_with(title: impl IntoElement, desc: Option<&str>, control: impl IntoE
         .justify_between()
         .gap_x_4()
         .gap_y_2()
-        .py_2()
+        .py(px(room(8.0, 4.0)))
         .child(
             div()
                 .flex()
@@ -254,8 +255,8 @@ pub fn card(title: Option<&str>, theme: &Theme) -> Div {
         .flex()
         .flex_col()
         .w_full()
-        .p_4()
-        .gap_1()
+        .p(px(room(16.0, 10.0)))
+        .gap(px(room(4.0, 1.0)))
         .rounded(px(theme.radius + 4.0))
         .bg(theme.surface)
         .border_1()
@@ -330,7 +331,7 @@ pub fn segmented<T: Clone + PartialEq + 'static>(id: &str, options: &[(T, &'stat
             div()
                 .id(ElementId::Name(format!("{id}-{i}").into()))
                 .px_3()
-                .py_1()
+                .py(px(room(4.0, 2.0)))
                 .rounded(px(theme.radius - 2.0))
                 .text_sm()
                 .cursor_pointer()

@@ -1611,7 +1611,7 @@
 "Delete File from Disk (Shift+Delete)" = "Dosyayı diskten sil (Shift+Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "Dosya diskten silinsin mi? Bu işlem geri alınamaz."
+"Delete the file from disk?" = "Dosya diskten silinsin mi?"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "Dosyayı sil"
@@ -7305,8 +7305,6 @@
 "Delete Files" = "Dosyaları sil"
 "Ctrl+click adds or removes an item, Shift+click selects a range, Ctrl+A selects all." = "Ctrl+tıklama bir öğe ekler veya çıkarır, Shift+tıklama bir aralık seçer, Ctrl+A tümünü seçer."
 "{n} item selected" = { other = "{n} öğe seçildi" }
-"Delete {n} file from disk? This cannot be undone." = { other = "{n} dosya diskten silinsin mi? Bu işlem geri alınamaz." }
-
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Sidebar Logo" = "Kenar çubuğu logosu"
 "Show the Captare logo and name above the Home tab" = "Ana Sayfa sekmesinin üstünde Captare logosunu ve adını göster"
@@ -7734,3 +7732,117 @@
 "The folder can't be shown" = "Klasör gösterilemiyor"
 "No Uploader Is Turned On" = "Açık bir yükleyici yok"
 "Choose one under Destinations." = "Hedefler altında birini seçin."
+
+"The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "Geri Dönüşüm Kutusu bunu alamıyor (ağ sürücüsü veya çok büyük dosya), bu yüzden silinmedi. Bu tür dosyaları kalıcı olarak silmek için ayarlarda \"Silinen dosyaları Geri Dönüşüm Kutusuna taşı\" seçeneğini kapatın."
+
+"The trash can't take it, so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Trash in Settings." = "Çöp kutusu bunu alamıyor, bu yüzden silinmedi. Bu tür dosyaları kalıcı olarak silmek için ayarlarda \"Silinen dosyaları çöp kutusuna taşı\" seçeneğini kapatın."
+
+"You can restore it from the Recycle Bin." = "Geri Dönüşüm Kutusundan geri yükleyebilirsiniz."
+
+"You can restore it from the trash." = "Çöp kutusundan geri yükleyebilirsiniz."
+
+"Accent Color" = "Vurgu rengi"
+
+"The color of switches, buttons and selections. Automatic follows your desktop" = "Anahtarların, düğmelerin ve seçimlerin rengi. Otomatik, masaüstünüzü izler"
+
+"Compact Mode" = "Sıkışık mod"
+
+"Less space between settings, menu entries and pages, so more fits on the screen" = "Ayarlar, menü öğeleri ve sayfalar arasında daha az boşluk; ekrana daha çok şey sığar"
+
+"Remember Window Size" = "Pencere boyutunu hatırla"
+
+"Windows open at the size they were left at" = "Pencereler son boyutlarında açılır"
+
+"Remember Window Position" = "Pencere konumunu hatırla"
+
+"Windows open where they were left" = "Pencereler son konumlarında açılır"
+
+"Progress on the Taskbar" = "Görev çubuğunda ilerleme"
+
+"Show how far uploads are on Captare's taskbar button" = "Yüklemelerin ilerlemesini Captare'nin görev çubuğu düğmesinde gösterir"
+
+"Pause Shortcuts During Full Screen" = "Tam ekranda kısayolları duraklat"
+
+"Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording" = "Bir oyun, video veya sunu ekranı kapladığında kısayollar çalışmaz; kayıt sırasında çalışır"
+
+"Search Text in Screenshots" = "Ekran görüntülerindeki metni ara"
+
+"Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture" = "Her yeni görüntüdeki metni bu bilgisayarda okur, böylece geçmişte arama onu bulur. Her görüntüden sonra biraz işlemci kullanır"
+
+"No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "Metin tanıma kullanılamıyor. Tesseract'ı veya Windows'ta metin tanıma destekli bir dili yükleyin."
+
+"Move Deleted Files to the Recycle Bin" = "Silinen dosyaları Geri Dönüşüm Kutusuna taşı"
+
+"Move Deleted Files to the Trash" = "Silinen dosyaları çöp kutusuna taşı"
+
+"Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good" = "Ana sayfadan, geçmişten veya yüklemeden sonra silinen dosyalar geri yüklenebilir. Kapalı: kalıcı olarak silinirler"
+
+"Progress on the Tray Icon" = "Tepsi simgesinde ilerleme"
+
+"Show how far uploads are as a small bar on the icon" = "Yüklemelerin ilerlemesini simgede küçük bir çubukla gösterir"
+
+"Reset Settings" = "Ayarları sıfırla"
+
+"Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first" = "Tüm ayarlar ve kısayollar varsayılana döner. Dosyalar, geçmiş, hesaplar ve klasörler kalır; şu anki ayarlar önce bir dosyaya kaydedilir"
+
+"Put every setting and hotkey back to its default?" = "Tüm ayarlar ve kısayollar varsayılana döndürülsün mü?"
+
+"The settings used now are saved in a file first; Import Settings brings them back." = "Şu anki ayarlar önce bir dosyaya kaydedilir; \"Ayarları içe aktar\" onları geri getirir."
+
+"These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups." = "Kalanlar: dosyalarınız, geçmiş, hesaplar ve hedefler, klasörler, efekt ön ayarları, özel eylemler, kopyalama biçimleri, izlenen klasörler, arşivler ve yedekler."
+
+"Settings reset" = "Ayarlar sıfırlandı"
+
+"The earlier settings are in {path}" = "Önceki ayarlar {path} içinde"
+
+"The settings were not reset" = "Ayarlar sıfırlanmadı"
+
+"Printing" = "Yazdırma"
+
+"Margins" = "Kenar boşlukları"
+
+"Rotate to Fit the Page" = "Sayfaya sığdırmak için döndür"
+
+"Shrink to Fit the Page" = "Sayfaya sığdırmak için küçült"
+
+"Enlarge to Fill the Page" = "Sayfayı doldurmak için büyüt"
+
+"Center on the Page" = "Sayfada ortala"
+
+"Second Folder" = "İkinci klasör"
+
+"The choices offered after a capture when \"Show Quick Task Menu\" is on." = "\"Hızlı görev menüsünü göster\" açıkken görüntüden sonra sunulan seçenekler."
+
+"Nothing" = "Hiçbiri"
+
+"New Quick Task" = "Yeni hızlı görev"
+
+"Add Quick Task" = "Hızlı görev ekle"
+
+"Choose the Page Layout Here" = "Sayfa düzenini burada seç"
+
+"Print with the options below. Off: Windows' own print window lays the page out" = "Aşağıdaki seçeneklerle yazdırır. Kapalı: sayfayı Windows'un yazdırma penceresi düzenler"
+
+"Print with the options below. Off: the printing system lays the page out" = "Aşağıdaki seçeneklerle yazdırır. Kapalı: sayfayı yazdırma sistemi düzenler"
+
+"Ask for the Printer" = "Yazıcıyı sor"
+
+"Off: prints on the default printer right away" = "Kapalı: varsayılan yazıcıda hemen yazdırır"
+
+"{n} mm" = "{n} mm"
+
+"Wide pictures are turned sideways on upright paper" = "Geniş resimler dikey kâğıtta yan çevrilir"
+
+"Off: large pictures keep their size and are cut at the edge" = "Kapalı: büyük resimler boyutunu korur ve kenardan kesilir"
+
+"Captare's own folder" = "Captare'nin kendi klasörü"
+
+"Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "Bağlı olmayan bir sürücü gibi, ilk klasöre yazılamadığı sürece görüntüler ve kayıtlar buraya gider"
+
+"Edit Quick Tasks…" = "Hızlı görevleri düzenle…"
+
+"Preview Background" = "Önizleme arka planı"
+
+"The dark area around the picture. See-Through lets what is behind it show faintly" = "Resmin çevresindeki koyu alan. Yarı saydam, arkadakini hafifçe gösterir"
+
+"See-Through" = "Yarı saydam"

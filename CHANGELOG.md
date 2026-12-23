@@ -9,6 +9,23 @@ About page and, when there is an update, in the update window.
 
 - Maximum Entries can be 100,000 or All. All has no limit, and also lists the other files in the
   folders Captare saves to. They are only listed: never changed, and never archived
+- Deleted files go to the Recycle Bin (the trash on Linux), from Home, History and after an
+  upload. A file it can't take stays where it is. Settings > Files turns this off
+- Second Folder, in Task Settings > File Naming: captures and recordings go there while the
+  screenshots folder can't be written to
+- Search Text in Screenshots, in Settings > History: reads the text in new captures on your
+  computer, so a search finds it. Off unless you turn it on
+- Upload progress on the taskbar button and on the tray icon
+- Accent Color and Compact Mode, in Settings > General
+- Remember Window Size and Remember Window Position can be turned off
+- Pause Shortcuts During Full Screen (Windows)
+- Quick Tasks can be changed, added, sorted and removed, in Task Settings > After Capture
+- Printing with your own page layout: margins, rotate, shrink or enlarge to fit, center, and
+  the printer window (Windows) or the default printer
+- Preview Background, in Settings > History: See-Through or Solid. The full-screen preview is now
+  see-through on Windows too, as on Linux
+- Reset Settings puts every setting and hotkey back to its default. The settings used until
+  then are saved in a file first, and files, History, accounts and folders stay
 
 ### Improved
 

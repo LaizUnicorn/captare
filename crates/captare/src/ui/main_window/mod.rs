@@ -603,20 +603,23 @@ pub(crate) fn category(c: captare_upload::Category) -> (u8, &'static str) {
     }
 }
 
+/// Drop entries whose files were deleted from History.
+pub(crate) fn forget_entries(ids: Vec<i64>, cx: &mut App) {
+    delete_entries(ids.into_iter().map(|id| (id, None)).collect(), cx);
+}
+
 /// Delete history entries (and their files, where given) off the UI thread. An entry whose
 /// file can't be deleted stays.
 fn delete_entries(entries: Vec<(i64, Option<PathBuf>)>, cx: &mut App) {
     let hist = AppState::get(cx).history.clone();
+    let to_trash = AppState::config(cx).general.delete_to_trash;
     let total = entries.len();
     cx.spawn(async move |cx| {
         let failed: Vec<String> = cx
             .background_spawn(async move {
                 let delete = |id: i64, file: Option<PathBuf>| {
-                    if let Some(p) = &file
-                        && let Err(e) = std::fs::remove_file(p)
-                        && e.kind() != std::io::ErrorKind::NotFound
-                    {
-                        return Err(anyhow::anyhow!("{}: {e}", p.display()));
+                    if let Some(p) = &file {
+                        crate::deleting::delete(p, to_trash)?;
                     }
                     if let Ok(h) = hist.lock() {
                         h.delete(id)?;

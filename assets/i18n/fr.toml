@@ -1626,7 +1626,7 @@
 "Delete File from Disk (Shift+Delete)" = "Supprimer le fichier du disque (Shift+Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "Supprimer le fichier du disque ? Cette action est irréversible."
+"Delete the file from disk?" = "Supprimer le fichier du disque ?"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "Supprimer le fichier"
@@ -7320,8 +7320,6 @@
 "Delete Files" = "Supprimer les fichiers"
 "Ctrl+click adds or removes an item, Shift+click selects a range, Ctrl+A selects all." = "Ctrl+clic ajoute ou retire un élément, Maj+clic sélectionne une plage, Ctrl+A sélectionne tout."
 "{n} item selected" = { one = "{n} élément sélectionné", other = "{n} éléments sélectionnés" }
-"Delete {n} file from disk? This cannot be undone." = { one = "Supprimer {n} fichier du disque ? Cette action est irréversible.", other = "Supprimer {n} fichiers du disque ? Cette action est irréversible." }
-
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Sidebar Logo" = "Logo de la barre latérale"
 "Show the Captare logo and name above the Home tab" = "Afficher le logo et le nom de Captare au-dessus de l’onglet Accueil"
@@ -7749,3 +7747,117 @@
 "The folder can't be shown" = "Le dossier ne peut pas être affiché"
 "No Uploader Is Turned On" = "Aucun service d'envoi n'est activé"
 "Choose one under Destinations." = "Choisissez-en un dans Destinations."
+
+"The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "La Corbeille ne peut pas le prendre (lecteur réseau ou fichier très volumineux), il n'a donc pas été supprimé. Pour supprimer définitivement ces fichiers, désactivez « Mettre les fichiers supprimés dans la Corbeille » dans les paramètres."
+
+"The trash can't take it, so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Trash in Settings." = "La corbeille ne peut pas le prendre, il n'a donc pas été supprimé. Pour supprimer définitivement ces fichiers, désactivez « Mettre les fichiers supprimés à la corbeille » dans les paramètres."
+
+"You can restore it from the Recycle Bin." = "Vous pouvez le restaurer depuis la Corbeille."
+
+"You can restore it from the trash." = "Vous pouvez le restaurer depuis la corbeille."
+
+"Accent Color" = "Couleur d'accentuation"
+
+"The color of switches, buttons and selections. Automatic follows your desktop" = "La couleur des interrupteurs, des boutons et des sélections. Automatique suit votre bureau"
+
+"Compact Mode" = "Mode compact"
+
+"Less space between settings, menu entries and pages, so more fits on the screen" = "Moins d'espace entre les paramètres, les entrées de menu et les pages, pour en voir plus à l'écran"
+
+"Remember Window Size" = "Mémoriser la taille des fenêtres"
+
+"Windows open at the size they were left at" = "Les fenêtres s'ouvrent à la taille qu'elles avaient"
+
+"Remember Window Position" = "Mémoriser la position des fenêtres"
+
+"Windows open where they were left" = "Les fenêtres s'ouvrent là où elles étaient"
+
+"Progress on the Taskbar" = "Progression dans la barre des tâches"
+
+"Show how far uploads are on Captare's taskbar button" = "Affiche l'avancement des envois sur le bouton de Captare dans la barre des tâches"
+
+"Pause Shortcuts During Full Screen" = "Suspendre les raccourcis en plein écran"
+
+"Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording" = "Les raccourcis ne font rien tant qu'un jeu, une vidéo ou une présentation occupe l'écran, sauf pendant un enregistrement"
+
+"Search Text in Screenshots" = "Rechercher le texte des captures"
+
+"Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture" = "Lit sur cet ordinateur le texte de chaque nouvelle capture, pour qu'une recherche dans l'historique le trouve. Utilise un peu le processeur après chaque capture"
+
+"No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "Aucune reconnaissance de texte disponible. Installez Tesseract, ou une langue avec reconnaissance de texte dans Windows."
+
+"Move Deleted Files to the Recycle Bin" = "Mettre les fichiers supprimés dans la Corbeille"
+
+"Move Deleted Files to the Trash" = "Mettre les fichiers supprimés à la corbeille"
+
+"Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good" = "Les fichiers supprimés depuis l'accueil et l'historique, ou après leur envoi, peuvent être restaurés. Désactivé : ils sont supprimés définitivement"
+
+"Progress on the Tray Icon" = "Progression sur l'icône de la zone de notification"
+
+"Show how far uploads are as a small bar on the icon" = "Affiche l'avancement des envois par une petite barre sur l'icône"
+
+"Reset Settings" = "Réinitialiser les paramètres"
+
+"Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first" = "Tous les paramètres et raccourcis reprennent leur valeur par défaut. Les fichiers, l'historique, les comptes et les dossiers restent, et les paramètres actuels sont d'abord enregistrés dans un fichier"
+
+"Put every setting and hotkey back to its default?" = "Remettre tous les paramètres et raccourcis à leur valeur par défaut ?"
+
+"The settings used now are saved in a file first; Import Settings brings them back." = "Les paramètres actuels sont d'abord enregistrés dans un fichier ; « Importer des paramètres » les rétablit."
+
+"These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups." = "Sont conservés : vos fichiers, l'historique, les comptes et destinations, les dossiers, les préréglages d'effets, les actions personnalisées, les formats de copie, les dossiers surveillés, les archives et les sauvegardes."
+
+"Settings reset" = "Paramètres réinitialisés"
+
+"The earlier settings are in {path}" = "Les anciens paramètres sont dans {path}"
+
+"The settings were not reset" = "Les paramètres n'ont pas été réinitialisés"
+
+"Printing" = "Impression"
+
+"Margins" = "Marges"
+
+"Rotate to Fit the Page" = "Pivoter pour s'adapter à la page"
+
+"Shrink to Fit the Page" = "Réduire pour tenir sur la page"
+
+"Enlarge to Fill the Page" = "Agrandir pour remplir la page"
+
+"Center on the Page" = "Centrer sur la page"
+
+"Second Folder" = "Deuxième dossier"
+
+"The choices offered after a capture when \"Show Quick Task Menu\" is on." = "Les choix proposés après une capture quand « Afficher le menu des tâches rapides » est activé."
+
+"Nothing" = "Rien"
+
+"New Quick Task" = "Nouvelle tâche rapide"
+
+"Add Quick Task" = "Ajouter une tâche rapide"
+
+"Choose the Page Layout Here" = "Choisir ici la mise en page"
+
+"Print with the options below. Off: Windows' own print window lays the page out" = "Imprime avec les options ci-dessous. Désactivé : la fenêtre d'impression de Windows met en page"
+
+"Print with the options below. Off: the printing system lays the page out" = "Imprime avec les options ci-dessous. Désactivé : le système d'impression met en page"
+
+"Ask for the Printer" = "Demander l'imprimante"
+
+"Off: prints on the default printer right away" = "Désactivé : imprime aussitôt sur l'imprimante par défaut"
+
+"{n} mm" = "{n} mm"
+
+"Wide pictures are turned sideways on upright paper" = "Les images larges sont pivotées sur du papier en portrait"
+
+"Off: large pictures keep their size and are cut at the edge" = "Désactivé : les grandes images gardent leur taille et sont coupées au bord"
+
+"Captare's own folder" = "Le dossier propre à Captare"
+
+"Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "Les captures et enregistrements vont ici tant que le premier dossier n'est pas accessible en écriture, par exemple un lecteur non connecté"
+
+"Edit Quick Tasks…" = "Modifier les tâches rapides…"
+
+"Preview Background" = "Fond de l'aperçu"
+
+"The dark area around the picture. See-Through lets what is behind it show faintly" = "La zone sombre autour de l'image. Translucide laisse deviner ce qui se trouve derrière"
+
+"See-Through" = "Translucide"

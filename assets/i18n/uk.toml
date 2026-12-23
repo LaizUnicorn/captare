@@ -1627,7 +1627,7 @@
 "Delete File from Disk (Shift+Delete)" = "Видалити файл із диска (Shift+Delete)"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Delete the file from disk? This cannot be undone." = "Видалити файл із диска? Цю дію неможливо скасувати."
+"Delete the file from disk?" = "Видалити файл із диска?"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File" = "Видалити файл"
@@ -7321,8 +7321,6 @@
 "Delete Files" = "Видалити файли"
 "Ctrl+click adds or removes an item, Shift+click selects a range, Ctrl+A selects all." = "Ctrl+клацання додає або прибирає елемент, Shift+клацання виділяє діапазон, Ctrl+A виділяє все."
 "{n} item selected" = { one = "Вибрано {n} елемент", few = "Вибрано {n} елементи", many = "Вибрано {n} елементів" }
-"Delete {n} file from disk? This cannot be undone." = { one = "Видалити {n} файл з диска? Цю дію неможливо скасувати.", few = "Видалити {n} файли з диска? Цю дію неможливо скасувати.", many = "Видалити {n} файлів з диска? Цю дію неможливо скасувати." }
-
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Sidebar Logo" = "Логотип на бічній панелі"
 "Show the Captare logo and name above the Home tab" = "Показувати логотип і назву Captare над вкладкою «Головна»"
@@ -7750,3 +7748,117 @@
 "The folder can't be shown" = "Не вдається показати папку"
 "No Uploader Is Turned On" = "Жоден завантажувач не ввімкнено"
 "Choose one under Destinations." = "Виберіть його в розділі «Призначення»."
+
+"The Recycle Bin can't take it (a network drive or a very large file), so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Recycle Bin in Settings." = "Кошик не може його прийняти (мережевий диск або дуже великий файл), тому його не видалено. Щоб видаляти такі файли назавжди, вимкніть «Переміщувати видалені файли до Кошика» в налаштуваннях."
+
+"The trash can't take it, so it was not deleted. To delete such files for good, turn off Move Deleted Files to the Trash in Settings." = "Смітник не може його прийняти, тому його не видалено. Щоб видаляти такі файли назавжди, вимкніть «Переміщувати видалені файли до смітника» в налаштуваннях."
+
+"You can restore it from the Recycle Bin." = "Його можна відновити з Кошика."
+
+"You can restore it from the trash." = "Його можна відновити зі смітника."
+
+"Accent Color" = "Колір акценту"
+
+"The color of switches, buttons and selections. Automatic follows your desktop" = "Колір перемикачів, кнопок і виділення. «Автоматично» відповідає стільниці"
+
+"Compact Mode" = "Компактний режим"
+
+"Less space between settings, menu entries and pages, so more fits on the screen" = "Менше місця між налаштуваннями, пунктами меню та сторінками, щоб на екрані вміщувалося більше"
+
+"Remember Window Size" = "Запам'ятовувати розмір вікон"
+
+"Windows open at the size they were left at" = "Вікна відкриваються в останньому розмірі"
+
+"Remember Window Position" = "Запам'ятовувати розташування вікон"
+
+"Windows open where they were left" = "Вікна відкриваються там, де були"
+
+"Progress on the Taskbar" = "Перебіг на панелі завдань"
+
+"Show how far uploads are on Captare's taskbar button" = "Показує перебіг завантажень на кнопці Captare на панелі завдань"
+
+"Pause Shortcuts During Full Screen" = "Призупиняти гарячі клавіші на повному екрані"
+
+"Shortcuts do nothing while a game, video or presentation fills the screen, except during a recording" = "Гарячі клавіші не діють, поки гра, відео чи презентація займає весь екран, крім часу запису"
+
+"Search Text in Screenshots" = "Пошук тексту на знімках"
+
+"Reads the text in each new capture on this computer, so a search in History finds it. Uses some processor time after every capture" = "Читає текст кожного нового знімка на цьому комп'ютері, щоб пошук в історії його знаходив. Після кожного знімка трохи навантажує процесор"
+
+"No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "Розпізнавання тексту недоступне. Установіть Tesseract або мову з розпізнаванням тексту у Windows."
+
+"Move Deleted Files to the Recycle Bin" = "Переміщувати видалені файли до Кошика"
+
+"Move Deleted Files to the Trash" = "Переміщувати видалені файли до смітника"
+
+"Files deleted from Home and History, or after their upload, can be restored. Off: they are deleted for good" = "Файли, видалені на головній сторінці, в історії або після завантаження, можна відновити. Вимкнено: видаляються назавжди"
+
+"Progress on the Tray Icon" = "Перебіг на значку в треї"
+
+"Show how far uploads are as a small bar on the icon" = "Показує перебіг завантажень маленькою смужкою на значку"
+
+"Reset Settings" = "Скинути налаштування"
+
+"Every setting and hotkey back to its default. Files, history, accounts and folders stay, and the settings used now are saved in a file first" = "Усі налаштування та гарячі клавіші повернуться до типових. Файли, історія, облікові записи й папки залишаться, а поточні налаштування спершу збережуться у файл"
+
+"Put every setting and hotkey back to its default?" = "Повернути всі налаштування та гарячі клавіші до типових?"
+
+"The settings used now are saved in a file first; Import Settings brings them back." = "Поточні налаштування спершу зберігаються у файл; «Імпорт налаштувань» поверне їх."
+
+"These stay: your files, History, accounts and destinations, folders, effect presets, custom actions, copy formats, watch folders, archives and backups." = "Залишаються: файли, історія, облікові записи та місця завантаження, папки, набори ефектів, власні дії, формати копіювання, відстежувані папки, архіви та резервні копії."
+
+"Settings reset" = "Налаштування скинуто"
+
+"The earlier settings are in {path}" = "Попередні налаштування містяться в {path}"
+
+"The settings were not reset" = "Налаштування не скинуто"
+
+"Printing" = "Друк"
+
+"Margins" = "Поля"
+
+"Rotate to Fit the Page" = "Повернути за розміром сторінки"
+
+"Shrink to Fit the Page" = "Зменшити за розміром сторінки"
+
+"Enlarge to Fill the Page" = "Збільшити на всю сторінку"
+
+"Center on the Page" = "По центру сторінки"
+
+"Second Folder" = "Друга папка"
+
+"The choices offered after a capture when \"Show Quick Task Menu\" is on." = "Варіанти, які пропонуються після знімка, коли ввімкнено «Показати меню швидких завдань»."
+
+"Nothing" = "Нічого"
+
+"New Quick Task" = "Нове швидке завдання"
+
+"Add Quick Task" = "Додати швидке завдання"
+
+"Choose the Page Layout Here" = "Вибрати макет сторінки тут"
+
+"Print with the options below. Off: Windows' own print window lays the page out" = "Друк із параметрами нижче. Вимкнено: макет задає вікно друку Windows"
+
+"Print with the options below. Off: the printing system lays the page out" = "Друк із параметрами нижче. Вимкнено: макет задає система друку"
+
+"Ask for the Printer" = "Запитувати принтер"
+
+"Off: prints on the default printer right away" = "Вимкнено: одразу друкує на типовому принтері"
+
+"{n} mm" = "{n} мм"
+
+"Wide pictures are turned sideways on upright paper" = "Широкі зображення повертаються на вертикальному папері"
+
+"Off: large pictures keep their size and are cut at the edge" = "Вимкнено: великі зображення зберігають розмір і обрізаються по краю"
+
+"Captare's own folder" = "Власна папка Captare"
+
+"Captures and recordings go here while the first folder can't be written to, such as a drive that isn't connected" = "Знімки та записи потрапляють сюди, поки в першу папку не можна записати, наприклад якщо диск не під'єднано"
+
+"Edit Quick Tasks…" = "Редагувати швидкі завдання…"
+
+"Preview Background" = "Тло перегляду"
+
+"The dark area around the picture. See-Through lets what is behind it show faintly" = "Темна ділянка навколо зображення. Напівпрозоре злегка показує те, що позаду"
+
+"See-Through" = "Напівпрозоре"
