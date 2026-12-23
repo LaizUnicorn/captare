@@ -806,6 +806,7 @@ fn category_badge(category: &str, side: f32, t: &Theme) -> gpui::Div {
 fn about(e: &ImageEffect) -> &'static str {
     use ImageEffect::*;
     match e {
+        More { .. } => "",
         Resize { .. } => tr("Set an exact width and height"),
         Scale { .. } => tr("Make it larger or smaller by a percentage"),
         Rotate { .. } => tr("Turn it by any angle"),
@@ -949,7 +950,7 @@ impl EffectsView {
                     .border_color(with_alpha(t.border, 0.6))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.surface_hover).border_color(with_alpha(t.accent, 0.6)))
-                    .tooltip(text_tooltip(format!("{}\n{}", tr(e.name()), what)))
+                    .tooltip(text_tooltip(format!("{}\n{}", tr(e.name()), what).trim_end().to_string()))
                     .child(category_badge(e.category(), 28.0, t))
                     .child(
                         div()

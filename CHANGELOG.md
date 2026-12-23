@@ -59,6 +59,9 @@ About page and, when there is an update, in the update window.
   Chrome, Edge, Brave, Firefox and others, for pictures, videos, links and selected text. Off by
   default
 - Custom uploaders are made and changed in a form. The JSON is still there, one click away
+- 157 more image effects, with their options: frames and borders, film and print looks, glitches,
+  mosaics, warps, 3D turns, weather, neon, pencil and ink, Remove Background and more. ShareX
+  presets that use them can be imported
 
 ### Improved
 

@@ -72,6 +72,7 @@ impl ImageEffect {
     pub fn name(&self) -> &'static str {
         use ImageEffect::*;
         match self {
+            More { effect, .. } => MoreEffect::find(effect).map_or("Unknown Effect", |e| e.name),
             Resize { .. } => "Resize",
             Scale { .. } => "Scale",
             Rotate { .. } => "Rotate",
@@ -154,6 +155,7 @@ impl ImageEffect {
     pub fn category(&self) -> &'static str {
         use ImageEffect::*;
         match self {
+            More { effect, .. } => MoreEffect::find(effect).map_or("Filters", |e| e.category),
             Resize { .. } | Scale { .. } | Rotate { .. } | FlipHorizontal | FlipVertical | Crop { .. } | AutoCrop { .. }
             | RoundedCorners { .. } | Canvas { .. } | ForceProportions { .. } | Skew { .. } => "Manipulations",
             Border { .. } | Padding { .. } | DrawBorder { .. } | Background { .. } | BackgroundGradient { .. }
@@ -172,6 +174,7 @@ impl ImageEffect {
     pub fn params(&self) -> Vec<ParamInfo> {
         use ImageEffect::*;
         match self {
+            More { effect, .. } => MoreEffect::find(effect).map_or_else(Vec::new, |e| e.params.iter().map(|(p, _)| p.clone()).collect()),
             Resize { .. } => vec![
                 int("width", "Width (0 = keep aspect)", 0, 32768),
                 int("height", "Height (0 = keep aspect)", 0, 32768),
@@ -435,6 +438,9 @@ impl ImageEffect {
 
     /// Current value of a field (see [`ImageEffect::params`]); `Null` if unknown.
     pub fn get_param(&self, key: &str) -> serde_json::Value {
+        if let ImageEffect::More { effect, values } = self {
+            return MoreEffect::find(effect).and_then(|e| e.get(values, key)).unwrap_or_default();
+        }
         serde_json::to_value(self).ok().and_then(|v| v.get(key).cloned()).unwrap_or(serde_json::Value::Null)
     }
 
@@ -443,6 +449,9 @@ impl ImageEffect {
     pub fn set_param(&mut self, key: &str, value: serde_json::Value) -> bool {
         if key == "type" {
             return false;
+        }
+        if let ImageEffect::More { effect, values } = self {
+            return MoreEffect::find(effect).is_some_and(|e| e.set(values, key, &value));
         }
         let Ok(mut v) = serde_json::to_value(&*self) else { return false };
         let Some(obj) = v.as_object_mut() else { return false };

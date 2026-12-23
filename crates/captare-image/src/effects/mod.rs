@@ -25,6 +25,7 @@ mod draw;
 mod filters;
 mod frames;
 mod geometry;
+mod more;
 
 pub use blur::{blur, pixelate};
 pub(crate) use blur::blur_pixmap;
@@ -63,6 +64,9 @@ pub fn apply(img: RgbaImage, effects: &[ImageEffect]) -> RgbaImage {
 }
 
 fn effect_name(e: &ImageEffect) -> String {
+    if let ImageEffect::More { .. } = e {
+        return e.name().into();
+    }
     format!("{e:?}").chars().take_while(|c| c.is_alphanumeric()).collect()
 }
 
@@ -73,6 +77,7 @@ pub fn apply_one(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
     }
     use ImageEffect::*;
     match e {
+        More { effect, values } => more::apply(img, effect, values),
         // ---- Manipulations
         Resize { width, height, keep_aspect, mode } => resize(&img, *width, *height, *keep_aspect, *mode),
         Scale { percent } => {

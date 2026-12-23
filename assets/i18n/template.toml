@@ -1371,7 +1371,7 @@
 # crates/captare/src/ui/debug.rs
 "Info" = "Info"
 
-# crates/captare/src/ui/debug.rs, crates/captare/src/ui/tools_more/photo.rs
+# crates/captare/src/ui/debug.rs, crates/captare/src/ui/tools_more/photo.rs, captare-core: image effect parameter (Image Effects)
 "Detail" = "Detail"
 
 # crates/captare/src/ui/debug.rs
@@ -1494,7 +1494,7 @@
 # crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs
 "Bicubic" = "Bicubic"
 
-# crates/captare/src/ui/editor/dialogs.rs, captare-core: ImageEffect::name (Image Effects)
+# crates/captare/src/ui/editor/dialogs.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Scale" = "Scale"
 
 # crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: ImageEffect::name (Image Effects)
@@ -1509,13 +1509,13 @@
 # crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/effects.rs, captare-core: image effect parameter (Image Effects)
 "Top" = "Top"
 
-# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/effects.rs, captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/effects.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Right" = "Right"
 
 # crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/effects.rs, captare-core: image effect parameter (Image Effects)
 "Bottom" = "Bottom"
 
-# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/effects.rs, captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/effects.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Left" = "Left"
 
 # crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
@@ -1716,7 +1716,7 @@
 # crates/captare/src/ui/editor/menus.rs
 "Show FPS" = "Show FPS"
 
-# crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/render.rs
+# crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/render.rs, captare-core: image effect parameter (Image Effects)
 "Show Grid" = "Show Grid"
 
 # crates/captare/src/ui/editor/menus.rs
@@ -1761,7 +1761,7 @@
 # crates/captare/src/ui/editor/menus.rs, captare-core: image effect parameter (Image Effects)
 "Offset Y" = "Offset Y"
 
-# crates/captare/src/ui/editor/menus.rs
+# crates/captare/src/ui/editor/menus.rs, captare-core: image effect parameter (Image Effects)
 "Softness" = "Softness"
 
 # crates/captare/src/ui/editor/menus.rs
@@ -1974,10 +1974,10 @@
 # crates/captare/src/ui/editor/panels.rs
 "Both" = "Both"
 
-# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/archive.rs
+# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/archive.rs, captare-core: image effect option (Image Effects)
 "Classic" = "Classic"
 
-# crates/captare/src/ui/editor/panels.rs
+# crates/captare/src/ui/editor/panels.rs, captare-core: image effect option (Image Effects)
 "Triangle" = "Triangle"
 
 # crates/captare/src/ui/editor/panels.rs
@@ -2019,7 +2019,7 @@
 # crates/captare/src/ui/editor/panels.rs
 "Start At" = "Start At"
 
-# crates/captare/src/ui/editor/panels.rs
+# crates/captare/src/ui/editor/panels.rs, captare-core: image effect parameter (Image Effects)
 "Blur Radius" = "Blur Radius"
 
 # crates/captare/src/ui/editor/panels.rs
@@ -2028,7 +2028,7 @@
 # crates/captare/src/ui/editor/panels.rs
 "Magnify" = "Magnify"
 
-# crates/captare/src/ui/editor/panels.rs
+# crates/captare/src/ui/editor/panels.rs, captare-core: image effect parameter (Image Effects)
 "Dim" = "Dim"
 
 # crates/captare/src/ui/editor/panels.rs
@@ -2052,7 +2052,7 @@
 # crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects)
 "Torn Edge" = "Torn Edge"
 
-# crates/captare/src/ui/editor/panels.rs
+# crates/captare/src/ui/editor/panels.rs, captare-core: ImageEffect::name (Image Effects)
 "Wave" = "Wave"
 
 # crates/captare/src/ui/editor/panels.rs
@@ -2169,16 +2169,16 @@
 # crates/captare/src/ui/effects.rs
 "Cannot open the file dialog: {error}" = "Cannot open the file dialog: {error}"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Top Left" = "Top Left"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Top Right" = "Top Right"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Bottom Left" = "Bottom Left"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Bottom Right" = "Bottom Right"
 
 # crates/captare/src/ui/effects.rs
@@ -2850,7 +2850,7 @@
 # crates/captare/src/ui/history_window/views.rs
 "Stats" = "Stats"
 
-# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/tools/body.rs
+# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/tools/body.rs, captare-core: image effect parameter (Image Effects)
 "Columns" = "Columns"
 
 # crates/captare/src/ui/history_window/views.rs
@@ -3223,7 +3223,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Every format is lossless. 7z (default on Windows) is small and opens in 7-Zip and Windows 11; tar.zst (default elsewhere) is fast; Zip opens everywhere; tar.xz is smallest and slowest" = "Every format is lossless. 7z (default on Windows) is small and opens in 7-Zip and Windows 11; tar.zst (default elsewhere) is fast; Zip opens everywhere; tar.xz is smallest and slowest"
 
-# crates/captare/src/ui/main_window/pages/archive.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, captare-core: image effect parameter (Image Effects)
 "Compression" = "Compression"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
@@ -4039,7 +4039,7 @@
 # crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect parameter (Image Effects)
 "Dark" = "Dark"
 
-# crates/captare/src/ui/main_window/pages/settings.rs
+# crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect parameter (Image Effects)
 "Accent Color" = "Accent Color"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -5278,7 +5278,7 @@
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: image effect parameter (Image Effects)
 "Style" = "Style"
 
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: image effect parameter (Image Effects)
 "Position" = "Position"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -5956,10 +5956,10 @@
 # crates/captare/src/ui/task_settings/pages.rs
 "In a small window over what is recorded; drag it where you want it" = "In a small window over what is recorded; drag it where you want it"
 
-# crates/captare/src/ui/task_settings/pages.rs
+# crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
 "Corner" = "Corner"
 
-# crates/captare/src/ui/task_settings/pages.rs
+# crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
 "Shape" = "Shape"
 
 # crates/captare/src/ui/task_settings/pages.rs
@@ -6229,7 +6229,7 @@
 # crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/panels.rs
 "Choose Image…" = "Choose Image…"
 
-# crates/captare/src/ui/tools/body.rs
+# crates/captare/src/ui/tools/body.rs, captare-core: image effect parameter (Image Effects)
 "Rows" = "Rows"
 
 # crates/captare/src/ui/tools/body.rs
@@ -6382,13 +6382,13 @@
 # crates/captare/src/ui/tools/monitor_test.rs
 "Foreground" = "Foreground"
 
-# crates/captare/src/ui/tools/monitor_test.rs
+# crates/captare/src/ui/tools/monitor_test.rs, captare-core: image effect parameter (Image Effects)
 "Direction" = "Direction"
 
-# crates/captare/src/ui/tools/monitor_test.rs
+# crates/captare/src/ui/tools/monitor_test.rs, captare-core: image effect option (Image Effects)
 "Horizontal" = "Horizontal"
 
-# crates/captare/src/ui/tools/monitor_test.rs
+# crates/captare/src/ui/tools/monitor_test.rs, captare-core: image effect option (Image Effects)
 "Vertical" = "Vertical"
 
 # crates/captare/src/ui/tools/monitor_test.rs
@@ -7072,16 +7072,16 @@
 # crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
 "Exposure" = "Exposure"
 
-# crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
+# crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Brightness" = "Brightness"
 
-# crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
+# crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Contrast" = "Contrast"
 
 # crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Gamma" = "Gamma"
 
-# crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
+# crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Saturation" = "Saturation"
 
 # crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
@@ -7093,10 +7093,10 @@
 # crates/captare/src/ui/tools_more/photo.rs, captare-core: image effect parameter (Image Effects)
 "Tint" = "Tint"
 
-# crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
+# crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Hue" = "Hue"
 
-# crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects)
+# crates/captare/src/ui/tools_more/photo.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Vignette" = "Vignette"
 
 # crates/captare/src/ui/tools_more/photo.rs
@@ -7831,7 +7831,7 @@
 # captare-core: ImageEffect::name (Image Effects)
 "Colorize" = "Colorize"
 
-# captare-core: ImageEffect::name (Image Effects)
+# captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Invert" = "Invert"
 
 # captare-core: ImageEffect::name (Image Effects)
@@ -7846,10 +7846,10 @@
 # captare-core: ImageEffect::name (Image Effects)
 "Selective Color" = "Selective Color"
 
-# captare-core: ImageEffect::name (Image Effects)
+# captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Sepia" = "Sepia"
 
-# captare-core: ImageEffect::name (Image Effects)
+# captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Blur" = "Blur"
 
 # captare-core: ImageEffect::name (Image Effects)
@@ -7864,7 +7864,7 @@
 # captare-core: ImageEffect::name (Image Effects)
 "Gaussian Blur" = "Gaussian Blur"
 
-# captare-core: ImageEffect::name (Image Effects)
+# captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Glow" = "Glow"
 
 # captare-core: ImageEffect::name (Image Effects)
@@ -7876,7 +7876,7 @@
 # captare-core: ImageEffect::name (Image Effects)
 "Pixelate" = "Pixelate"
 
-# captare-core: ImageEffect::name (Image Effects)
+# captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Reflection" = "Reflection"
 
 # captare-core: ImageEffect::name (Image Effects)
@@ -7929,6 +7929,474 @@
 
 # captare-core: ImageEffect::name (Image Effects)
 "Gradient Overlay" = "Gradient Overlay"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Clarity" = "Clarity"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Color Balance" = "Color Balance"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Cross Process" = "Cross Process"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Dehaze" = "Dehaze"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Duotone" = "Duotone"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Film Emulation" = "Film Emulation"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Lomo" = "Lomo"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Shadows and Highlights" = "Shadows and Highlights"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Split Toning" = "Split Toning"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Confetti" = "Confetti"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Fake Cursor" = "Fake Cursor"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Snowflakes" = "Snowflakes"
+
+# captare-core: ImageEffect::name (Image Effects)
+"ASCII Art" = "ASCII Art"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Anaglyph 3D" = "Anaglyph 3D"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Anamorphic Lens Flare" = "Anamorphic Lens Flare"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Anime Speed Lines" = "Anime Speed Lines"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Art Deco Border" = "Art Deco Border"
+
+# captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
+"Bevel" = "Bevel"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Block Glitch" = "Block Glitch"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Blood Splash" = "Blood Splash"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Bloom" = "Bloom"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Blueprint Drawing" = "Blueprint Drawing"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Brick Wall Border" = "Brick Wall Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"CRT" = "CRT"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Candy Cane Border" = "Candy Cane Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Cartoon Sticker Cutout" = "Cartoon Sticker Cutout"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Celtic Knot Border" = "Celtic Knot Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Chain Link Border" = "Chain Link Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Chalk Drawing" = "Chalk Drawing"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Chromatic Aberration" = "Chromatic Aberration"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Chrome Border" = "Chrome Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Circuit Board Border" = "Circuit Board Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Claymation" = "Claymation"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Clouds" = "Clouds"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Color Halftone" = "Color Halftone"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Color Splash" = "Color Splash"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Crimson Border" = "Crimson Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Crosshatch" = "Crosshatch"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Crystal Prism" = "Crystal Prism"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Crystal Shards" = "Crystal Shards"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Cyanotype" = "Cyanotype"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Datamosh" = "Datamosh"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Diamond Pixelate" = "Diamond Pixelate"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Disposable Camera" = "Disposable Camera"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Dithering" = "Dithering"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Dot Matrix" = "Dot Matrix"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Double Exposure" = "Double Exposure"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Dream Glow" = "Dream Glow"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Embroidery" = "Embroidery"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Engraving" = "Engraving"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Etched Glass" = "Etched Glass"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Fake Hair" = "Fake Hair"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Film Grain" = "Film Grain"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Film Strip Frame" = "Film Strip Frame"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Frost Border" = "Frost Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Frosted Glass" = "Frosted Glass"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Frosted Glass with Ice" = "Frosted Glass with Ice"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Ghost Trail" = "Ghost Trail"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Glare" = "Glare"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Glitch Shift" = "Glitch Shift"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Golden Border" = "Golden Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Gradient Fade Border" = "Gradient Fade Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Halation" = "Halation"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Halftone" = "Halftone"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Heat Haze" = "Heat Haze"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Heat Map" = "Heat Map"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Hexagonal Pixelate" = "Hexagonal Pixelate"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Hologram Scan" = "Hologram Scan"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Holographic Foil" = "Holographic Foil"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Infrared" = "Infrared"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Ink Splatter" = "Ink Splatter"
+
+# captare-core: ImageEffect::name (Image Effects)
+"JPEG Artifacts" = "JPEG Artifacts"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Lava Border" = "Lava Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Lens Blur" = "Lens Blur"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Light Leak" = "Light Leak"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Liquid Glass" = "Liquid Glass"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Liquid Mercury" = "Liquid Mercury"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Contour Lines" = "Contour Lines"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Marble Border" = "Marble Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Matrix Rain" = "Matrix Rain"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Minecraft Grass" = "Minecraft Grass"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Miniature" = "Miniature"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Mosaic Polygons" = "Mosaic Polygons"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Mosaic Tile Border" = "Mosaic Tile Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Nebula" = "Nebula"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Neon Edges" = "Neon Edges"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Neon Border" = "Neon Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Night Vision" = "Night Vision"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Oil Paint" = "Oil Paint"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Oil Slick" = "Oil Slick"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Old Camera Flash" = "Old Camera Flash"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Ornate Border" = "Ornate Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Palette Map" = "Palette Map"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Paper Stencil" = "Paper Stencil"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Pencil Sketch" = "Pencil Sketch"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Perlin Noise" = "Perlin Noise"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Pixel Sorting" = "Pixel Sorting"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Plasma Arcs" = "Plasma Arcs"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Pointillism" = "Pointillism"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Polaroid Frame" = "Polaroid Frame"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Pop Art Grid" = "Pop Art Grid"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Radial Rainbow" = "Radial Rainbow"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Rainbow Border" = "Rainbow Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Rainy Window" = "Rainy Window"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Remove Background" = "Remove Background"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Retro Sunset" = "Retro Sunset"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Riso Print" = "Riso Print"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Rope Border" = "Rope Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Rust" = "Rust"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Scanlines" = "Scanlines"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Smoke" = "Smoke"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Snowfall and Fog" = "Snowfall and Fog"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Sobel Edges" = "Sobel Edges"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Soft Diffusion" = "Soft Diffusion"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Spin Blur" = "Spin Blur"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Stained Glass Border" = "Stained Glass Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Stained Glass" = "Stained Glass"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Star Filter" = "Star Filter"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Starfield Border" = "Starfield Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Stripe Overlay" = "Stripe Overlay"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Surface Blur" = "Surface Blur"
+
+# captare-core: ImageEffect::name (Image Effects)
+"TV Static" = "TV Static"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Thermal Vision" = "Thermal Vision"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Tilt Shift" = "Tilt Shift"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Triangle Pixelate" = "Triangle Pixelate"
+
+# captare-core: ImageEffect::name (Image Effects)
+"VHS Tape" = "VHS Tape"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Vintage Print" = "Vintage Print"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Voronoi Mosaic" = "Voronoi Mosaic"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Watercolor Border" = "Watercolor Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Watercolor" = "Watercolor"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Wet Plate Photo" = "Wet Plate Photo"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Wind Streaks" = "Wind Streaks"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Woodcut Print" = "Woodcut Print"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Wooden Frame" = "Wooden Frame"
+
+# captare-core: ImageEffect::name (Image Effects)
+"X-Ray" = "X-Ray"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Zigzag Border" = "Zigzag Border"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Zoom Blur" = "Zoom Blur"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Cylinder Wrap" = "Cylinder Wrap"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Displacement Map" = "Displacement Map"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Fisheye" = "Fisheye"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Fold Creases" = "Fold Creases"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Glass Sphere" = "Glass Sphere"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Kaleidoscope" = "Kaleidoscope"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Liquify" = "Liquify"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Mirror Tiles" = "Mirror Tiles"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Page Curl" = "Page Curl"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Perspective Warp" = "Perspective Warp"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Pinch and Bulge" = "Pinch and Bulge"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Polar Warp" = "Polar Warp"
+
+# captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
+"Ripple" = "Ripple"
+
+# captare-core: ImageEffect::name (Image Effects)
+"3D Box" = "3D Box"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Rotate 3D" = "Rotate 3D"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Symmetry" = "Symmetry"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Tile Repeat" = "Tile Repeat"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Tile Shuffle" = "Tile Shuffle"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Twirl" = "Twirl"
 
 # captare-core: image effect parameter (Image Effects)
 "Width (0 = keep aspect)" = "Width (0 = keep aspect)"
@@ -8272,6 +8740,759 @@
 # captare-core: image effect parameter (Image Effects)
 "Distance" = "Distance"
 
+# captare-core: image effect parameter (Image Effects)
+"Shadows Red" = "Shadows Red"
+
+# captare-core: image effect parameter (Image Effects)
+"Shadows Green" = "Shadows Green"
+
+# captare-core: image effect parameter (Image Effects)
+"Shadows Blue" = "Shadows Blue"
+
+# captare-core: image effect parameter (Image Effects)
+"Midtones Red" = "Midtones Red"
+
+# captare-core: image effect parameter (Image Effects)
+"Midtones Green" = "Midtones Green"
+
+# captare-core: image effect parameter (Image Effects)
+"Midtones Blue" = "Midtones Blue"
+
+# captare-core: image effect parameter (Image Effects)
+"Highlights Red" = "Highlights Red"
+
+# captare-core: image effect parameter (Image Effects)
+"Highlights Green" = "Highlights Green"
+
+# captare-core: image effect parameter (Image Effects)
+"Highlights Blue" = "Highlights Blue"
+
+# captare-core: image effect parameter (Image Effects)
+"Midtone Color" = "Midtone Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Highlight Color" = "Highlight Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Blend" = "Blend"
+
+# captare-core: image effect parameter (Image Effects)
+"Preset" = "Preset"
+
+# captare-core: image effect parameter (Image Effects)
+"Grain" = "Grain"
+
+# captare-core: image effect parameter (Image Effects)
+"Fade" = "Fade"
+
+# captare-core: image effect parameter (Image Effects)
+"Shadows" = "Shadows"
+
+# captare-core: image effect parameter (Image Effects)
+"Highlights" = "Highlights"
+
+# captare-core: image effect parameter (Image Effects)
+"Balance" = "Balance"
+
+# captare-core: image effect parameter (Image Effects)
+"Dark Background" = "Dark Background"
+
+# captare-core: image effect parameter (Image Effects)
+"Use Source Color" = "Use Source Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Character Set" = "Character Set"
+
+# captare-core: image effect parameter (Image Effects)
+"Separation X" = "Separation X"
+
+# captare-core: image effect parameter (Image Effects)
+"Separation Y" = "Separation Y"
+
+# captare-core: image effect parameter (Image Effects)
+"Ghost Reduction" = "Ghost Reduction"
+
+# captare-core: image effect parameter (Image Effects)
+"Intensity" = "Intensity"
+
+# captare-core: image effect parameter (Image Effects)
+"Length" = "Length"
+
+# captare-core: image effect parameter (Image Effects)
+"Warmth" = "Warmth"
+
+# captare-core: image effect parameter (Image Effects)
+"Density" = "Density"
+
+# captare-core: image effect parameter (Image Effects)
+"Focus Radius" = "Focus Radius"
+
+# captare-core: image effect parameter (Image Effects)
+"Center X" = "Center X"
+
+# captare-core: image effect parameter (Image Effects)
+"Center Y" = "Center Y"
+
+# captare-core: image effect parameter (Image Effects)
+"Fan Spacing" = "Fan Spacing"
+
+# captare-core: image effect parameter (Image Effects)
+"Fan Rays" = "Fan Rays"
+
+# captare-core: image effect parameter (Image Effects)
+"Inner Lines" = "Inner Lines"
+
+# captare-core: image effect parameter (Image Effects)
+"Light Angle" = "Light Angle"
+
+# captare-core: image effect parameter (Image Effects)
+"Block Count" = "Block Count"
+
+# captare-core: image effect parameter (Image Effects)
+"Max Width" = "Max Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Max Height" = "Max Height"
+
+# captare-core: image effect parameter (Image Effects)
+"Displacement" = "Displacement"
+
+# captare-core: image effect parameter (Image Effects)
+"Channel Shift" = "Channel Shift"
+
+# captare-core: image effect parameter (Image Effects)
+"Noise" = "Noise"
+
+# captare-core: image effect parameter (Image Effects)
+"Drip Length" = "Drip Length"
+
+# captare-core: image effect parameter (Image Effects)
+"Spread" = "Spread"
+
+# captare-core: image effect parameter (Image Effects)
+"Darkness" = "Darkness"
+
+# captare-core: image effect parameter (Image Effects)
+"Shine" = "Shine"
+
+# captare-core: image effect parameter (Image Effects)
+"Soft Knee" = "Soft Knee"
+
+# captare-core: image effect parameter (Image Effects)
+"Line Strength" = "Line Strength"
+
+# captare-core: image effect parameter (Image Effects)
+"Grid Intensity" = "Grid Intensity"
+
+# captare-core: image effect parameter (Image Effects)
+"Texture" = "Texture"
+
+# captare-core: image effect parameter (Image Effects)
+"Brick Color" = "Brick Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Mortar Color" = "Mortar Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Mortar Thickness" = "Mortar Thickness"
+
+# captare-core: image effect parameter (Image Effects)
+"Color Variation" = "Color Variation"
+
+# captare-core: image effect parameter (Image Effects)
+"Bevel Strength" = "Bevel Strength"
+
+# captare-core: image effect parameter (Image Effects)
+"Scanline Strength" = "Scanline Strength"
+
+# captare-core: image effect parameter (Image Effects)
+"Stripe Width" = "Stripe Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Color Levels" = "Color Levels"
+
+# captare-core: image effect parameter (Image Effects)
+"Edge Threshold" = "Edge Threshold"
+
+# captare-core: image effect parameter (Image Effects)
+"Ink Strength" = "Ink Strength"
+
+# captare-core: image effect parameter (Image Effects)
+"Knot Color" = "Knot Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Strand Width" = "Strand Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Wire Color" = "Wire Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Wire Width" = "Wire Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Roughness" = "Roughness"
+
+# captare-core: image effect parameter (Image Effects)
+"Chalk Color" = "Chalk Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Board Color" = "Board Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Edge Start" = "Edge Start"
+
+# captare-core: image effect parameter (Image Effects)
+"Reflectivity" = "Reflectivity"
+
+# captare-core: image effect parameter (Image Effects)
+"Inner Line" = "Inner Line"
+
+# captare-core: image effect parameter (Image Effects)
+"Outer Line" = "Outer Line"
+
+# captare-core: image effect parameter (Image Effects)
+"Trace Color" = "Trace Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Trace Density" = "Trace Density"
+
+# captare-core: image effect parameter (Image Effects)
+"Chunk Size" = "Chunk Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Smoothness" = "Smoothness"
+
+# captare-core: image effect parameter (Image Effects)
+"Relief" = "Relief"
+
+# captare-core: image effect parameter (Image Effects)
+"Coverage" = "Coverage"
+
+# captare-core: image effect parameter (Image Effects)
+"Height Bias" = "Height Bias"
+
+# captare-core: image effect parameter (Image Effects)
+"Sunlight" = "Sunlight"
+
+# captare-core: image effect parameter (Image Effects)
+"Dot Size" = "Dot Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Line Spacing" = "Line Spacing"
+
+# captare-core: image effect parameter (Image Effects)
+"Line Thickness" = "Line Thickness"
+
+# captare-core: image effect parameter (Image Effects)
+"Layers" = "Layers"
+
+# captare-core: image effect parameter (Image Effects)
+"Facet Size" = "Facet Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Refraction" = "Refraction"
+
+# captare-core: image effect parameter (Image Effects)
+"Dispersion" = "Dispersion"
+
+# captare-core: image effect parameter (Image Effects)
+"Sparkle" = "Sparkle"
+
+# captare-core: image effect parameter (Image Effects)
+"Shard Size" = "Shard Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Jitter" = "Jitter"
+
+# captare-core: image effect parameter (Image Effects)
+"Edge Strength" = "Edge Strength"
+
+# captare-core: image effect parameter (Image Effects)
+"Stain" = "Stain"
+
+# captare-core: image effect parameter (Image Effects)
+"Corruption" = "Corruption"
+
+# captare-core: image effect parameter (Image Effects)
+"Flash" = "Flash"
+
+# captare-core: image effect parameter (Image Effects)
+"Palette" = "Palette"
+
+# captare-core: image effect parameter (Image Effects)
+"Dot Scale" = "Dot Scale"
+
+# captare-core: image effect parameter (Image Effects)
+"Paper Color" = "Paper Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Stitch Size" = "Stitch Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Fabric Color" = "Fabric Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Line Width" = "Line Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Line Color" = "Line Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Frost" = "Frost"
+
+# captare-core: image effect parameter (Image Effects)
+"Engrave" = "Engrave"
+
+# captare-core: image effect parameter (Image Effects)
+"Thickness" = "Thickness"
+
+# captare-core: image effect parameter (Image Effects)
+"Curliness" = "Curliness"
+
+# captare-core: image effect parameter (Image Effects)
+"Hole Size" = "Hole Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Frame Color" = "Frame Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Side Strips" = "Side Strips"
+
+# captare-core: image effect parameter (Image Effects)
+"Scratches" = "Scratches"
+
+# captare-core: image effect parameter (Image Effects)
+"Crystallization" = "Crystallization"
+
+# captare-core: image effect parameter (Image Effects)
+"Transparency" = "Transparency"
+
+# captare-core: image effect parameter (Image Effects)
+"Distortion" = "Distortion"
+
+# captare-core: image effect parameter (Image Effects)
+"Ice Strength" = "Ice Strength"
+
+# captare-core: image effect parameter (Image Effects)
+"Copies" = "Copies"
+
+# captare-core: image effect parameter (Image Effects)
+"Rays" = "Rays"
+
+# captare-core: image effect parameter (Image Effects)
+"Ray Length" = "Ray Length"
+
+# captare-core: image effect parameter (Image Effects)
+"Bands" = "Bands"
+
+# captare-core: image effect parameter (Image Effects)
+"Outer Color" = "Outer Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Middle Color" = "Middle Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Inner Color" = "Inner Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Middle Position" = "Middle Position"
+
+# captare-core: image effect parameter (Image Effects)
+"Source Blend" = "Source Blend"
+
+# captare-core: image effect parameter (Image Effects)
+"Frequency" = "Frequency"
+
+# captare-core: image effect parameter (Image Effects)
+"Phase" = "Phase"
+
+# captare-core: image effect parameter (Image Effects)
+"Luminance Influence" = "Luminance Influence"
+
+# captare-core: image effect parameter (Image Effects)
+"Glitch" = "Glitch"
+
+# captare-core: image effect parameter (Image Effects)
+"Foliage" = "Foliage"
+
+# captare-core: image effect parameter (Image Effects)
+"Sky Darkening" = "Sky Darkening"
+
+# captare-core: image effect parameter (Image Effects)
+"Paper Fade" = "Paper Fade"
+
+# captare-core: image effect parameter (Image Effects)
+"Color Bleed" = "Color Bleed"
+
+# captare-core: image effect parameter (Image Effects)
+"Ringing" = "Ringing"
+
+# captare-core: image effect parameter (Image Effects)
+"Rock Color" = "Rock Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Lava Color" = "Lava Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Crack Density" = "Crack Density"
+
+# captare-core: image effect parameter (Image Effects)
+"Sparks" = "Sparks"
+
+# captare-core: image effect parameter (Image Effects)
+"Highlight Boost" = "Highlight Boost"
+
+# captare-core: image effect parameter (Image Effects)
+"Background Strength" = "Background Strength"
+
+# captare-core: image effect parameter (Image Effects)
+"Vein Color" = "Vein Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Vein Strength" = "Vein Strength"
+
+# captare-core: image effect parameter (Image Effects)
+"Vein Scale" = "Vein Scale"
+
+# captare-core: image effect parameter (Image Effects)
+"Trail Length" = "Trail Length"
+
+# captare-core: image effect parameter (Image Effects)
+"Rain Offset" = "Rain Offset"
+
+# captare-core: image effect parameter (Image Effects)
+"Grass Rows" = "Grass Rows"
+
+# captare-core: image effect parameter (Image Effects)
+"Dirt Rows" = "Dirt Rows"
+
+# captare-core: image effect parameter (Image Effects)
+"Top Edge" = "Top Edge"
+
+# captare-core: image effect parameter (Image Effects)
+"Grass Color" = "Grass Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Dirt Color" = "Dirt Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Focus Position" = "Focus Position"
+
+# captare-core: image effect parameter (Image Effects)
+"Focus Size" = "Focus Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Border Width" = "Border Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Border Opacity" = "Border Opacity"
+
+# captare-core: image effect parameter (Image Effects)
+"Randomness" = "Randomness"
+
+# captare-core: image effect parameter (Image Effects)
+"Tile Size" = "Tile Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Grout Color" = "Grout Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Grout Width" = "Grout Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Hue Shift" = "Hue Shift"
+
+# captare-core: image effect parameter (Image Effects)
+"Star Density" = "Star Density"
+
+# captare-core: image effect parameter (Image Effects)
+"Star Size" = "Star Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Twinkle" = "Twinkle"
+
+# captare-core: image effect parameter (Image Effects)
+"Glow Radius" = "Glow Radius"
+
+# captare-core: image effect parameter (Image Effects)
+"Tube Width" = "Tube Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Double Tube" = "Double Tube"
+
+# captare-core: image effect parameter (Image Effects)
+"Edge Burn" = "Edge Burn"
+
+# captare-core: image effect parameter (Image Effects)
+"Ornament Color" = "Ornament Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Feather" = "Feather"
+
+# captare-core: image effect parameter (Image Effects)
+"Paper Brightness" = "Paper Brightness"
+
+# captare-core: image effect parameter (Image Effects)
+"Octaves" = "Octaves"
+
+# captare-core: image effect parameter (Image Effects)
+"Persistence" = "Persistence"
+
+# captare-core: image effect parameter (Image Effects)
+"Metric" = "Metric"
+
+# captare-core: image effect parameter (Image Effects)
+"Low Threshold" = "Low Threshold"
+
+# captare-core: image effect parameter (Image Effects)
+"High Threshold" = "High Threshold"
+
+# captare-core: image effect parameter (Image Effects)
+"Max Length" = "Max Length"
+
+# captare-core: image effect parameter (Image Effects)
+"Probability" = "Probability"
+
+# captare-core: image effect parameter (Image Effects)
+"Energy" = "Energy"
+
+# captare-core: image effect parameter (Image Effects)
+"Turbulence" = "Turbulence"
+
+# captare-core: image effect parameter (Image Effects)
+"Bottom Size" = "Bottom Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Shadow Size" = "Shadow Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Caption" = "Caption"
+
+# captare-core: image effect parameter (Image Effects)
+"Color 1" = "Color 1"
+
+# captare-core: image effect parameter (Image Effects)
+"Color 2" = "Color 2"
+
+# captare-core: image effect parameter (Image Effects)
+"Color 3" = "Color 3"
+
+# captare-core: image effect parameter (Image Effects)
+"Color 4" = "Color 4"
+
+# captare-core: image effect parameter (Image Effects)
+"Rotations" = "Rotations"
+
+# captare-core: image effect parameter (Image Effects)
+"Streaks" = "Streaks"
+
+# captare-core: image effect parameter (Image Effects)
+"Mist" = "Mist"
+
+# captare-core: image effect parameter (Image Effects)
+"Droplets" = "Droplets"
+
+# captare-core: image effect parameter (Image Effects)
+"Sensitivity" = "Sensitivity"
+
+# captare-core: image effect parameter (Image Effects)
+"Center Protection" = "Center Protection"
+
+# captare-core: image effect parameter (Image Effects), captare-tools: monitor test pattern (Monitor Test)
+"Lines" = "Lines"
+
+# captare-core: image effect parameter (Image Effects)
+"First Ink" = "First Ink"
+
+# captare-core: image effect parameter (Image Effects)
+"Second Ink" = "Second Ink"
+
+# captare-core: image effect parameter (Image Effects)
+"Rope Color" = "Rope Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Twist Density" = "Twist Density"
+
+# captare-core: image effect parameter (Image Effects)
+"Fibers" = "Fibers"
+
+# captare-core: image effect parameter (Image Effects)
+"Corrosion" = "Corrosion"
+
+# captare-core: image effect parameter (Image Effects)
+"Pitting" = "Pitting"
+
+# captare-core: image effect parameter (Image Effects)
+"Dirt" = "Dirt"
+
+# captare-core: image effect parameter (Image Effects)
+"Edge Wear" = "Edge Wear"
+
+# captare-core: image effect parameter (Image Effects)
+"Drift" = "Drift"
+
+# captare-core: image effect parameter (Image Effects)
+"Flake Size" = "Flake Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Wind" = "Wind"
+
+# captare-core: image effect parameter (Image Effects)
+"Fog" = "Fog"
+
+# captare-core: image effect parameter (Image Effects)
+"Fog Height" = "Fog Height"
+
+# captare-core: image effect parameter (Image Effects)
+"Highlight Bloom" = "Highlight Bloom"
+
+# captare-core: image effect parameter (Image Effects)
+"Samples" = "Samples"
+
+# captare-core: image effect parameter (Image Effects)
+"Panel Width" = "Panel Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Lead Width" = "Lead Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Irregularity" = "Irregularity"
+
+# captare-core: image effect parameter (Image Effects)
+"Lead Opacity" = "Lead Opacity"
+
+# captare-core: image effect parameter (Image Effects)
+"Nebula Color" = "Nebula Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Nebula Intensity" = "Nebula Intensity"
+
+# captare-core: image effect parameter (Image Effects)
+"Bright Stars" = "Bright Stars"
+
+# captare-core: image effect parameter (Image Effects)
+"Gap" = "Gap"
+
+# captare-core: image effect parameter (Image Effects)
+"Falloff" = "Falloff"
+
+# captare-core: image effect parameter (Image Effects)
+"Tracking" = "Tracking"
+
+# captare-core: image effect parameter (Image Effects)
+"Dust" = "Dust"
+
+# captare-core: image effect parameter (Image Effects)
+"Cells" = "Cells"
+
+# captare-core: image effect parameter (Image Effects)
+"Edges" = "Edges"
+
+# captare-core: image effect parameter (Image Effects)
+"Edge Width" = "Edge Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Edge Color" = "Edge Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Bleed" = "Bleed"
+
+# captare-core: image effect parameter (Image Effects)
+"Silvering" = "Silvering"
+
+# captare-core: image effect parameter (Image Effects)
+"Ink Color" = "Ink Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Tooth Height" = "Tooth Height"
+
+# captare-core: image effect parameter (Image Effects)
+"Tooth Width" = "Tooth Width"
+
+# captare-core: image effect parameter (Image Effects)
+"Accent Stripe" = "Accent Stripe"
+
+# captare-core: image effect parameter (Image Effects)
+"Curvature" = "Curvature"
+
+# captare-core: image effect parameter (Image Effects)
+"Shading" = "Shading"
+
+# captare-core: image effect parameter (Image Effects)
+"Map" = "Map"
+
+# captare-core: image effect parameter (Image Effects)
+"Amount X" = "Amount X"
+
+# captare-core: image effect parameter (Image Effects)
+"Amount Y" = "Amount Y"
+
+# captare-core: image effect parameter (Image Effects)
+"Folds" = "Folds"
+
+# captare-core: image effect parameter (Image Effects)
+"Segments" = "Segments"
+
+# captare-core: image effect parameter (Image Effects)
+"Zoom" = "Zoom"
+
+# captare-core: image effect parameter (Image Effects)
+"Smudge" = "Smudge"
+
+# captare-core: image effect parameter (Image Effects)
+"Mirror Columns" = "Mirror Columns"
+
+# captare-core: image effect parameter (Image Effects)
+"Mirror Rows" = "Mirror Rows"
+
+# captare-core: image effect parameter (Image Effects)
+"Back Color" = "Back Color"
+
+# captare-core: image effect parameter (Image Effects)
+"Top Left X" = "Top Left X"
+
+# captare-core: image effect parameter (Image Effects)
+"Top Left Y" = "Top Left Y"
+
+# captare-core: image effect parameter (Image Effects)
+"Top Right X" = "Top Right X"
+
+# captare-core: image effect parameter (Image Effects)
+"Top Right Y" = "Top Right Y"
+
+# captare-core: image effect parameter (Image Effects)
+"Bottom Right X" = "Bottom Right X"
+
+# captare-core: image effect parameter (Image Effects)
+"Bottom Right Y" = "Bottom Right Y"
+
+# captare-core: image effect parameter (Image Effects)
+"Bottom Left X" = "Bottom Left X"
+
+# captare-core: image effect parameter (Image Effects)
+"Bottom Left Y" = "Bottom Left Y"
+
+# captare-core: image effect parameter (Image Effects)
+"Amplitude" = "Amplitude"
+
+# captare-core: image effect parameter (Image Effects)
+"Wavelength" = "Wavelength"
+
+# captare-core: image effect parameter (Image Effects)
+"Rotate X" = "Rotate X"
+
+# captare-core: image effect parameter (Image Effects)
+"Rotate Y" = "Rotate Y"
+
+# captare-core: image effect parameter (Image Effects)
+"Rotate Z" = "Rotate Z"
+
+# captare-core: image effect parameter (Image Effects)
+"Auto Resize" = "Auto Resize"
+
+# captare-core: image effect parameter (Image Effects)
+"Gap Color" = "Gap Color"
+
 # captare-core: image effect option (Image Effects)
 "Resize All" = "Resize All"
 
@@ -8311,6 +9532,81 @@
 # captare-core: image effect option (Image Effects)
 "Mac" = "Mac"
 
+# captare-core: image effect option (Image Effects)
+"Warm" = "Warm"
+
+# captare-core: image effect option (Image Effects)
+"Cool" = "Cool"
+
+# captare-core: image effect option (Image Effects)
+"Faded" = "Faded"
+
+# captare-core: image effect option (Image Effects)
+"Cross Processed" = "Cross Processed"
+
+# captare-core: image effect option (Image Effects)
+"Red Cyan" = "Red Cyan"
+
+# captare-core: image effect option (Image Effects)
+"Amber Blue" = "Amber Blue"
+
+# captare-core: image effect option (Image Effects)
+"Green Magenta" = "Green Magenta"
+
+# captare-core: image effect option (Image Effects)
+"Floyd Steinberg" = "Floyd Steinberg"
+
+# captare-core: image effect option (Image Effects)
+"Atkinson" = "Atkinson"
+
+# captare-core: image effect option (Image Effects)
+"Bayer 4x4" = "Bayer 4x4"
+
+# captare-core: image effect option (Image Effects)
+"Bayer 8x8" = "Bayer 8x8"
+
+# captare-core: image effect option (Image Effects)
+"Black And White" = "Black And White"
+
+# captare-core: image effect option (Image Effects)
+"Gray 4" = "Gray 4"
+
+# captare-core: image effect option (Image Effects)
+"Rgb 8" = "Rgb 8"
+
+# captare-core: image effect option (Image Effects)
+"Web Safe" = "Web Safe"
+
+# captare-core: image effect option (Image Effects)
+"Game Boy" = "Game Boy"
+
+# captare-core: image effect option (Image Effects)
+"Hexagon" = "Hexagon"
+
+# captare-core: image effect option (Image Effects)
+"Linear" = "Linear"
+
+# captare-core: image effect option (Image Effects)
+"Radial" = "Radial"
+
+# captare-core: image effect option (Image Effects)
+"To Polar" = "To Polar"
+
+# captare-core: image effect option (Image Effects)
+"From Polar" = "From Polar"
+
+# captare-core: image effect option (Image Effects)
+"Left To Right" = "Left To Right"
+
+# captare-core: image effect option (Image Effects)
+"Right To Left" = "Right To Left"
+
+# captare-core: image effect option (Image Effects)
+"Top To Bottom" = "Top To Bottom"
+
+# captare-core: image effect option (Image Effects)
+"Bottom To Top" = "Bottom To Top"
+
 # captare-tools: monitor test pattern (Monitor Test)
 "Solid Color" = "Solid Color"
 
@@ -8319,9 +9615,6 @@
 
 # captare-tools: monitor test pattern (Monitor Test)
 "Circles" = "Circles"
-
-# captare-tools: monitor test pattern (Monitor Test)
-"Lines" = "Lines"
 
 # captare-tools: monitor test pattern (Monitor Test)
 "Color Bars" = "Color Bars"

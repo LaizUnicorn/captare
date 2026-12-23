@@ -3,8 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 mod catalog;
+mod more;
 mod params;
 
+pub use more::{MoreEffect, MoreValue};
 pub use params::{ParamInfo, ParamKind, ANCHORS};
 
 /// RGBA color, serialized as `"#rrggbbaa"`.
@@ -580,6 +582,12 @@ pub enum ImageEffect {
         to: Rgba,
         angle: f32,
     },
+    /// One of ShareX's newer effects, by its name in [`MoreEffect`].
+    More {
+        effect: String,
+        #[serde(flatten)]
+        values: std::collections::BTreeMap<String, MoreValue>,
+    },
 }
 
 /// Title bar look of [`ImageEffect::WindowFrame`].
@@ -727,7 +735,7 @@ keep_aspect = true
     fn params_cover_fields_and_round_trip() {
         for mut e in ImageEffect::catalog() {
             let v = serde_json::to_value(&e).unwrap();
-            let fields: Vec<String> = v.as_object().unwrap().keys().filter(|k| *k != "type").cloned().collect();
+            let fields: Vec<String> = v.as_object().unwrap().keys().filter(|k| *k != "type" && !(*k == "effect" && matches!(e, ImageEffect::More { .. }))).cloned().collect();
             let params = e.params();
             for f in &fields {
                 assert!(params.iter().any(|p| p.key == f), "{}: field {f} has no ParamInfo", e.name());

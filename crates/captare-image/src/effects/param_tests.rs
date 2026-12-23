@@ -75,6 +75,14 @@ fn partners(e: &ImageEffect, key: &str, dir: &std::path::Path) -> Vec<(&'static 
         (ReplaceColor { .. }, "source_color" | "target_color") => vec![("threshold", json!(60))],
         (Pixelate { .. }, "border_color") => vec![("border_size", json!(2))],
         (Reflection { .. }, "skew_size") => vec![("skew", json!(true))],
+        (More { effect, .. }, k) => match (effect.as_str(), k) {
+            ("chain_link_border", "shine") => vec![("wire_width", json!(4.0))],
+            ("fake_cursor", "count") => vec![("size", json!(3.0))],
+            ("minecraft_grass", "grass_rows") => vec![("block_size", json!(4))],
+            ("tilt_shift", "center_x") => vec![("mode", json!("radial"))],
+            ("tile_shuffle", "gap_color") => vec![("gap", json!(4.0))],
+            _ => vec![],
+        },
         _ => vec![],
     }
 }
@@ -95,6 +103,10 @@ fn every_parameter_changes_the_output() {
     let mut dead = Vec::new();
     for base in ImageEffect::catalog() {
         for p in base.params() {
+            // The sample's ground is all one color: these have a test of their own.
+            if base.name() == "Remove Background" && p.key != "feather" {
+                continue;
+            }
             let mut start = base.clone();
             for (k, v) in partners(&base, p.key, &dir) {
                 assert!(start.set_param(k, v), "{}: cannot set partner {k}", base.name());

@@ -7,7 +7,7 @@ impl ImageEffect {
     pub fn catalog() -> Vec<ImageEffect> {
         use ImageEffect::*;
         let g = Gradient::default;
-        vec![
+        let mut all = vec![
             // Manipulations
             Resize { width: 1280, height: 720, keep_aspect: true, mode: ResizeMode::ResizeAll },
             Scale { percent: 50.0 },
@@ -171,7 +171,9 @@ impl ImageEffect {
             InnerShadow { size: 24, color: Rgba([0, 0, 0, 140]) },
             EdgeFeather { size: 24 },
             GradientOverlay { from: Rgba([0x63, 0x66, 0xf1, 70]), to: Rgba([0xec, 0x48, 0x99, 70]), angle: 135.0 },
-        ]
+        ];
+        all.extend(MoreEffect::all().iter().map(MoreEffect::usual));
+        all
     }
 
     /// The catalog grouped by category, in ShareX's order.

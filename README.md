@@ -65,7 +65,7 @@ that run at different rates, the list offers each one's rate.
 
 Rectangles, ellipses, lines, arrows, freehand, highlighter, text, speech balloons, step
 numbers, blur, pixelate, highlight, magnify, spotlight, smart eraser, stickers, cursor and
-crop; with shadows, fills, undo/redo and zoom. 75 image effects (borders, rounded corners,
+crop; with shadows, fills, undo/redo and zoom. 232 image effects (borders, rounded corners,
 shadows, backgrounds, torn edges, watermarks, color adjustments…) combine into reusable
 presets.
 
