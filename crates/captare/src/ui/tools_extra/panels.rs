@@ -122,7 +122,7 @@ impl ExtraView {
             .child(button("pb", tr("Image B…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.pick(Pick::Compare(1), cx))))
             .child(div().text_sm().max_w(px(160.0)).truncate().child(format!("{} {}", names[1], dims[1])))
             .child(div().flex_1())
-            .children(self.diff_pct.map(|p| badge(trf!("{percent}% of pixels differ", percent = format!("{p:.2}")), if p == 0.0 { t.success } else { t.warning })))
+            .children(self.diff_pct.map(|p| badge(trf!("{percent}% of pixels differ", percent = if p > 0.0 && p < 0.01 { "<0.01".to_string() } else { format!("{p:.2}") }), if p == 0.0 { t.success } else { t.warning })))
             .child(segmented(
                 "cmode",
                 &[(CompareMode::SideBySide, tr("Side by Side")), (CompareMode::Slider, tr("Slider")), (CompareMode::Difference, tr("Difference"))],

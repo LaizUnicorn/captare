@@ -280,6 +280,16 @@ impl BgRemover {
         self.ai_job.take().map(|c| c.store(true, Ordering::Relaxed)).is_some()
     }
 
+    /// Back to Flood Fill: an AI run that is still going is given up, or Save, Copy and Pin
+    /// would wait for it.
+    fn use_flood(&mut self) {
+        self.mode = Mode::Flood;
+        if self.cancel_ai() {
+            self.busy = false;
+            self.status.clear();
+        }
+    }
+
     /// Let go of the picture shown and what was made from it: the next one takes its place.
     fn begin_load(&mut self, p: PathBuf) -> u64 {
         if self.cancel_ai() {
@@ -498,14 +508,14 @@ impl BgRemover {
         let y = ((fy * src.height() as f32) as u32).min(src.height() - 1);
         self.params.color = Some(src.get_pixel(x, y).0);
         self.picking = false;
-        self.mode = Mode::Flood;
+        self.use_flood();
         self.refresh(cx);
         cx.notify();
     }
 
     fn set(&mut self, f: impl FnOnce(&mut Params), cx: &mut Context<Self>) {
         f(&mut self.params);
-        self.mode = Mode::Flood;
+        self.use_flood();
         self.refresh(cx);
         cx.notify();
     }
@@ -529,7 +539,7 @@ impl BgRemover {
                                 match m {
                                     Mode::Ai => v.run_ai(cx),
                                     Mode::Flood => {
-                                        v.mode = Mode::Flood;
+                                        v.use_flood();
                                         v.refresh(cx);
                                     }
                                 }

@@ -57,6 +57,13 @@ pub enum Command {
         #[serde(default)]
         save_as: bool,
     },
+    /// Send an upload that failed again, or give it up (see [`crate::unsent`]).
+    RetryUpload {
+        id: String,
+    },
+    DiscardUpload {
+        id: String,
+    },
     /// Take a file's hash again: it is as it should be now (edited on purpose elsewhere).
     AcceptFile {
         path: PathBuf,
@@ -369,6 +376,8 @@ impl std::fmt::Display for Command {
             Command::RevealPath { path } => write!(f, "show {} in its folder", path.display()),
             Command::RetrySave { id, save_as: false } => write!(f, "try again to save unsaved capture {id}"),
             Command::RetrySave { id, save_as: true } => write!(f, "save unsaved capture {id} as"),
+            Command::RetryUpload { .. } => f.write_str("send an unsent upload again"),
+            Command::DiscardUpload { .. } => f.write_str("discard an unsent upload"),
             Command::AcceptFile { path } => write!(f, "take the hash of {} again", path.display()),
             Command::CopyText { text } => write!(f, "copy text ({} characters)", text.chars().count()),
             Command::ShowMain { page: Some(p) } => write!(f, "show the main window ({p:?})"),

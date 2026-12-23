@@ -153,9 +153,8 @@ mod dbus {
             if let Some(shortcut) = activate {
                 // Give KWin a moment to register the effect's shortcuts.
                 std::thread::sleep(Duration::from_millis(300));
-                if let Err(e) = conn.call_method(Some("org.kde.kglobalaccel"), "/component/kwin", Some("org.kde.kglobalaccel.Component"), "invokeShortcut", &(shortcut,)) {
-                    log::warn!("the {name} effect is loaded but could not be switched on: {e}");
-                }
+                conn.call_method(Some("org.kde.kglobalaccel"), "/component/kwin", Some("org.kde.kglobalaccel.Component"), "invokeShortcut", &(shortcut,))
+                    .with_context(|| format!("the {name} effect is loaded but could not be switched on"))?;
             }
         } else {
             conn.call_method(Some("org.kde.KWin"), "/Effects", Some("org.kde.kwin.Effects"), "unloadEffect", &(name,))?;

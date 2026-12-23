@@ -112,6 +112,12 @@ fn is_done(spec: &Spec) -> bool {
     spec.while_busy.is_some_and(|id| DONE.lock().is_ok_and(|d| d.contains(&id)))
 }
 
+/// A capture saved nowhere is lost unless the user does something: its alert stays until
+/// it is answered or closed.
+fn must_be_answered(spec: &Spec) -> bool {
+    spec.buttons.iter().any(|(c, _)| matches!(c, Command::RetrySave { .. }))
+}
+
 /// Whether Captare's pop-up can be shown here.
 pub fn available() -> bool {
     #[cfg(target_os = "linux")]
@@ -430,7 +436,7 @@ impl Toast {
         // Errors stay longer: they have more to read.
         let (stay, auto_hide) = match spec.progress {
             Some(_) => (s.progress_duration.clamp(0.0, 600.0), s.auto_hide && s.progress_duration > 0.0),
-            None => (s.duration.clamp(0.5, 120.0) * if spec.error { 2.5 } else { 1.0 }, s.auto_hide),
+            None => (s.duration.clamp(0.5, 120.0) * if spec.error { 2.5 } else { 1.0 }, s.auto_hide && !must_be_answered(&spec)),
         };
         // Animated GIFs keep playing from the file itself.
         if let (Some(p), Some((w, h))) = (spec.image.clone().filter(|p| !is_gif(p)), picture_px) {
@@ -789,6 +795,24 @@ mod tests {
         assert_eq!(free_place(vec![s(108.0, 100.0)], 120.0), 208.0 + GAP);
         // Between two, in any order.
         assert_eq!(free_place(vec![s(300.0, 50.0), s(0.0, 100.0)], 100.0), 108.0);
+    }
+
+    #[test]
+    fn only_the_alert_of_an_unsaved_capture_stays() {
+        let spec = |c: Command| Spec {
+            summary: String::new(),
+            body: String::new(),
+            image: None,
+            file: None,
+            url: None,
+            buttons: vec![(c, String::new())],
+            error: true,
+            settings: None,
+            while_busy: None,
+            progress: None,
+        };
+        assert!(must_be_answered(&spec(Command::RetrySave { id: 1, save_as: false })));
+        assert!(!must_be_answered(&spec(Command::Quit)));
     }
 
     #[test]

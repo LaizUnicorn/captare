@@ -2986,7 +2986,6 @@
 "Retry Failed Uploads" = "Mislukte uploads opnieuw proberen"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Try again after a short pause before reporting a failure" = "Na een korte pauze opnieuw proberen voordat een fout wordt gemeld"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Many Files" = "Vragen voor het uploaden van veel bestanden"
@@ -4208,7 +4207,6 @@
 "Failed: {error}" = "Mislukt: {error}"
 
 # crates/captare/src/ui/tools/body.rs
-"Downloaded, uploading…" = "Gedownload, uploaden…"
 
 # crates/captare/src/ui/tools/body.rs
 "Decode QR Code" = "QR-code decoderen"
@@ -4649,7 +4647,6 @@
 "ICO output contains 16, 32, 48 and 256 px sizes. Existing files are never overwritten." = "ICO-uitvoer bevat de formaten 16, 32, 48 en 256 px. Bestaande bestanden worden nooit overschreven."
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata by re-encoding each image. Clean copies are saved as <name>_clean.<ext>." = "Verwijdert EXIF-, GPS-, camera- en tekstmetadata door elke afbeelding opnieuw te coderen. Schone kopieën worden opgeslagen als <name>_clean.<ext>."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "Frames toevoegen…"
@@ -4742,7 +4739,6 @@
 "GIF has no frames" = "GIF heeft geen frames"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"GIF Trimmer" = "GIF inkorten"
 
 # crates/captare/src/ui/tools_more/gif.rs
 "Open GIF" = "GIF openen"
@@ -7726,3 +7722,29 @@
 "Progress Shown For" = "Weergaveduur van voortgang"
 "Seconds before it fades; it closes sooner when the work is done" = "Seconden tot het vervagen; sluit eerder als het werk klaar is"
 "{n} file under way…" = { one = "{n} bestand bezig…", other = "{n} bestanden bezig…" }
+"No text found" = "Geen tekst gevonden"
+"Captare keeps it and sends it by itself when that works again." = "Captare bewaart hem en verstuurt hem vanzelf zodra het weer werkt."
+"It is kept in Settings, under Unsent Uploads." = "Hij blijft bewaard in Instellingen, onder Niet-verzonden uploads."
+"Its file can't be found or read" = "Het bestand is niet gevonden of niet leesbaar"
+"The custom uploader asks for something." = "De aangepaste uploader vraagt om iets."
+"The upload was sent or discarded already." = "De upload is al verzonden of weggegooid."
+"{n} upload is still not sent" = { one = "{n} upload is nog steeds niet verzonden", other = "{n} uploads zijn nog steeds niet verzonden" }
+"The Debug Log says why." = "In het debuglogboek staat waarom."
+"Unsent Uploads" = "Niet-verzonden uploads"
+"Discard {n} unsent upload?" = { one = "{n} niet-verzonden upload weggooien?", other = "{n} niet-verzonden uploads weggooien?" }
+"They are not sent any more. Your own files stay where they are; what was never saved as a file is lost." = "Ze worden niet meer verzonden. Je eigen bestanden blijven waar ze zijn; wat nooit als bestand is opgeslagen, gaat verloren."
+"Cannot open the window" = "Kan het venster niet openen"
+"Try again before reporting a failure: after 2 seconds, then 10, then 30" = "Opnieuw proberen voordat een fout wordt gemeld: na 2 seconden, dan 10, dan 30"
+"Send Failed Uploads Later" = "Mislukte uploads later verzenden"
+"When the connection or the server was the problem: Captare keeps the upload and sends it by itself once that works again, also after a restart" = "Als de verbinding of de server het probleem was: Captare bewaart de upload en verstuurt hem vanzelf zodra het weer werkt, ook na een herstart"
+"{n} upload failed and is kept until it is sent or discarded" = { one = "{n} upload is mislukt en blijft bewaard tot hij is verzonden of weggegooid", other = "{n} uploads zijn mislukt en blijven bewaard tot ze zijn verzonden of weggegooid" }
+"Send Now" = "Nu verzenden"
+"Discard All" = "Alles weggooien"
+"The expected hash is of another type: choose its algorithm" = "De verwachte hash is van een ander type: kies het juiste algoritme"
+"This type can't be cut without converting it, so it was re-encoded." = "Dit type kan niet zonder omzetten worden geknipt en is daarom opnieuw gecodeerd."
+"{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} pixels is te groot voor een GIF. Kies een kleinere schaal."
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "Verwijdert EXIF-, GPS-, camera- en tekstmetadata. JPEG, PNG en WebP houden precies hetzelfde beeld; andere typen worden opnieuw gecodeerd. Schone kopieën heten <name>_clean.<ext>."
+"Replace {n} file?" = { one = "{n} bestand vervangen?", other = "{n} bestanden vervangen?" }
+"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "De map heeft al bestanden met deze namen. Uploaden vervangt ze en ze kunnen niet worden teruggehaald."
+"Replace" = "Vervangen"
+"The folder can't be shown" = "De map kan niet worden getoond"

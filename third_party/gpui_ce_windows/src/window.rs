@@ -81,6 +81,8 @@ pub struct WindowsWindowState {
     pub cursor_visible: Arc<AtomicBool>,
     pub nc_button_pressed: Cell<Option<u32>>,
     pub dragging: Cell<bool>,
+    /// Captare: `press_frame` posted a press on the frame that is still to arrive.
+    pub frame_press_posted: Cell<bool>,
 
     pub display: Cell<WindowsDisplay>,
     /// Flag to instruct the `VSyncProvider` thread to invalidate the directx devices
@@ -186,6 +188,7 @@ impl WindowsWindowState {
             cursor_visible,
             nc_button_pressed: Cell::new(nc_button_pressed),
             dragging: Cell::new(false),
+            frame_press_posted: Cell::new(false),
             display: Cell::new(display),
             fullscreen: Cell::new(fullscreen),
             initial_placement: Cell::new(initial_placement),
@@ -638,6 +641,29 @@ impl Drop for WindowsWindow {
     }
 }
 
+impl WindowsWindow {
+    /// Hand the press GPUI just had to Windows, as one on the window's frame at `part`
+    /// (`HTCAPTION` moves it, an edge resizes it). That message isn't given to GPUI again
+    /// (see `handle_nc_mouse_down_msg`).
+    fn press_frame(&self, part: u32) {
+        self.state.dragging.set(true);
+        let mut at = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut at) };
+        let at = (at.x as u16 as u32) | ((at.y as u16 as u32) << 16);
+        let _ = unsafe { ReleaseCapture() };
+        // Posted: the loop it starts must not run inside the event that asks for it.
+        let posted = unsafe {
+            PostMessageW(
+                Some(self.0.hwnd),
+                WM_NCLBUTTONDOWN,
+                WPARAM(part as usize),
+                LPARAM(at as i32 as isize),
+            )
+        };
+        self.state.frame_press_posted.set(posted.log_err().is_some());
+    }
+}
+
 impl PlatformWindow for WindowsWindow {
     fn bounds(&self) -> Bounds<Pixels> {
         self.state.bounds()
@@ -1064,27 +1090,21 @@ impl PlatformWindow for WindowsWindow {
         // winit does this by tracking whether the user is mouse-dragging
         //     https://github.com/rust-windowing/winit/blob/9674d8ceef6976326fe9583a81f2e684daac05d6/winit-win32/src/window.rs#L241-L269
         //     https://github.com/rust-windowing/winit/blob/9674d8ceef6976326fe9583a81f2e684daac05d6/winit-win32/src/event_loop.rs#L1234-L1243
-        self.state.dragging.set(true);
+        self.press_frame(HTCAPTION);
+    }
 
-        let cursor_pos = {
-            let mut pos = unsafe { std::mem::zeroed() };
-            let _ = unsafe { GetCursorPos(&mut pos) };
-            pos
-        };
-        let points = POINTS {
-            x: cursor_pos.x as i16,
-            y: cursor_pos.y as i16,
-        };
-
-        let _ = unsafe { ReleaseCapture() };
-        let _ = unsafe {
-            PostMessageW(
-                Some(self.0.hwnd),
-                WM_NCLBUTTONDOWN,
-                WPARAM(HTCAPTION as usize),
-                LPARAM(&points as *const _ as isize),
-            )
-        };
+    // Captare: upstream has none, so a view's own resize grip did nothing on Windows.
+    fn start_window_resize(&self, edge: ResizeEdge) {
+        self.press_frame(match edge {
+            ResizeEdge::Left => HTLEFT,
+            ResizeEdge::Right => HTRIGHT,
+            ResizeEdge::Top => HTTOP,
+            ResizeEdge::TopLeft => HTTOPLEFT,
+            ResizeEdge::TopRight => HTTOPRIGHT,
+            ResizeEdge::Bottom => HTBOTTOM,
+            ResizeEdge::BottomLeft => HTBOTTOMLEFT,
+            ResizeEdge::BottomRight => HTBOTTOMRIGHT,
+        });
     }
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {

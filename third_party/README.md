@@ -56,6 +56,8 @@ copied from crates.io with these changes:
     another program had the focus are dropped from the set (`QueryKeymap`). Captare's
     dialogs ignore a held Enter or Escape, so a key held from the capture overlay no longer
     answers the window that opens next.
+12. `src/linux/x11/window.rs`: `WindowKind::Floating` windows ask to be kept above the others
+    (`_NET_WM_STATE_ABOVE`).
 
 Drop this copy (and the `[patch.crates-io]` entry in the workspace `Cargo.toml`) once
 upstream ships these fixes.
@@ -94,6 +96,12 @@ copied from crates.io with these changes:
    What the key types is still in `key_char`. Bindings loaded through
    `WindowsKeyboardMapper` (`KeyBinding::load`) still expect upstream's naming for digits
    with Shift; Captare binds none.
+4. `src/window.rs`, `src/events.rs`: `start_window_resize`, which upstream only has on Linux
+   (the Classic Ruler's grip did nothing). It and `start_window_move` post the press on the
+   frame with its real position (upstream sent a pointer), and that message no longer
+   reaches GPUI a second time: double-clicks on a view that moves its window work.
+5. `src/events.rs` (`handle_get_min_max_info_msg`): windows the user can't resize may be made
+   larger than the desktop by the program.
 
 ## gpui_ce_wgpu 0.3.0
 

@@ -97,7 +97,8 @@ pub(super) fn encode_ico(img: &RgbaImage, sizes: &[u32]) -> anyhow::Result<Vec<u
     Ok(out)
 }
 
-/// Absolute per-pixel difference, highlighted in red over a dimmed copy of `a`.
+/// Absolute per-pixel difference, highlighted in red over a dimmed copy of `a` (darker where
+/// it is too small to see), and the share of pixels that aren't the same.
 pub(super) fn difference(a: &RgbaImage, b: &RgbaImage) -> (RgbaImage, f64) {
     let (w, h) = (a.width().max(b.width()), a.height().max(b.height()));
     let mut out = RgbaImage::new(w.max(1), h.max(1));
@@ -109,10 +110,12 @@ pub(super) fn difference(a: &RgbaImage, b: &RgbaImage) -> (RgbaImage, f64) {
             let px = match (pa, pb) {
                 (Some(p), Some(q)) => {
                     let d = (0..4).map(|i| (p[i] as i32 - q[i] as i32).unsigned_abs()).max().unwrap_or(0);
+                    differing += u64::from(d > 0);
                     if d > 8 {
-                        differing += 1;
                         let k = (128 + d.min(127)) as u8;
                         [k, 30, 60, 255]
+                    } else if d > 0 {
+                        [90, 20, 40, 255]
                     } else {
                         let g = ((p[0] as u32 + p[1] as u32 + p[2] as u32) / 3 / 3) as u8;
                         [g, g, g, 255]
@@ -246,6 +249,9 @@ pub(super) fn build_gif(files: &[PathBuf], delay_ms: u32, scale: u32, looping: b
     let first = captare_image::encode::open(&files[0])?;
     let f = scale as f64 / 100.0;
     let (w, h) = (((first.width() as f64 * f).round() as u32).max(1), ((first.height() as f64 * f).round() as u32).max(1));
+    if !captare_image::size_ok(w, h) {
+        anyhow::bail!(trf!("{width} × {height} pixels is too large for a GIF. Choose a smaller scale.", width = w, height = h));
+    }
     let mut out = Vec::new();
     {
         let mut enc = GifEncoder::new_with_speed(&mut out, 10);
@@ -452,6 +458,8 @@ mod tests {
         assert_eq!(d.dimensions(), (10, 10));
         assert!((pct - 10.0).abs() < 1e-9);
         assert_eq!(difference(&a, &a).1, 0.0);
+        // Too little to see is different too.
+        assert_eq!(difference(&a, &img(10, 10, [0, 0, 1, 255])).1, 100.0);
         // Size mismatch counts the extra area as different.
         assert!(difference(&a, &img(20, 10, [0, 0, 0, 255])).1 > 49.0);
     }

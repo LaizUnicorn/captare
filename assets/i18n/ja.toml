@@ -2986,7 +2986,6 @@
 "Retry Failed Uploads" = "失敗したアップロードを再試行"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Try again after a short pause before reporting a failure" = "失敗を報告する前に、少し待ってからもう一度試します"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Many Files" = "多数のファイルをアップロードする前に確認"
@@ -4208,7 +4207,6 @@
 "Failed: {error}" = "失敗しました: {error}"
 
 # crates/captare/src/ui/tools/body.rs
-"Downloaded, uploading…" = "ダウンロード完了、アップロード中…"
 
 # crates/captare/src/ui/tools/body.rs
 "Decode QR Code" = "QR コードをデコード"
@@ -4649,7 +4647,6 @@
 "ICO output contains 16, 32, 48 and 256 px sizes. Existing files are never overwritten." = "ICO 出力には 16、32、48、256 px のサイズが含まれます。既存のファイルは上書きされません。"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata by re-encoding each image. Clean copies are saved as <name>_clean.<ext>." = "各画像を再エンコードして EXIF、GPS、カメラ、テキストのメタデータを除去します。クリーンなコピーは <name>_clean.<ext> として保存されます。"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "フレームを追加…"
@@ -4742,7 +4739,6 @@
 "GIF has no frames" = "GIF にフレームがありません"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"GIF Trimmer" = "GIF のトリミング"
 
 # crates/captare/src/ui/tools_more/gif.rs
 "Open GIF" = "GIF を開く"
@@ -7726,3 +7722,29 @@
 "Progress Shown For" = "進行状況の表示時間"
 "Seconds before it fades; it closes sooner when the work is done" = "消え始めるまでの秒数。作業が終わるとその前に閉じます"
 "{n} file under way…" = { other = "{n} 個のファイルを処理中…" }
+"No text found" = "テキストが見つかりません"
+"Captare keeps it and sends it by itself when that works again." = "Captare が保管し、再び使えるようになると自動で送信します。"
+"It is kept in Settings, under Unsent Uploads." = "設定の「未送信のアップロード」に保管されています。"
+"Its file can't be found or read" = "ファイルが見つからないか、読み込めません"
+"The custom uploader asks for something." = "カスタムアップローダーが入力を求めています。"
+"The upload was sent or discarded already." = "このアップロードはすでに送信または破棄されています。"
+"{n} upload is still not sent" = { other = "{n} 件のアップロードがまだ送信されていません" }
+"The Debug Log says why." = "理由はデバッグログにあります。"
+"Unsent Uploads" = "未送信のアップロード"
+"Discard {n} unsent upload?" = { other = "未送信のアップロード {n} 件を破棄しますか？" }
+"They are not sent any more. Your own files stay where they are; what was never saved as a file is lost." = "今後は送信されません。元のファイルはそのまま残りますが、ファイルとして保存されていないものは失われます。"
+"Cannot open the window" = "ウィンドウを開けません"
+"Try again before reporting a failure: after 2 seconds, then 10, then 30" = "失敗を知らせる前に再試行: 2 秒後、次に 10 秒後、次に 30 秒後"
+"Send Failed Uploads Later" = "失敗したアップロードを後で送信"
+"When the connection or the server was the problem: Captare keeps the upload and sends it by itself once that works again, also after a restart" = "接続またはサーバーが原因の場合: Captare がアップロードを保管し、再び使えるようになると自動で送信します（再起動後も）"
+"{n} upload failed and is kept until it is sent or discarded" = { other = "失敗したアップロード {n} 件を、送信または破棄するまで保管しています" }
+"Send Now" = "今すぐ送信"
+"Discard All" = "すべて破棄"
+"The expected hash is of another type: choose its algorithm" = "期待されるハッシュは別の種類です。そのアルゴリズムを選んでください"
+"This type can't be cut without converting it, so it was re-encoded." = "この種類は変換せずに切り出せないため、再エンコードしました。"
+"{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} ピクセルは GIF には大きすぎます。倍率を小さくしてください。"
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "EXIF、GPS、カメラ、テキストのメタデータを削除します。JPEG、PNG、WebP の画像はそのまま保たれ、他の種類は再エンコードされます。コピーは <name>_clean.<ext> として保存されます。"
+"Replace {n} file?" = { other = "{n} 個のファイルを置き換えますか？" }
+"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "フォルダーに同じ名前のファイルがすでにあります。アップロードすると置き換えられ、元に戻せません。"
+"Replace" = "置き換える"
+"The folder can't be shown" = "フォルダーを表示できません"

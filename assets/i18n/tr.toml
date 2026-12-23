@@ -2970,7 +2970,6 @@
 "Retry Failed Uploads" = "Başarısız yüklemeleri yeniden dene"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Try again after a short pause before reporting a failure" = "Bir hatayı bildirmeden önce kısa bir aradan sonra yeniden dene"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Many Files" = "Çok sayıda dosya yüklemeden önce sor"
@@ -4192,7 +4191,6 @@
 "Failed: {error}" = "Başarısız: {error}"
 
 # crates/captare/src/ui/tools/body.rs
-"Downloaded, uploading…" = "İndirildi, yükleniyor…"
 
 # crates/captare/src/ui/tools/body.rs
 "Decode QR Code" = "QR kodunu çöz"
@@ -4633,7 +4631,6 @@
 "ICO output contains 16, 32, 48 and 256 px sizes. Existing files are never overwritten." = "ICO çıktısı 16, 32, 48 ve 256 px boyutlarını içerir. Var olan dosyaların üzerine asla yazılmaz."
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata by re-encoding each image. Clean copies are saved as <name>_clean.<ext>." = "Her görüntüyü yeniden kodlayarak EXIF, GPS, kamera ve metin meta verilerini kaldırır. Temiz kopyalar <name>_clean.<ext> olarak kaydedilir."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "Kare ekle…"
@@ -4726,7 +4723,6 @@
 "GIF has no frames" = "GIF'te kare yok"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"GIF Trimmer" = "GIF kırpıcı"
 
 # crates/captare/src/ui/tools_more/gif.rs
 "Open GIF" = "GIF aç"
@@ -7710,3 +7706,29 @@
 "Progress Shown For" = "İlerleme Gösterim Süresi"
 "Seconds before it fades; it closes sooner when the work is done" = "Kaybolmadan önceki saniye; iş bitince daha erken kapanır"
 "{n} file under way…" = { other = "{n} dosya işleniyor…" }
+"No text found" = "Metin bulunamadı"
+"Captare keeps it and sends it by itself when that works again." = "Captare bunu saklar ve yeniden çalıştığında kendiliğinden gönderir."
+"It is kept in Settings, under Unsent Uploads." = "Ayarlar'da, Gönderilmemiş Yüklemeler altında saklanır."
+"Its file can't be found or read" = "Dosyası bulunamıyor veya okunamıyor"
+"The custom uploader asks for something." = "Özel yükleyici bir şey soruyor."
+"The upload was sent or discarded already." = "Yükleme zaten gönderildi veya atıldı."
+"{n} upload is still not sent" = { other = "{n} yükleme hâlâ gönderilmedi" }
+"The Debug Log says why." = "Nedeni hata ayıklama günlüğünde yazar."
+"Unsent Uploads" = "Gönderilmemiş Yüklemeler"
+"Discard {n} unsent upload?" = { other = "{n} gönderilmemiş yükleme atılsın mı?" }
+"They are not sent any more. Your own files stay where they are; what was never saved as a file is lost." = "Artık gönderilmezler. Kendi dosyalarınız yerinde kalır; hiç dosya olarak kaydedilmemiş olanlar kaybolur."
+"Cannot open the window" = "Pencere açılamıyor"
+"Try again before reporting a failure: after 2 seconds, then 10, then 30" = "Hata bildirmeden önce yeniden dene: 2 saniye, sonra 10, sonra 30 saniye sonra"
+"Send Failed Uploads Later" = "Başarısız Yüklemeleri Sonra Gönder"
+"When the connection or the server was the problem: Captare keeps the upload and sends it by itself once that works again, also after a restart" = "Sorun bağlantı veya sunucuysa: Captare yüklemeyi saklar ve yeniden çalıştığında, yeniden başlatmadan sonra bile kendiliğinden gönderir"
+"{n} upload failed and is kept until it is sent or discarded" = { other = "{n} yükleme başarısız oldu; gönderilene veya atılana kadar saklanır" }
+"Send Now" = "Şimdi Gönder"
+"Discard All" = "Tümünü At"
+"The expected hash is of another type: choose its algorithm" = "Beklenen özet başka türde: algoritmasını seçin"
+"This type can't be cut without converting it, so it was re-encoded." = "Bu tür dönüştürülmeden kesilemez, bu yüzden yeniden kodlandı."
+"{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} piksel bir GIF için çok büyük. Daha küçük bir ölçek seçin."
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "EXIF, GPS, kamera ve metin meta verilerini kaldırır. JPEG, PNG ve WebP resmini aynen korur; diğer türler yeniden kodlanır. Temiz kopyalar <name>_clean.<ext> olarak kaydedilir."
+"Replace {n} file?" = { other = "{n} dosya değiştirilsin mi?" }
+"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "Klasörde bu adlarda dosyalar zaten var. Yükleme onların yerine geçer ve geri getirilemezler."
+"Replace" = "Değiştir"
+"The folder can't be shown" = "Klasör gösterilemiyor"

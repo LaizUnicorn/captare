@@ -41,6 +41,7 @@ mod trail;
 mod menu_model;
 mod tray;
 mod ui;
+mod unsent;
 mod updater;
 
 use std::process::ExitCode;

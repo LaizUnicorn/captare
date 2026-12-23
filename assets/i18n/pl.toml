@@ -2970,7 +2970,6 @@
 "Retry Failed Uploads" = "Ponawiaj nieudane przesyłanie"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Try again after a short pause before reporting a failure" = "Spróbuj ponownie po krótkiej przerwie, zanim zostanie zgłoszony błąd"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Many Files" = "Pytaj przed przesłaniem wielu plików"
@@ -4192,7 +4191,6 @@
 "Failed: {error}" = "Niepowodzenie: {error}"
 
 # crates/captare/src/ui/tools/body.rs
-"Downloaded, uploading…" = "Pobrano, przesyłanie…"
 
 # crates/captare/src/ui/tools/body.rs
 "Decode QR Code" = "Dekoduj kod QR"
@@ -4633,7 +4631,6 @@
 "ICO output contains 16, 32, 48 and 256 px sizes. Existing files are never overwritten." = "Wyjściowy plik ICO zawiera rozmiary 16, 32, 48 i 256 px. Istniejące pliki nigdy nie są nadpisywane."
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata by re-encoding each image. Clean copies are saved as <name>_clean.<ext>." = "Usuwa metadane EXIF, GPS, aparatu i tekstowe przez ponowne zakodowanie każdego obrazu. Czyste kopie są zapisywane jako <name>_clean.<ext>."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "Dodaj klatki…"
@@ -4726,7 +4723,6 @@
 "GIF has no frames" = "GIF nie zawiera klatek"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"GIF Trimmer" = "Przycinanie GIF-ów"
 
 # crates/captare/src/ui/tools_more/gif.rs
 "Open GIF" = "Otwórz GIF"
@@ -7710,3 +7706,29 @@
 "Progress Shown For" = "Czas wyświetlania postępu"
 "Seconds before it fades; it closes sooner when the work is done" = "Sekundy do zaniknięcia; zamyka się wcześniej, gdy praca jest skończona"
 "{n} file under way…" = { one = "{n} plik w toku…", few = "{n} pliki w toku…", many = "{n} plików w toku…", other = "{n} pliku w toku…" }
+"No text found" = "Nie znaleziono tekstu"
+"Captare keeps it and sends it by itself when that works again." = "Captare zachowuje go i wyśle sam, gdy znów będzie to możliwe."
+"It is kept in Settings, under Unsent Uploads." = "Jest zachowany w Ustawieniach, w sekcji Niewysłane pliki."
+"Its file can't be found or read" = "Nie można znaleźć lub odczytać jego pliku"
+"The custom uploader asks for something." = "Własny moduł wysyłania o coś pyta."
+"The upload was sent or discarded already." = "To już wysłano lub odrzucono."
+"{n} upload is still not sent" = { one = "{n} przesłanie nadal nie wysłane", few = "{n} przesłania nadal nie wysłane", many = "{n} przesłań nadal nie wysłanych" }
+"The Debug Log says why." = "Przyczynę podaje dziennik debugowania."
+"Unsent Uploads" = "Niewysłane pliki"
+"Discard {n} unsent upload?" = { one = "Odrzucić {n} niewysłane przesłanie?", few = "Odrzucić {n} niewysłane przesłania?", many = "Odrzucić {n} niewysłanych przesłań?" }
+"They are not sent any more. Your own files stay where they are; what was never saved as a file is lost." = "Nie będą już wysyłane. Twoje pliki zostają na swoim miejscu; to, czego nigdy nie zapisano jako plik, przepadnie."
+"Cannot open the window" = "Nie można otworzyć okna"
+"Try again before reporting a failure: after 2 seconds, then 10, then 30" = "Ponów przed zgłoszeniem błędu: po 2 sekundach, potem 10, potem 30"
+"Send Failed Uploads Later" = "Wysyłaj nieudane przesłania później"
+"When the connection or the server was the problem: Captare keeps the upload and sends it by itself once that works again, also after a restart" = "Gdy zawiodło połączenie lub serwer: Captare zachowuje przesłanie i wysyła je sam, gdy znów będzie to możliwe, także po ponownym uruchomieniu"
+"{n} upload failed and is kept until it is sent or discarded" = { one = "{n} przesłanie nie powiodło się i jest zachowane do wysłania lub odrzucenia", few = "{n} przesłania nie powiodły się i są zachowane do wysłania lub odrzucenia", many = "{n} przesłań nie powiodło się i jest zachowanych do wysłania lub odrzucenia" }
+"Send Now" = "Wyślij teraz"
+"Discard All" = "Odrzuć wszystkie"
+"The expected hash is of another type: choose its algorithm" = "Oczekiwany skrót jest innego typu: wybierz jego algorytm"
+"This type can't be cut without converting it, so it was re-encoded." = "Tego typu nie da się przyciąć bez konwersji, więc został zakodowany ponownie."
+"{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} pikseli to za dużo na GIF. Wybierz mniejszą skalę."
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "Usuwa metadane EXIF, GPS, aparatu i tekstowe. JPEG, PNG i WebP zachowują dokładnie ten sam obraz; inne typy są kodowane ponownie. Czyste kopie są zapisywane jako <name>_clean.<ext>."
+"Replace {n} file?" = { one = "Zastąpić {n} plik?", few = "Zastąpić {n} pliki?", many = "Zastąpić {n} plików?" }
+"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "W folderze są już pliki o tych nazwach. Wysłanie je zastąpi i nie da się ich odzyskać."
+"Replace" = "Zastąp"
+"The folder can't be shown" = "Nie można pokazać folderu"

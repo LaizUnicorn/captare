@@ -91,6 +91,8 @@ struct S {
     image: Option<Arc<RenderImage>>,
     stale: crate::ui::tools_more::Stale,
     image_raw: Option<Arc<RgbaImage>>,
+    /// What the Clipboard Viewer shows.
+    clipboard: Option<captare_capture::clipboard::ClipboardContent>,
     color: Option<Color>,
     hsv: (f32, f32, f32),
     vertical: bool,
@@ -193,7 +195,7 @@ fn open_with(tool: Tool, init: impl FnOnce(&mut ToolView) + 'static, cx: &mut Ap
         })
     });
     if let Err(e) = res {
-        log::error!("cannot open tool window: {e:#}");
+        crate::pipeline::error(tr("Cannot open the window"), &e, cx);
     }
 }
 
@@ -295,15 +297,17 @@ impl ToolView {
             let content = cx
                 .background_spawn(async {
                     use captare_capture::clipboard::ClipboardContent as C;
-                    captare_capture::clipboard::get().map(|c| match c {
-                        C::Image { data, mime } => {
-                            let decoded = captare_image::encode::decode(&data).map(|img| {
+                    captare_capture::clipboard::get().map(|c| {
+                        let decoded = if let C::Image { data, .. } = &c {
+                            let img = captare_image::encode::decode(data).map(|img| {
                                 let render = render_to_fit(&img);
                                 (img, render)
                             });
-                            (C::Image { data: Vec::new(), mime }, Some((decoded, data.len())))
-                        }
-                        other => (other, None),
+                            Some((img, data.len()))
+                        } else {
+                            None
+                        };
+                        (c, decoded)
                     })
                 })
                 .await;
@@ -311,6 +315,7 @@ impl ToolView {
                 use captare_capture::clipboard::ClipboardContent as C;
                 v.s.stale.push(v.s.image.take());
                 v.s.image_raw = None;
+                v.s.clipboard = content.as_ref().ok().map(|(c, _)| c.clone());
                 match content {
                     Ok((C::Text(t), _)) => {
                         v.s.status = trn!("Text · {n} character", "Text · {n} characters", t.chars().count());
@@ -512,7 +517,7 @@ fn extension_for(bytes: &[u8], content_type: Option<&str>) -> Option<&'static st
 }
 
 /// Download `url` into a private temporary folder (kept for an hour).
-pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSettings) -> anyhow::Result<PathBuf> {
+pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSettings, cancel: &AtomicBool) -> anyhow::Result<PathBuf> {
     const MAX: u64 = 200 * 1024 * 1024;
     let mut current = captare_upload::http::validate_url(url, settings.allow_insecure_http)?;
     // Honour the user's proxy like every other request (a proxy/Tor user must not leak
@@ -547,8 +552,17 @@ pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSetting
         let name = current.path_segments().and_then(|mut s| s.next_back().map(|x| x.to_string())).filter(|n| !n.is_empty()).unwrap_or_else(|| "download".into());
         let mut name = captare_core::fsutil::sanitize_file_name(&percent_decode(&name));
         let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
-        let mut body = resp.into_body();
-        let bytes = body.with_config().limit(MAX).read_to_vec()?;
+        let mut body = resp.into_body().into_with_config().limit(MAX).reader();
+        let (mut bytes, mut part) = (Vec::new(), [0u8; 64 * 1024]);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                anyhow::bail!("cancelled");
+            }
+            match std::io::Read::read(&mut body, &mut part)? {
+                0 => break,
+                n => bytes.extend_from_slice(&part[..n]),
+            }
+        }
         log::debug!("{}downloaded {} bytes ({})", crate::trail::current(), bytes.len(), content_type.as_deref().unwrap_or("no type"));
         // A name without an extension ("…/image?id=3") gets one from the content, so the
         // file is routed to the right destination (image host vs file host).

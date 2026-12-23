@@ -3,6 +3,54 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.31 - 2026-12-22
+
+### Added
+
+- Failed uploads are kept, also when Captare is closed or the computer restarts. The alert
+  has Try Again and Discard, and when the connection or the server was the problem, Captare
+  sends them by itself once that works again (Settings, Uploads & Privacy: Send Failed
+  Uploads Later, on by default). Unsent Uploads there sends or discards them all. They stay
+  until sent or discarded, and your own files are never deleted by it. An upload that goes
+  through later leaves the clipboard alone: the notification has its link
+- Uploads are checked for their size where the service tells it (Dropbox, OneDrive, Google
+  Drive, Google Cloud Storage, Box, FTP, SFTP, network shares and folders): a copy that was
+  cut short is sent again instead of counting as uploaded
+
+### Improved
+
+- Retry Failed Uploads waits longer between tries (2, 10, then 30 seconds)
+- Remote Storage Browser asks before an upload replaces files of the same name, and one file
+  that fails no longer keeps the others from being sent
+- Clipboard Viewer uploads what it shows, not what was copied since
+- Annotate on a pinned file reads the file again, so saving never puts an older picture over
+  a newer one; a pinned region stays pinned until the edited picture is done with
+- Upload URL can be cancelled; the Video Trimmer says when a type can't be cut without
+  re-encoding; the Hash Checker says when the expected hash is of another type; tool windows
+  that can't be opened say so
+
+### Fixed
+
+- The Ruler's blue grip did nothing on Windows: dragging it now makes the ruler longer or
+  shorter. A turned ruler no longer runs off the screen
+- Videos played without sound on Linux
+- Saving from a tool under a name with another file ending (photo.jpg where a PNG is saved)
+  could replace a file (photo.png) without asking. The new file gets a free name now, and
+  dots in a name ("trip 2026.12") stay
+- An FTP download that was cut off could replace a good file with an incomplete one
+- The alert of a capture that couldn't be saved went away by itself; it stays until answered
+- Pinned images: a double-click closes them on Windows; small and strongly zoomed ones keep
+  their shape; zooming out of a very long one no longer enlarges it; Original Size is right
+  after moving to a monitor with another scale; on X11 they and the Ruler can be moved
+- Monitor Test covers the whole monitor and its taskbar on Windows
+- The Screen Color Picker never picks the mouse pointer's color
+- Background Remover: Save, Copy and Pin work at once after going back from AI to Flood Fill
+- Image Comparer counts differences too small to see, instead of calling such images the same
+- GIF Maker refuses sizes too large to make; Cancel is no longer ignored once the save dialog
+  of GIF Maker, Icon Converter or Image Beautifier is open; Photo Editor shows the image
+  chosen last
+- Saving over a private file on Linux keeps its permissions
+
 ## 0.1.30 - 2026-12-22
 
 ### Added

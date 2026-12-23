@@ -52,6 +52,17 @@ pub fn monitor_area(m: &captare_core::Monitor) -> Bounds<Pixels> {
     window_area(m, m.logical)
 }
 
+/// The kind of the small borderless windows the user moves (pins, the ruler). On X11 a
+/// pop-up isn't the window manager's, so it could be neither moved nor resized: there they
+/// are floating windows, which our copy of the backend keeps above the others.
+pub fn tool_kind() -> gpui::WindowKind {
+    #[cfg(target_os = "linux")]
+    if captare_capture::session_kind() == captare_capture::SessionKind::X11 {
+        return gpui::WindowKind::Floating;
+    }
+    gpui::WindowKind::PopUp
+}
+
 /// The primary monitor's area in logical pixels.
 pub fn primary_area(cx: &App) -> Option<Bounds<Pixels>> {
     let from_layout = LAYOUT.read().ok().and_then(|l| {

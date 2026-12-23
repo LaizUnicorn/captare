@@ -45,9 +45,10 @@ pub fn region_then(u: RegionUse, workflow: Option<String>, cx: &mut App) {
     .detach();
 }
 
-/// Overlay color picker; returns the picked RGBA.
+/// Overlay color picker; returns the picked RGBA. The mouse pointer is never in the picture:
+/// it would be the color picked.
 pub async fn pick_screen_color(cx: &mut gpui::AsyncApp) -> Option<[u8; 4]> {
-    let (shots, _) = match pipeline::grab(cx, false).await {
+    let (shots, _) = match pipeline::grab_with(cx, false, false, Some(false)).await {
         Ok(v) => v,
         Err(e) => {
             cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx));
@@ -147,7 +148,7 @@ pub fn pick_image_then(u: ImageUse, cx: &mut App) {
 
 pub fn scan_screen_qr(cx: &mut App) {
     cx.spawn(async move |cx| {
-        let shots = match pipeline::grab(cx, false).await {
+        let shots = match pipeline::grab_with(cx, false, false, Some(false)).await {
             Ok((s, _)) => s,
             Err(e) => return cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx)),
         };

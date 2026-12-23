@@ -2971,7 +2971,6 @@
 "Retry Failed Uploads" = "실패한 업로드 다시 시도"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Try again after a short pause before reporting a failure" = "실패를 알리기 전에 잠시 기다렸다가 다시 시도합니다"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Many Files" = "많은 파일을 업로드하기 전에 확인"
@@ -4193,7 +4192,6 @@
 "Failed: {error}" = "실패: {error}"
 
 # crates/captare/src/ui/tools/body.rs
-"Downloaded, uploading…" = "다운로드됨, 업로드 중…"
 
 # crates/captare/src/ui/tools/body.rs
 "Decode QR Code" = "QR 코드 디코딩"
@@ -4634,7 +4632,6 @@
 "ICO output contains 16, 32, 48 and 256 px sizes. Existing files are never overwritten." = "ICO 출력에는 16, 32, 48, 256px 크기가 포함됩니다. 기존 파일은 덮어쓰지 않습니다."
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata by re-encoding each image. Clean copies are saved as <name>_clean.<ext>." = "각 이미지를 다시 인코딩하여 EXIF, GPS, 카메라, 텍스트 메타데이터를 제거합니다. 깨끗한 사본은 <name>_clean.<ext>로 저장됩니다."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "프레임 추가…"
@@ -4727,7 +4724,6 @@
 "GIF has no frames" = "GIF에 프레임이 없습니다"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"GIF Trimmer" = "GIF 다듬기"
 
 # crates/captare/src/ui/tools_more/gif.rs
 "Open GIF" = "GIF 열기"
@@ -7711,3 +7707,29 @@
 "Progress Shown For" = "진행 상황 표시 시간"
 "Seconds before it fades; it closes sooner when the work is done" = "사라지기 전까지의 초. 작업이 끝나면 더 일찍 닫힙니다"
 "{n} file under way…" = { other = "파일 {n}개 처리 중…" }
+"No text found" = "텍스트를 찾을 수 없음"
+"Captare keeps it and sends it by itself when that works again." = "Captare가 보관했다가 다시 작동하면 자동으로 보냅니다."
+"It is kept in Settings, under Unsent Uploads." = "설정의 보내지 않은 업로드에 보관됩니다."
+"Its file can't be found or read" = "파일을 찾거나 읽을 수 없음"
+"The custom uploader asks for something." = "사용자 지정 업로더가 입력을 요청합니다."
+"The upload was sent or discarded already." = "이 업로드는 이미 보냈거나 버렸습니다."
+"{n} upload is still not sent" = { other = "업로드 {n}개를 아직 보내지 못함" }
+"The Debug Log says why." = "이유는 디버그 로그에 있습니다."
+"Unsent Uploads" = "보내지 않은 업로드"
+"Discard {n} unsent upload?" = { other = "보내지 않은 업로드 {n}개를 버릴까요?" }
+"They are not sent any more. Your own files stay where they are; what was never saved as a file is lost." = "더 이상 보내지 않습니다. 내 파일은 그대로 남지만, 파일로 저장된 적이 없는 것은 사라집니다."
+"Cannot open the window" = "창을 열 수 없음"
+"Try again before reporting a failure: after 2 seconds, then 10, then 30" = "실패를 알리기 전에 다시 시도: 2초 후, 그다음 10초 후, 그다음 30초 후"
+"Send Failed Uploads Later" = "실패한 업로드 나중에 보내기"
+"When the connection or the server was the problem: Captare keeps the upload and sends it by itself once that works again, also after a restart" = "연결이나 서버가 문제였다면: Captare가 업로드를 보관했다가 다시 작동하면 자동으로 보냅니다(다시 시작한 후에도)"
+"{n} upload failed and is kept until it is sent or discarded" = { other = "실패한 업로드 {n}개를 보내거나 버릴 때까지 보관합니다" }
+"Send Now" = "지금 보내기"
+"Discard All" = "모두 버리기"
+"The expected hash is of another type: choose its algorithm" = "예상 해시는 다른 종류입니다. 해당 알고리즘을 선택하세요"
+"This type can't be cut without converting it, so it was re-encoded." = "이 형식은 변환하지 않고 자를 수 없어 다시 인코딩했습니다."
+"{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} 픽셀은 GIF로 만들기에 너무 큽니다. 더 작은 배율을 선택하세요."
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "EXIF, GPS, 카메라, 텍스트 메타데이터를 제거합니다. JPEG, PNG, WebP는 그림이 그대로 유지되고 다른 형식은 다시 인코딩됩니다. 정리된 사본은 <name>_clean.<ext>로 저장됩니다."
+"Replace {n} file?" = { other = "파일 {n}개를 바꿀까요?" }
+"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "폴더에 같은 이름의 파일이 이미 있습니다. 업로드하면 바뀌며 되돌릴 수 없습니다."
+"Replace" = "바꾸기"
+"The folder can't be shown" = "폴더를 표시할 수 없음"

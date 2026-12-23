@@ -2986,7 +2986,6 @@
 "Retry Failed Uploads" = "Повторювати невдалі вивантаження"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Try again after a short pause before reporting a failure" = "Повторити спробу після короткої паузи, перш ніж повідомити про помилку"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Many Files" = "Питати перед вивантаженням багатьох файлів"
@@ -4208,7 +4207,6 @@
 "Failed: {error}" = "Помилка: {error}"
 
 # crates/captare/src/ui/tools/body.rs
-"Downloaded, uploading…" = "Завантажено, вивантаження…"
 
 # crates/captare/src/ui/tools/body.rs
 "Decode QR Code" = "Декодувати QR-код"
@@ -4649,7 +4647,6 @@
 "ICO output contains 16, 32, 48 and 256 px sizes. Existing files are never overwritten." = "ICO містить розміри 16, 32, 48 і 256 px. Наявні файли ніколи не перезаписуються."
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata by re-encoding each image. Clean copies are saved as <name>_clean.<ext>." = "Вилучає EXIF, GPS, відомості про камеру й текстові метадані, перекодовуючи кожне зображення. Очищені копії зберігаються як <name>_clean.<ext>."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "Додати кадри…"
@@ -4742,7 +4739,6 @@
 "GIF has no frames" = "У GIF немає кадрів"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"GIF Trimmer" = "Обрізання GIF"
 
 # crates/captare/src/ui/tools_more/gif.rs
 "Open GIF" = "Відкрити GIF"
@@ -7726,3 +7722,29 @@
 "Progress Shown For" = "Час показу перебігу"
 "Seconds before it fades; it closes sooner when the work is done" = "Секунди до зникнення; закривається раніше, коли роботу завершено"
 "{n} file under way…" = { one = "{n} файл в роботі…", few = "{n} файли в роботі…", many = "{n} файлів у роботі…", other = "{n} файлу в роботі…" }
+"No text found" = "Текст не знайдено"
+"Captare keeps it and sends it by itself when that works again." = "Captare збереже його й надішле сама, коли все знову запрацює."
+"It is kept in Settings, under Unsent Uploads." = "Воно зберігається в налаштуваннях, у розділі «Ненадіслані завантаження»."
+"Its file can't be found or read" = "Файл не знайдено або його не вдається прочитати"
+"The custom uploader asks for something." = "Користувацький завантажувач щось запитує."
+"The upload was sent or discarded already." = "Завантаження вже надіслано або відкинуто."
+"{n} upload is still not sent" = { one = "{n} завантаження досі не надіслано", few = "{n} завантаження досі не надіслано", many = "{n} завантажень досі не надіслано" }
+"The Debug Log says why." = "Причину вказано в журналі налагодження."
+"Unsent Uploads" = "Ненадіслані завантаження"
+"Discard {n} unsent upload?" = { one = "Відкинути {n} ненадіслане завантаження?", few = "Відкинути {n} ненадіслані завантаження?", many = "Відкинути {n} ненадісланих завантажень?" }
+"They are not sent any more. Your own files stay where they are; what was never saved as a file is lost." = "Їх більше не буде надіслано. Ваші файли залишаться на місці; те, що не було збережено у файл, буде втрачено."
+"Cannot open the window" = "Не вдається відкрити вікно"
+"Try again before reporting a failure: after 2 seconds, then 10, then 30" = "Повторити перед повідомленням про помилку: через 2 секунди, потім 10, потім 30"
+"Send Failed Uploads Later" = "Надсилати невдалі завантаження пізніше"
+"When the connection or the server was the problem: Captare keeps the upload and sends it by itself once that works again, also after a restart" = "Якщо річ була у з'єднанні чи сервері: Captare збереже завантаження й надішле його сама, коли все знову запрацює, навіть після перезапуску"
+"{n} upload failed and is kept until it is sent or discarded" = { one = "{n} завантаження не вдалося і зберігається, доки його не буде надіслано або відкинуто", few = "{n} завантаження не вдалися і зберігаються, доки їх не буде надіслано або відкинуто", many = "{n} завантажень не вдалися і зберігаються, доки їх не буде надіслано або відкинуто" }
+"Send Now" = "Надіслати зараз"
+"Discard All" = "Відкинути все"
+"The expected hash is of another type: choose its algorithm" = "Очікуваний хеш іншого типу: виберіть його алгоритм"
+"This type can't be cut without converting it, so it was re-encoded." = "Цей тип не можна обрізати без перетворення, тому його перекодовано."
+"{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} пікселів забагато для GIF. Виберіть менший масштаб."
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "Видаляє метадані EXIF, GPS, камери та текстові. JPEG, PNG і WebP зберігають точне зображення; інші типи перекодовуються. Чисті копії зберігаються як <name>_clean.<ext>."
+"Replace {n} file?" = { one = "Замінити {n} файл?", few = "Замінити {n} файли?", many = "Замінити {n} файлів?" }
+"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "У папці вже є файли з такими назвами. Завантаження замінить їх, і повернути їх буде неможливо."
+"Replace" = "Замінити"
+"The folder can't be shown" = "Не вдається показати папку"

@@ -2986,7 +2986,6 @@
 "Retry Failed Uploads" = "重试失败的上传"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Try again after a short pause before reporting a failure" = "报告失败前，稍等片刻后再试一次"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Ask Before Uploading Many Files" = "上传大量文件前询问"
@@ -4208,7 +4207,6 @@
 "Failed: {error}" = "失败：{error}"
 
 # crates/captare/src/ui/tools/body.rs
-"Downloaded, uploading…" = "已下载，正在上传…"
 
 # crates/captare/src/ui/tools/body.rs
 "Decode QR Code" = "解码二维码"
@@ -4649,7 +4647,6 @@
 "ICO output contains 16, 32, 48 and 256 px sizes. Existing files are never overwritten." = "ICO 输出包含 16、32、48 和 256 px 尺寸。现有文件不会被覆盖。"
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata by re-encoding each image. Clean copies are saved as <name>_clean.<ext>." = "通过重新编码每张图像来移除 EXIF、GPS、相机和文本元数据。干净副本保存为 <name>_clean.<ext>。"
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "添加帧…"
@@ -4742,7 +4739,6 @@
 "GIF has no frames" = "GIF 没有帧"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"GIF Trimmer" = "GIF 修剪"
 
 # crates/captare/src/ui/tools_more/gif.rs
 "Open GIF" = "打开 GIF"
@@ -7726,3 +7722,29 @@
 "Progress Shown For" = "进度显示时长"
 "Seconds before it fades; it closes sooner when the work is done" = "淡出前的秒数；工作完成后会提前关闭"
 "{n} file under way…" = { other = "正在处理 {n} 个文件…" }
+"No text found" = "未找到文字"
+"Captare keeps it and sends it by itself when that works again." = "Captare 会保留它，并在恢复正常后自动发送。"
+"It is kept in Settings, under Unsent Uploads." = "它保留在设置的“未发送的上传”中。"
+"Its file can't be found or read" = "找不到或无法读取其文件"
+"The custom uploader asks for something." = "自定义上传器需要你输入内容。"
+"The upload was sent or discarded already." = "该上传已发送或已放弃。"
+"{n} upload is still not sent" = { other = "仍有 {n} 个上传未发送" }
+"The Debug Log says why." = "原因见调试日志。"
+"Unsent Uploads" = "未发送的上传"
+"Discard {n} unsent upload?" = { other = "放弃 {n} 个未发送的上传？" }
+"They are not sent any more. Your own files stay where they are; what was never saved as a file is lost." = "它们将不再发送。你自己的文件保持原样；从未保存为文件的内容会丢失。"
+"Cannot open the window" = "无法打开窗口"
+"Try again before reporting a failure: after 2 seconds, then 10, then 30" = "报告失败前重试：2 秒后，然后 10 秒，然后 30 秒"
+"Send Failed Uploads Later" = "稍后发送失败的上传"
+"When the connection or the server was the problem: Captare keeps the upload and sends it by itself once that works again, also after a restart" = "如果是连接或服务器的问题：Captare 会保留上传，并在恢复正常后自动发送，重启后也一样"
+"{n} upload failed and is kept until it is sent or discarded" = { other = "{n} 个上传失败，将保留到发送或放弃为止" }
+"Send Now" = "立即发送"
+"Discard All" = "全部放弃"
+"The expected hash is of another type: choose its algorithm" = "预期的哈希属于其他类型：请选择对应的算法"
+"This type can't be cut without converting it, so it was re-encoded." = "此类型不转换就无法剪切，因此已重新编码。"
+"{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} 像素对 GIF 来说太大。请选择更小的比例。"
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "移除 EXIF、GPS、相机和文本元数据。JPEG、PNG 和 WebP 保持画面完全不变；其他类型会重新编码。干净的副本保存为 <name>_clean.<ext>。"
+"Replace {n} file?" = { other = "替换 {n} 个文件？" }
+"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "文件夹中已有同名文件。上传会替换它们，且无法恢复。"
+"Replace" = "替换"
+"The folder can't be shown" = "无法显示该文件夹"

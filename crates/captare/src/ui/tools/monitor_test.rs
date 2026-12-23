@@ -103,8 +103,19 @@ fn open(monitors: Vec<Monitor>, cx: &mut App) {
             })
         });
         match res {
-            Ok(h) => model.update(cx, |m, _| m.windows.push(h.into())),
-            Err(e) => log::error!("cannot open monitor test on {}: {e:#}", mon.name),
+            Ok(h) => {
+                // Over the whole monitor and its taskbar, as the capture overlay (outside the
+                // window's update: it moves the window).
+                #[cfg(windows)]
+                if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
+                    cx.spawn(async move |_| captare_capture::raise_overlay(hwnd)).detach();
+                }
+                model.update(cx, |m, _| m.windows.push(h.into()))
+            }
+            Err(e) => {
+                log::error!("cannot open monitor test on {}", mon.name);
+                crate::pipeline::error(tr("Cannot open the window"), &e, cx);
+            }
         }
     }
 }

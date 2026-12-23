@@ -121,6 +121,24 @@ pub(crate) fn json_str<'a>(v: &'a serde_json::Value, path: &[&str]) -> Option<&'
     cur.as_str()
 }
 
+/// The stored copy must not be smaller than what was sent: a transfer that was cut short
+/// (a full disk, a connection lost at the end) is an error, so it is sent again instead
+/// of counting as uploaded. `stored`: the size the service reports (`None`: it doesn't).
+/// Larger is fine: OneDrive adds its own data to Office files.
+pub(crate) fn check_stored(service: &str, sent: Option<u64>, stored: Option<u64>) -> Result<()> {
+    let (Some(sent), Some(stored)) = (sent, stored) else { return Ok(()) };
+    if stored < sent {
+        return Err(anyhow!("{service} kept only {stored} of {sent} bytes"));
+    }
+    log::debug!("{service}: the stored copy has all {sent} bytes");
+    Ok(())
+}
+
+/// A size in a service's JSON answer: a number, or a number as text.
+pub(crate) fn json_size(v: &serde_json::Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+}
+
 fn short_hash(parts: &[&str]) -> String {
     crate::sigv4::sha256_hex(parts.join("\0").as_bytes())[..16].to_string()
 }

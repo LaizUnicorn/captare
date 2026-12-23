@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.30
+Version:        0.1.31
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -91,6 +91,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Tue Dec 22 2026 Captare contributors - 0.1.31-1
+- Failed uploads are kept and sent later, checked for their size, Try Again on the alert
+
 * Tue Dec 22 2026 Captare contributors - 0.1.30-1
 - Progress notifications while big files are saved or uploaded
 

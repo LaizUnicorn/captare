@@ -192,6 +192,7 @@ pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<(
                 part.write(&buf[..n])?;
                 (ctx.progress)(part.written, total.max(part.written));
             }
+            part.complete(total)?;
             part.commit()
         });
     }
@@ -204,12 +205,27 @@ pub(super) fn download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<(
     }
     let mut stream = ftp.retr_as_stream(&remote).inspect_err(|e| log_ftp_error("RETR", e)).map_err(|e| anyhow!("cannot download {path:?}: {e}"))?;
     limit_stalls(stream.get_ref().get_ref(), ctx)?;
-    let r = copy_capped((&mut stream).take(max + 1), dest, max, total, ctx.progress, ctx.cancel);
+    let mut part = PartFile::create(dest, max)?;
+    let r = (|| -> Result<()> {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            ctx.check_cancel()?;
+            let n = stream.read(&mut buf).map_err(|e| anyhow!("download failed: {e}"))?;
+            if n == 0 {
+                return Ok(());
+            }
+            part.write(&buf[..n])?;
+            (ctx.progress)(part.written, total.max(part.written));
+        }
+    })();
     log_data_tls(stream.get_mut());
     let fin = stream.finish().inspect_err(|e| log_ftp_error("end of the transfer", e)).map_err(|e| anyhow!("FTP transfer failed: {e}"));
     ftp_quit(&mut ftp);
     r?;
-    fin
+    // Only now: a transfer that was cut off must not take the place of a file at `dest`.
+    fin?;
+    part.complete(total)?;
+    part.commit()
 }
 
 /// A download written to a `.part` sibling and renamed on success.
@@ -236,6 +252,13 @@ impl PartFile {
             return Err(crate::http::no_room(self.written, self.max));
         }
         self.f.as_mut().ok_or_else(|| anyhow!("closed"))?.write_all(b)?;
+        Ok(())
+    }
+    /// All of the `total` bytes the server announced (0: it didn't) are here.
+    fn complete(&self, total: u64) -> Result<()> {
+        if self.written < total {
+            bail!("the server sent only {} of {total} bytes", self.written);
+        }
         Ok(())
     }
     fn commit(mut self) -> Result<()> {

@@ -262,7 +262,7 @@ fn download(e: HistoryEntry, cx: &mut App) {
     cx.spawn(async move |cx| {
         let r = cx
             .background_spawn(async move {
-                let temp = crate::ui::tools::download(&url, &config.upload)?;
+                let temp = crate::ui::tools::download(&url, &config.upload, &std::sync::atomic::AtomicBool::new(false))?;
                 let keep = || -> anyhow::Result<PathBuf> {
                     let name = temp.file_name().ok_or_else(|| anyhow::anyhow!("the download has no name"))?.to_owned();
                     // Beside the captures of today: their folder, the download's own name.

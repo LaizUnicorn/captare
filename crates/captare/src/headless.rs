@@ -360,6 +360,16 @@ pub fn logged_shorten<T>(dest: &str, f: impl FnOnce() -> anyhow::Result<T>) -> a
     r
 }
 
+/// How long to wait before new try number `attempt` (from 1) of an upload: longer each
+/// time, so a Wi-Fi dropout or a server that restarts has time to be over.
+fn upload_pause(attempt: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(match attempt {
+        0 | 1 => 2,
+        2 => 10,
+        _ => 30,
+    })
+}
+
 /// Upload `data` to `dest`, again as often as "Retry Failed Uploads" says.
 pub fn upload_with_retries(registry: &Registry, dest: &str, ctx: &UploadContext, data: &UploadData) -> anyhow::Result<UploadResult> {
     let what = describe(data);
@@ -388,7 +398,7 @@ pub fn upload_with_retries(registry: &Registry, dest: &str, ctx: &UploadContext,
                 (ctx.progress)(0, 0);
                 log::warn!("{}upload to {dest} failed, trying again ({attempt}/{retries}): {e:#}", trail::current());
                 // A short, growing pause; "Stop all uploads" still ends it at once.
-                for _ in 0..(20 * attempt) {
+                for _ in 0..upload_pause(attempt).as_millis() / 100 {
                     if stopped() {
                         log::info!("{}uploads were stopped while waiting to try {dest} again", trail::current());
                         return Err(captare_upload::Cancelled("upload cancelled").into());

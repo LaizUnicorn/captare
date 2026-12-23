@@ -15,7 +15,8 @@ impl ToolView {
                 .child(self.area(&self.text.clone(), tr("Paste or Type Text to Upload"), &t))
                 .child(div().flex().gap_2().justify_end().child(button("up", tr("Upload"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, cx| {
                     let text = v.text_of(&v.text, cx);
-                    if !text.trim().is_empty() {
+                    // Uploads turned off meanwhile: the window stays, and the text with it.
+                    if !text.trim().is_empty() && !pipeline::uploads_off(cx) {
                         pipeline::upload_text(text, v.workflow.clone(), cx);
                         w.remove_window();
                     }
@@ -74,7 +75,7 @@ impl ToolView {
                     .gap_3()
                     .child(muted(if shorten { tr("Shorten a link with your configured URL shortener.") } else { tr("Download a file from the web and upload it to your file host.") }, &t))
                     .child(field)
-                    .child(div().flex().gap_2().justify_end().child(button("go", if shorten { tr("Shorten") } else { tr("Upload") }, ButtonKind::Primary, &t).on_click(cx.listener(
+                    .child(div().flex().items_center().gap_2().justify_end().children(if shorten { None } else { self.job_controls(&t, cx) }).child(button("go", if shorten { tr("Shorten") } else { tr("Upload") }, ButtonKind::Primary, &t).on_click(cx.listener(
                         move |v, _, _, cx| {
                             let url = v.text_of(&v.text, cx).trim().to_string();
                             if !pipeline::url_like(&url) {
@@ -169,12 +170,16 @@ impl ToolView {
                             .child(icon_text_button("dec", "search", tr("Decode from Image…"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.decode_qr_file(cx))))
                             .child(icon_text_button("scan", "qr", tr("Scan Screen"), ButtonKind::Normal, &t).on_click(|_, _, cx| scan_screen_qr(cx)))
                             .child(div().flex_1())
-                            .child(icon_button("copy", tr("Copy Image"), &t).on_click(move |_, _, cx| {
-                                if let Some(img) = raw.clone() {
-                                    cx.background_spawn(async move { captare_image::encode::encode_png(&img).and_then(captare_capture::clipboard::set_image_png) }).detach();
-                                }
+                            .child(icon_button("copy", tr("Copy Image"), &t).when(raw.is_none(), |b| b.opacity(0.4)).on_click(move |_, _, cx| {
+                                let Some(img) = raw.clone() else { return };
+                                cx.spawn(async move |cx| {
+                                    if let Err(e) = cx.background_spawn(async move { captare_image::encode::encode_png(&img).and_then(captare_capture::clipboard::set_image_png) }).await {
+                                        cx.update(|cx| pipeline::error(tr("Copy failed"), &e, cx));
+                                    }
+                                })
+                                .detach();
                             }))
-                            .child(icon_button("save", tr("Save / Upload…"), &t).on_click(move |_, _, cx| {
+                            .child(icon_button("save", tr("Save / Upload…"), &t).when(raw2.is_none(), |b| b.opacity(0.4)).on_click(move |_, _, cx| {
                                 if let Some(img) = raw2.clone() {
                                     process(img.as_ref().clone(), cx);
                                 }
@@ -187,7 +192,11 @@ impl ToolView {
                 let opts: Vec<(usize, &'static str)> = algs.iter().enumerate().map(|(i, a)| (i, a.name())).collect();
                 let ent = cx.entity();
                 let expected = self.text_of(&self.text, cx);
-                let matches = (!expected.trim().is_empty() && !self.s.result.is_empty()).then(|| captare_tools::hash::compare(&expected, &self.s.result));
+                let verdict = (!expected.trim().is_empty() && !self.s.result.is_empty()).then(|| match captare_tools::hash::compare(&expected, &self.s.result) {
+                    true => badge(tr("✓ Hashes match"), t.success),
+                    false if !captare_tools::hash::same_length(&expected, &self.s.result) => badge(tr("The expected hash is of another type: choose its algorithm"), t.warning),
+                    false => badge(tr("✗ Hashes differ"), t.danger),
+                });
                 div()
                     .flex()
                     .flex_col()
@@ -217,7 +226,7 @@ impl ToolView {
                         )))
                     })
                     .child(self.line(&self.text.clone(), tr("Paste the Expected Hash to Compare"), &t))
-                    .children(matches.map(|m| if m { badge(tr("✓ Hashes match"), t.success) } else { badge(tr("✗ Hashes differ"), t.danger) }))
+                    .children(verdict)
                     .into_any_element()
             }
             Tool::Combiner => {
@@ -296,7 +305,7 @@ impl ToolView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(self.file_row(n_("Choose Video…"), false, VIDEO_FILTER, &t, cx))
+                .child(self.file_row(n_("Choose Video…"), false, crate::ui::dialogs::FILM_FILTER, &t, cx))
                 .child(self.stepper(n_("Frames"), self.s.count, 1, 100, |v, n| v.s.count = n, &t, cx))
                 .child(self.stepper(n_("Columns"), self.s.cols.max(1), 1, 10, |v, n| v.s.cols = n, &t, cx))
                 .child(div().flex().items_center().gap_2().child(button("go", tr("Create Contact Sheet"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, _, cx| v.run_main(cx)))).children(self.job_controls(&t, cx)))
@@ -342,7 +351,7 @@ impl ToolView {
                                                 let name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
                                                 let dst = crate::ui::dialogs::save_file_dialog(tr("Save Index"), &name, &[]).map_err(|e| (tr("File dialog failed"), e))?;
                                                 match dst {
-                                                    Some(dst) => std::fs::copy(&src, dst).map(|_| ()).map_err(|e| (tr("Save failed"), e.into())),
+                                                    Some(dst) => std::fs::read(&src).map_err(anyhow::Error::from).and_then(|b| Ok(captare_core::fsutil::replace(&dst, &b)?)).map_err(|e| (tr("Save failed"), e)),
                                                     None => Ok(()),
                                                 }
                                             })
@@ -373,7 +382,11 @@ impl ToolView {
                             .child(muted(self.s.status.clone(), &t))
                             .child(div().flex_1())
                             .child(icon_text_button("refresh", "last", tr("Refresh"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.refresh_clipboard(cx))))
-                            .child(icon_text_button("upc", "upload", tr("Upload"), ButtonKind::Primary, &t).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(cx.listener(|v, _, _, cx| pipeline::upload_clipboard(v.workflow.clone(), cx)))),
+                            .child(icon_text_button("upc", "upload", tr("Upload"), ButtonKind::Primary, &t).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(cx.listener(|v, _, _, cx| match v.s.clipboard.clone() {
+                                // What is shown, not what was copied since.
+                                Some(c) => pipeline::upload_content(Ok(c), v.workflow.clone(), cx),
+                                None => pipeline::upload_clipboard(v.workflow.clone(), cx),
+                            }))),
                     )
                     .child(match img {
                         Some(img) => canvas(
@@ -744,9 +757,12 @@ impl ToolView {
         let settings = AppState::config(cx).upload.clone();
         self.job(
             cx,
-            move |_| download(&url, &settings),
+            move |cancel| download(&url, &settings, &cancel),
             |v, path, cx| {
-                v.s.status = tr("Downloaded, uploading…").into();
+                // Cancelled just as it ended. (The upload has its own notifications.)
+                if v.s.cancel.load(Ordering::Relaxed) {
+                    return;
+                }
                 pipeline::upload_files(vec![path], v.workflow.clone(), cx);
             },
         );
