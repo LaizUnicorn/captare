@@ -85,7 +85,7 @@ pub fn run(cmd: &HistoryCmd, out: Out) -> anyhow::Result<()> {
             get(&h, *id)?;
             h.delete(*id)?;
             log::info!("history entry {id} removed");
-            let _ = std::fs::remove_file(headless::thumbnail_path(*id));
+            headless::remove_thumbnail(*id);
             out.info(format!("Removed history entry {id} (the file itself is kept)"));
         }
         HistoryCmd::Stats => stats(&h, out)?,

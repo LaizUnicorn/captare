@@ -557,13 +557,17 @@ impl MainWindow {
                 ))
                 .child(row(
                     tr("Maximum Entries"),
-                    Some(tr("The oldest entries are removed beyond this")),
+                    Some(tr("The oldest entries are removed beyond this. All has no limit, and also lists the other files in the folders Captare saves to")),
                     segmented(
                         "hist-max",
-                        &[(1_000u32, "1,000"), (5_000, "5,000"), (10_000, "10,000"), (50_000, "50,000")],
+                        &[(1_000u32, "1,000"), (5_000, "5,000"), (10_000, "10,000"), (50_000, "50,000"), (100_000, "100,000"), (0, tr("All"))],
                         &history.max_entries,
                         move |v, cx| {
+                            let was = AppState::config(cx).history.max_entries;
                             AppState::update_config(cx, |c| c.history.max_entries = v);
+                            if v == 0 && was != 0 {
+                                crate::found_files::look_at_everything(cx);
+                            }
                             r10(cx);
                         },
                         t,

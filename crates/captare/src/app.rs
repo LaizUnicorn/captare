@@ -175,6 +175,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         crate::backup::start(cx);
         crate::integrity::start(cx);
         crate::unsent::start(cx);
+        crate::found_files::look(std::time::Duration::from_secs(20), cx);
         crate::menu_model::refresh(cx);
         if AppState::config(cx).actions_toolbar.open_at_start {
             ui::actions_toolbar::open(cx);

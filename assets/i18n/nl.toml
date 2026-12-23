@@ -3135,7 +3135,7 @@
 "Maximum Entries" = "Maximaal aantal items"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"The oldest entries are removed beyond this" = "De oudste items worden voorbij dit aantal verwijderd"
+"The oldest entries are removed beyond this. All has no limit, and also lists the other files in the folders Captare saves to" = "De oudste items worden voorbij dit aantal verwijderd. Alle heeft geen limiet en toont ook de andere bestanden in de mappen waarin Captare opslaat"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Image Preview" = "Afbeeldingsvoorbeeld"

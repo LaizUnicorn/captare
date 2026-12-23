@@ -126,10 +126,7 @@ fn open_surface(main: Entity<MainWindow>, layout: Option<captare_core::geometry:
 impl Render for FullscreenPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
-        let shown = {
-            let mw = self.main.read(cx);
-            mw.preview.and_then(|i| mw.history.get(i).cloned().map(|e| (i, e)))
-        };
+        let shown = self.main.update(cx, |mw, cx| mw.previewed(cx));
         let sf = window.scale_factor();
         let body = shown.map(|(i, e)| self.main.update(cx, |mw, cx| mw.lightbox(i, e, sf, &t, cx).into_any_element()));
         // The main window's pictures: the same ones, within its bounds.

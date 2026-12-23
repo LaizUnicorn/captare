@@ -3135,7 +3135,7 @@
 "Maximum Entries" = "最大条目数"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"The oldest entries are removed beyond this" = "超出此数量时将移除最早的条目"
+"The oldest entries are removed beyond this. All has no limit, and also lists the other files in the folders Captare saves to" = "超出此数量时会移除最旧的条目。“全部”没有限制，并且还会列出 Captare 保存文件夹中的其他文件"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Image Preview" = "图像预览"

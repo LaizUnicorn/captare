@@ -23,6 +23,7 @@ use crate::ui::widgets::*;
 
 mod fullscreen;
 mod history;
+mod listing;
 mod menus;
 mod pages;
 pub use pages::custom_uploaders::import_paths as import_uploaders;
@@ -40,7 +41,8 @@ mod zoom;
 
 pub struct MainWindow {
     page: Page,
-    history: Vec<HistoryEntry>,
+    /// What Home lists.
+    history: listing::Listing,
     /// The picture each entry's card shows (its thumbnail, else a small enough image).
     /// Looked up for the rows on screen only, once each (again after the history changes).
     thumbs: std::collections::HashMap<i64, std::path::PathBuf>,
@@ -220,7 +222,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
             #[cfg_attr(not(debug_assertions), allow(unused_mut))]
             let mut mw = MainWindow {
                 page: page.unwrap_or(Page::History),
-                history: vec![],
+                history: Default::default(),
                 thumbs: Default::default(),
                 thumbs_checked: Default::default(),
                 file_states: Default::default(),
@@ -281,6 +283,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 } else {
                     // Pick up what `captare history` and others changed meanwhile.
                     mw.history_dirty = true;
+                    crate::found_files::look(Duration::ZERO, cx);
                     cx.notify();
                 }
             })
@@ -445,10 +448,6 @@ const SIDEBAR_W: f32 = 232.0;
 /// Space between the title bar's row and the first line of every page, when Captare draws
 /// the title bar itself (its empty row is already a gap).
 const PAGE_TOP: f32 = 4.0;
-
-/// Most entries the Home page loads (the grid is virtualized, so this only bounds the
-/// query; the history itself is capped by its "max entries" setting).
-const HOME_LIMIT: u32 = 50_000;
 
 /// Sidebar entries that open a flyout menu.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -623,7 +622,7 @@ fn delete_entries(entries: Vec<(i64, Option<PathBuf>)>, cx: &mut App) {
                         h.delete(id)?;
                         log::debug!("history: entry {id} removed, {}", file.as_ref().map_or("its file stays".into(), |p| format!("{} deleted", p.display())));
                     }
-                    let _ = std::fs::remove_file(crate::pipeline::thumbnail_path(id));
+                    crate::pipeline::remove_thumbnail(id);
                     anyhow::Ok(())
                 };
                 entries.into_iter().filter_map(|(id, file)| delete(id, file).err()).map(|e| format!("{e:#}")).collect()
@@ -650,6 +649,7 @@ impl MainWindow {
         self.menu.close();
         if page == Page::History {
             self.history_dirty = true;
+            crate::found_files::look(Duration::ZERO, cx);
         }
         if page == Page::CustomUploaders {
             self.custom.invalidate();
@@ -750,10 +750,17 @@ impl MainWindow {
         let load = self.history_load;
         let hist = AppState::get(cx).history.clone();
         let kind = self.history_kind;
-        let q = HistoryQuery { search: Some(search.clone()), kind, favorites_only: self.history_favorites, limit: HOME_LIMIT, ..Default::default() };
+        let q = HistoryQuery { search: Some(search.clone()), kind, favorites_only: self.history_favorites, ..Default::default() };
+        // The rows on screen come with the list, so that nothing flickers.
+        let drawn = if search == self.history_search { self.history.drawn() } else { 0..0 };
         cx.spawn(async move |this, cx| {
             let res = cx
-                .background_spawn(async move { anyhow::Ok(hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.query(&q)?) })
+                .background_spawn(async move {
+                    let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+                    let ids = h.ids(&q)?;
+                    let entries = h.entries(&ids[listing::around(&drawn, ids.len())])?;
+                    anyhow::Ok(listing::Listing::new(ids, entries, drawn))
+                })
                 .await;
             let _ = this.update(cx, |mw, cx| {
                 // A later search (or reload) already asked again: its answer counts.
@@ -774,19 +781,20 @@ impl MainWindow {
                     }
                 };
                 // Keep the previewed entry when the list reloads under it.
-                let shown = mw.preview.and_then(|i| mw.history.get(i)).map(|e| e.id);
+                let shown = mw.preview.and_then(|i| mw.history.ids().get(i)).copied();
                 mw.history = entries;
-                mw.marked.retain(|id| mw.history.iter().any(|e| e.id == *id));
+                let listed: std::collections::HashSet<i64> = if mw.marked.is_empty() { Default::default() } else { mw.history.ids().iter().copied().collect() };
+                mw.marked.retain(|id| listed.contains(id));
                 if changed {
                     // Shown as they were until looked up again: nothing flickers.
-                    let ids: std::collections::HashSet<i64> = mw.history.iter().map(|e| e.id).collect();
+                    let ids: std::collections::HashSet<i64> = mw.history.in_range(0..mw.history.len()).map(|e| e.id).collect();
                     mw.thumbs.retain(|id, _| ids.contains(id));
                     mw.file_states.retain(|id, _| ids.contains(id));
                     mw.thumbs_checked.clear();
                     mw.on_disk.forget();
                 }
                 if let Some(id) = shown {
-                    match mw.history.iter().position(|e| e.id == id) {
+                    match mw.history.position(id) {
                         Some(i) => mw.preview = Some(i),
                         None if mw.history.is_empty() => mw.close_preview(),
                         None => mw.preview = mw.preview.map(|i| i.min(mw.history.len() - 1)),
@@ -809,7 +817,7 @@ impl MainWindow {
                 #[cfg(debug_assertions)]
                 if let Some((name, sub)) = mw.test_menu.clone().filter(|(n, _)| n == "history-context") {
                     let _ = name;
-                    let pick = mw.history.iter().find(|e| e.best_url().is_some() && e.file_path.as_ref().is_some_and(|p| p.exists())).or(mw.history.first()).map(|e| e.id);
+                    let pick = mw.history.in_range(0..mw.history.len()).find(|e| e.best_url().is_some() && e.file_path.as_ref().is_some_and(|p| p.exists())).or(mw.history.get(0)).map(|e| e.id);
                     if let Some(id) = pick {
                         mw.menu.show(MenuKey::History(id), Anchor::Point(gpui::point(px(240.0), px(60.0))));
                         mw.menu.path = sub.into_iter().collect();
@@ -917,7 +925,7 @@ impl Render for MainWindow {
         let own_bar = crate::ui::csd::client(window).is_some();
         let back = (!full_width).then(|| icon_text_button("back-history", "chevron-left", tr("Home"), ButtonKind::Ghost, &t).on_click(cx.listener(|mw, _, _, cx| mw.go(Page::History, cx))));
         let page = if full_width { page } else { div().flex().flex_col().children(back.map(|b| div().flex().pb_3().ml(px(-10.0)).child(b))).children(notice).child(page) };
-        let shown = if self.page == Page::History { self.preview.and_then(|i| self.history.get(i).cloned().map(|e| (i, e))) } else { None };
+        let shown = if self.page == Page::History { self.previewed(cx) } else { None };
         if shown.is_none() {
             // Another page was opened over it.
             self.player = None;

@@ -3,6 +3,20 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Added
+
+- Maximum Entries can be 100,000 or All. All has no limit, and also lists the other files in the
+  folders Captare saves to. They are only listed: never changed, and never archived
+
+### Improved
+
+- History is made for millions of files: searches, filters and Home use indexes, and Home keeps
+  only the entries near the screen in memory. It no longer stops at 50,000 entries
+- New thumbnails are saved as JPEG, about a third of the size
+- Files without a thumbnail get one when they are first shown, videos too
+
 ## 0.1.32 - 2026-12-23
 
 ### Fixed

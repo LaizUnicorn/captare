@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 use crate::search::Search;
 use crate::{fsutil, Result};
 
+mod found;
+mod text_index;
+
+pub use found::FoundFile;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
@@ -143,6 +148,8 @@ impl HistoryEntry {
 pub struct History {
     conn: Connection,
     temporary: bool,
+    /// Searches use the text index (see [`text_index`]).
+    indexed: std::cell::Cell<bool>,
 }
 
 /// An upload, as needed to recognise its file on the destination.
@@ -220,7 +227,7 @@ impl History {
         let start = std::time::Instant::now();
         let new = !path.exists();
         let conn = Connection::open(path)?;
-        let h = Self::init(conn)?;
+        let h = Self::init(conn, Some(path))?;
         if log::log_enabled!(log::Level::Debug) {
             let count = h.count().map(|n| n.to_string()).unwrap_or_else(|e| format!("unknown ({e})"));
             let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
@@ -230,7 +237,7 @@ impl History {
     }
 
     pub fn open_in_memory() -> Result<History> {
-        Ok(History { temporary: true, ..Self::init(Connection::open_in_memory()?)? })
+        Ok(History { temporary: true, ..Self::init(Connection::open_in_memory()?, None)? })
     }
 
     /// Kept in memory only (the database couldn't be opened): nothing recorded here
@@ -239,7 +246,7 @@ impl History {
         self.temporary
     }
 
-    fn init(conn: Connection) -> Result<History> {
+    fn init(conn: Connection, path: Option<&Path>) -> Result<History> {
         // The app and the command line may write at the same time.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(
@@ -262,7 +269,6 @@ impl History {
                 size INTEGER,
                 tags TEXT
              );
-             CREATE INDEX IF NOT EXISTS history_created ON history(created DESC);
              CREATE TABLE IF NOT EXISTS archive_files (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 archive TEXT NOT NULL,
@@ -325,6 +331,11 @@ impl History {
             conn.execute_batch("ALTER TABLE history ADD COLUMN uploader TEXT; ALTER TABLE history ADD COLUMN handle TEXT;")?;
             log::debug!("history database: added what managing uploads needs");
         }
+        if !history_cols.iter().any(|c| c == "found_path") {
+            conn.execute_batch("ALTER TABLE history ADD COLUMN found_path TEXT;")?;
+            log::debug!("history database: added the files found in the capture folders");
+        }
+        conn.execute_batch(found::TABLES)?;
         if !archive_cols.iter().any(|c| c == "dest") {
             conn.execute_batch("ALTER TABLE archive_files ADD COLUMN dest TEXT; ALTER TABLE archive_files ADD COLUMN remote TEXT;")?;
             log::debug!("history database: added archives on destinations");
@@ -333,10 +344,27 @@ impl History {
             conn.execute_batch("ALTER TABLE archive_files ADD COLUMN remote_size INTEGER;")?;
             log::debug!("history database: added the sizes of archives on destinations");
         }
-        Ok(History { conn, temporary: false })
+        let indexed = text_index::ensure(&conn, path)?;
+        Ok(History { conn, temporary: false, indexed: indexed.into() })
     }
 
     pub fn add(&self, e: &HistoryEntry) -> Result<i64> {
+        if let Some(p) = &e.file_path {
+            self.found_no_more(p)?;
+        }
+        match self.insert(e) {
+            // A damaged text index must not keep a capture out of the list.
+            Err(rusqlite::Error::SqliteFailure(f, _)) if f.extended_code == rusqlite::ffi::SQLITE_CORRUPT_VTAB && self.indexed.get() => {
+                log::error!("history database: its text index is damaged; searching without it until Captare starts again");
+                text_index::remove(&self.conn)?;
+                self.indexed.set(false);
+                Ok(self.insert(e)?)
+            }
+            id => Ok(id?),
+        }
+    }
+
+    fn insert(&self, e: &HistoryEntry) -> rusqlite::Result<i64> {
         self.conn.execute(
             "INSERT INTO history (kind, created, file_path, file_name, url, thumbnail_url,
                 deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text, uploader, handle)
@@ -419,14 +447,14 @@ impl History {
             "UPDATE OR IGNORE file_hashes SET path=?2 WHERE path=(SELECT file_path FROM history WHERE id=?1)",
             params![id, path.to_string_lossy().into_owned()],
         )?;
-        self.conn.execute("UPDATE history SET file_path=?2, file_name=?3 WHERE id=?1", params![id, path.to_string_lossy().into_owned(), name])?;
+        self.conn.execute("UPDATE history SET file_path=iif(found_path IS NULL, ?2, NULL), found_path=iif(found_path IS NULL, NULL, ?2), file_name=?3 WHERE id=?1", params![id, path.to_string_lossy().into_owned(), name])?;
         log::debug!("entry {id}: its file is now {}", path.display());
         Ok(())
     }
 
     /// Forget an entry's local file (it was deleted, e.g. after uploading).
     pub fn clear_file_path(&self, id: i64) -> Result<()> {
-        self.conn.execute("UPDATE history SET file_path=NULL WHERE id=?1", params![id])?;
+        self.conn.execute("UPDATE history SET file_path=NULL, found_path=NULL WHERE id=?1", params![id])?;
         log::debug!("entry {id}: its file is gone");
         Ok(())
     }
@@ -496,6 +524,10 @@ impl History {
     }
 
     pub fn delete(&self, id: i64) -> Result<()> {
+        let file: Option<String> = self.conn.query_row("SELECT COALESCE(file_path, found_path) FROM history WHERE id=?1", params![id], |r| r.get(0)).optional()?.flatten();
+        if let Some(f) = file {
+            self.leave_out(Path::new(&f))?;
+        }
         self.conn.execute("DELETE FROM file_hashes WHERE path=(SELECT file_path FROM history WHERE id=?1)", params![id])?;
         self.conn.execute("DELETE FROM history WHERE id=?1", params![id])?;
         self.conn.execute("UPDATE archive_files SET history_id=NULL WHERE history_id=?1", params![id])?;
@@ -508,7 +540,8 @@ impl History {
     /// removes the thumbnails.
     pub fn clear(&self) -> Result<()> {
         self.conn.execute("DELETE FROM file_hashes WHERE path IN (SELECT file_path FROM history)", [])?;
-        let n = self.conn.execute("DELETE FROM history", [])?;
+        let n = text_index::clear(&self.conn, self.indexed.get())?;
+        self.found_cleared()?;
         self.conn.execute("UPDATE archive_files SET history_id=NULL", [])?;
         if let Err(e) = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
             log::warn!("history cleared, but its write-ahead file couldn't be emptied: {e}");
@@ -524,14 +557,23 @@ impl History {
         if max == 0 {
             return Ok(Vec::new());
         }
-        let mut stmt = self.conn.prepare(
-            "DELETE FROM history WHERE favorite = 0 AND id NOT IN (SELECT id FROM history WHERE favorite = 0 ORDER BY created DESC LIMIT ?1) RETURNING id",
-        )?;
-        let ids = stmt.query_map(params![max], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        drop(stmt);
+        // Files that were only found (Maximum Entries was on All before) go first: they never
+        // push out an entry of Captare's own.
+        let (mut ids, found) = self.trim_found()?;
+        // How many too many, then those from the oldest on: this runs after every capture, and
+        // most times there is nothing or one to remove.
+        let favorites: i64 = self.conn.query_row("SELECT COUNT(*) FROM history WHERE favorite = 1", [], |r| r.get(0))?;
+        let extra = self.count()? as i64 - found - favorites - i64::from(max);
+        if extra > 0 {
+            let mut stmt = self.conn.prepare(&format!("DELETE FROM history WHERE id IN (SELECT id FROM history WHERE favorite = 0 AND NOT ({}) ORDER BY created, id LIMIT ?1) RETURNING id", found::ONLY_FOUND))?;
+            for id in stmt.query_map(params![extra], |r| r.get::<_, i64>(0))? {
+                ids.push(id?);
+            }
+        }
         if !ids.is_empty() {
             log::debug!("removed {} entries beyond the newest {max}", ids.len());
-            self.conn.execute("UPDATE archive_files SET history_id=NULL WHERE history_id NOT IN (SELECT id FROM history)", [])?;
+            let mut stmt = self.conn.prepare("UPDATE archive_files SET history_id=NULL WHERE history_id=?1")?;
+            ids.iter().try_for_each(|id| stmt.execute(params![id]).map(drop))?;
         }
         Ok(ids)
     }
@@ -545,8 +587,56 @@ impl History {
 
     pub fn query(&self, q: &HistoryQuery) -> Result<Vec<HistoryEntry>> {
         let start = std::time::Instant::now();
-        let mut sql = format!("SELECT {COLS} FROM history WHERE 1=1");
+        let limit = if q.limit == 0 { 500 } else { q.limit };
+        let (which, mut args) = self.which(q, limit <= 1000)?;
+        let mut stmt = self.conn.prepare(&format!("SELECT {COLS} FROM history {which} LIMIT ? OFFSET ?"))?;
+        args.push(i64::from(limit).into());
+        args.push(i64::from(q.offset).into());
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), row_to_entry)?;
+        let found = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        let ms = start.elapsed().as_millis();
+        log::log!(if ms >= 250 { log::Level::Debug } else { log::Level::Trace }, "{} entries read ({ms} ms)", found.len());
+        Ok(found)
+    }
+
+    /// The ids of every entry that fits `q`, in its order (its limit and offset aside): a
+    /// list of any length in a few bytes for each. [`History::entries`] reads those shown.
+    pub fn ids(&self, q: &HistoryQuery) -> Result<Vec<i64>> {
+        let start = std::time::Instant::now();
+        let (which, args) = self.which(q, false)?;
+        let mut stmt = self.conn.prepare(&format!("SELECT id FROM history {which}"))?;
+        let ids = stmt.query_map(rusqlite::params_from_iter(args), |r| r.get(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let ms = start.elapsed().as_millis();
+        log::log!(if ms >= 250 { log::Level::Debug } else { log::Level::Trace }, "{} entries found ({ms} ms)", ids.len());
+        Ok(ids)
+    }
+
+    /// The entries with these ids, in their order (one that is gone is left out).
+    pub fn entries(&self, ids: &[i64]) -> Result<Vec<HistoryEntry>> {
+        let mut stmt = self.conn.prepare_cached(&format!("SELECT {COLS} FROM history WHERE id=?1"))?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            out.extend(stmt.query_row(params![id], row_to_entry).optional()?);
+        }
+        Ok(out)
+    }
+
+    /// The conditions and order of a query. `page`: only its first entries are wanted.
+    fn which(&self, q: &HistoryQuery, page: bool) -> Result<(String, Vec<rusqlite::types::Value>)> {
+        let mut sql = "WHERE 1=1".to_string();
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        let narrowed = match q.search.as_deref() {
+            Some(s) if self.indexed.get() => text_index::narrow(&self.conn, s, page).unwrap_or_else(|e| {
+                log::warn!("history database: searching without the text index: {e:#}");
+                None
+            }),
+            _ => None,
+        };
+        let by_id = narrowed.is_some();
+        if let Some(terms) = narrowed {
+            sql.push_str(" AND id IN (SELECT rowid FROM history_text WHERE history_text MATCH ?)");
+            args.push(terms.into());
+        }
         let search = q.search.as_deref().map(Search::new).filter(|s| !s.is_empty());
         // SQLite's LIKE ignores case for ASCII letters only: other text is searched as
         // wildcards are, upper or lower case.
@@ -579,16 +669,11 @@ impl History {
             args.push(t.timestamp_millis().into());
         }
         sql.push_str(" ORDER BY ");
+        // The plus keeps SQLite from walking the whole list in this order, when the few that
+        // fit are known already.
+        sql.push_str(if by_id { "+" } else { "" });
         sql.push_str(q.sort.order_by());
-        sql.push_str(" LIMIT ? OFFSET ?");
-        args.push(i64::from(if q.limit == 0 { 500 } else { q.limit }).into());
-        args.push(i64::from(q.offset).into());
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(args), row_to_entry)?;
-        let found = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-        let ms = start.elapsed().as_millis();
-        log::log!(if ms >= 250 { log::Level::Debug } else { log::Level::Trace }, "{} entries read ({ms} ms)", found.len());
-        Ok(found)
+        Ok((sql, args))
     }
 
     /// Give the next statement `fits(name)` and `tags_fit(tags)`, which search for `s`.
@@ -661,12 +746,16 @@ impl History {
 
     /// Ids of the entries whose local file is `path`.
     pub fn ids_for_file(&self, path: &Path) -> Result<Vec<i64>> {
-        let mut stmt = self.conn.prepare("SELECT id FROM history WHERE file_path=?1")?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id FROM history WHERE file_path=?1 COLLATE {0} AND file_path=?1 UNION ALL SELECT id FROM history WHERE found_path=?1 COLLATE {0} AND found_path=?1",
+            text_index::PATHS
+        ))?;
         let rows = stmt.query_map(params![path.to_string_lossy()], |r| r.get(0))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// The file of every entry that has one, as recorded.
+    /// The file of every entry that has one, as recorded. Never the files only found in the
+    /// capture folders: archiving goes by this.
     pub fn file_paths(&self) -> Result<Vec<PathBuf>> {
         let mut stmt = self.conn.prepare("SELECT DISTINCT file_path FROM history WHERE file_path IS NOT NULL")?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
@@ -781,7 +870,12 @@ impl History {
     }
 
     pub fn hosts(&self) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare("SELECT DISTINCT host FROM history WHERE host IS NOT NULL ORDER BY host")?;
+        // From one host to the next by their index, without reading the entries between.
+        let mut stmt = self.conn.prepare(
+            "WITH RECURSIVE h(host) AS (SELECT MIN(host) FROM history WHERE host IS NOT NULL
+                UNION ALL SELECT (SELECT MIN(host) FROM history WHERE host > h.host) FROM h WHERE h.host IS NOT NULL)
+             SELECT host FROM h WHERE host IS NOT NULL",
+        )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
@@ -853,7 +947,7 @@ fn row_to_archived(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArchivedFile> {
     })
 }
 
-const COLS: &str = "id, kind, created, file_path, file_name, url, thumbnail_url, deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text, uploader, handle";
+const COLS: &str = "id, kind, created, COALESCE(file_path, found_path), file_name, url, thumbnail_url, deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text, uploader, handle";
 
 fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
     let kind: String = r.get(1)?;

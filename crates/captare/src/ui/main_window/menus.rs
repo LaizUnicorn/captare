@@ -16,13 +16,13 @@ impl MainWindow {
 
     /// ShareX-style history context menu. Entries whose data is missing are omitted.
     /// The entries the menu of card `id` is for: every selected one when it is among them.
-    pub(super) fn menu_entries(&self, id: i64) -> Vec<HistoryEntry> {
-        let all = self.marked.contains(&id);
-        self.history.iter().filter(|e| if all { self.marked.contains(&e.id) } else { e.id == id }).cloned().collect()
+    pub(super) fn menu_entries(&mut self, id: i64, cx: &App) -> Vec<HistoryEntry> {
+        let ids = if self.marked.contains(&id) { self.marked.iter().copied().collect() } else { [id].into() };
+        self.entries_of(&ids, cx)
     }
 
-    pub(super) fn history_menu(&self, id: i64, cx: &mut Context<Self>) -> Option<Vec<MenuItem>> {
-        let entries = self.menu_entries(id);
+    pub(super) fn history_menu(&mut self, id: i64, cx: &mut Context<Self>) -> Option<Vec<MenuItem>> {
+        let entries = self.menu_entries(id, cx);
         if entries.is_empty() {
             return None;
         }
@@ -78,12 +78,12 @@ impl MainWindow {
             return false;
         }
         let k = &ev.keystroke;
-        let previewed = self.preview.and_then(|i| self.history.get(i)).map(|e| e.id);
-        let entries = match (&self.menu.open, previewed) {
-            (Some(MenuKey::History(id)), _) => self.menu_entries(*id),
+        let previewed = self.preview.and_then(|i| self.history.ids().get(i)).copied();
+        let entries = match (self.menu.open.clone(), previewed) {
+            (Some(MenuKey::History(id)), _) => self.menu_entries(id, cx),
             (Some(_), _) => return false,
-            (None, Some(id)) => self.history.iter().filter(|e| e.id == id).cloned().collect(),
-            (None, None) => self.history.iter().filter(|e| self.marked.contains(&e.id)).cloned().collect(),
+            (None, Some(id)) => self.entries_of(&[id].into(), cx),
+            (None, None) => self.entries_of(&self.marked.iter().copied().collect(), cx),
         };
         if entries.is_empty() {
             return false;
@@ -110,11 +110,12 @@ impl MainWindow {
 
     /// Ctrl+click adds or removes a card, Shift+click selects up to it from the last one.
     pub(super) fn mark(&mut self, id: i64, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let pos = |id: i64| self.history.iter().position(|e| e.id == id);
+        let pos = |id: i64| self.history.position(id);
         if shift && let (Some(a), Some(b)) = (self.marked.last().copied().and_then(pos), pos(id)) {
             // The card clicked first stays last, so another Shift+click starts there again.
-            let anchor = self.history[a].id;
-            self.marked = self.history[a.min(b)..=a.max(b)].iter().map(|e| e.id).filter(|x| *x != anchor).chain([anchor]).collect();
+            let ids = self.history.ids();
+            let anchor = ids[a];
+            self.marked = ids[a.min(b)..=a.max(b)].iter().copied().filter(|x| *x != anchor).chain([anchor]).collect();
         } else if let Some(i) = self.marked.iter().position(|x| *x == id) {
             self.marked.remove(i);
         } else {

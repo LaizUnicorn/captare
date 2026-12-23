@@ -3119,7 +3119,7 @@
 "Maximum Entries" = "En fazla kayıt"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"The oldest entries are removed beyond this" = "Bu sayının ötesindeki en eski kayıtlar kaldırılır"
+"The oldest entries are removed beyond this. All has no limit, and also lists the other files in the folders Captare saves to" = "Bunun ötesindeki en eski kayıtlar kaldırılır. Tümü sınırsızdır ve Captare’nin kaydettiği klasörlerdeki diğer dosyaları da listeler"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Image Preview" = "Görüntü önizlemesi"

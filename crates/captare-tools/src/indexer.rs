@@ -144,7 +144,7 @@ impl Walker<'_> {
 
 /// Whether Windows marks the entry Hidden or System (always false elsewhere).
 #[cfg(windows)]
-fn hidden_by_attribute(e: &std::fs::DirEntry) -> bool {
+pub fn hidden_by_attribute(e: &std::fs::DirEntry) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
     const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
@@ -152,7 +152,7 @@ fn hidden_by_attribute(e: &std::fs::DirEntry) -> bool {
 }
 
 #[cfg(not(windows))]
-fn hidden_by_attribute(_: &std::fs::DirEntry) -> bool {
+pub fn hidden_by_attribute(_: &std::fs::DirEntry) -> bool {
     false
 }
 

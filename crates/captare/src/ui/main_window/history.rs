@@ -375,7 +375,7 @@ pub(super) fn clear_history(type_to_clear: bool, cx: &mut Context<MainWindow>) {
                 log::info!("history cleared ({n} entries)");
             }
             mw.close_preview();
-            mw.history.clear();
+            mw.history = Default::default();
             refresh_history(cx);
         });
     })
@@ -750,7 +750,7 @@ impl MainWindow {
             .on_click(cx.listener(move |mw, _, _, cx| {
                 mw.history_favorites = !on;
                 mw.history_dirty = true;
-                mw.history_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                mw.home_to_top();
                 cx.notify();
             }))
     }
@@ -770,7 +770,7 @@ impl MainWindow {
         });
         if self.history_dirty || changed {
             if changed {
-                self.history_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                self.home_to_top();
             }
             self.load_history(cx, search);
         }
@@ -807,7 +807,9 @@ impl MainWindow {
             rows,
             cx.processor(move |mw: &mut MainWindow, range: std::ops::Range<usize>, _window, cx| {
                 let t = Theme::get(cx).clone();
-                mw.check_thumbs(range.start * cols..(range.end * cols).min(mw.history.len()), cx);
+                let shown = range.start * cols..(range.end * cols).min(mw.history.len());
+                mw.load_around(shown.clone(), cx);
+                mw.check_thumbs(shown, cx);
                 range
                     .map(|r| {
                         let mut row = div().w_full().pr(px(12.0)).flex().gap(px(lay.gap_x)).pb(px(lay.gap_y)).h(px(lay.row_h));
@@ -866,7 +868,7 @@ impl MainWindow {
                     ent.update(cx, |mw, cx| {
                         mw.history_kind = k;
                         mw.history_dirty = true;
-                        mw.history_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                        mw.home_to_top();
                         cx.notify();
                     })
                 },
@@ -884,9 +886,7 @@ impl MainWindow {
     fn check_thumbs(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
         let todo: Vec<(i64, EntryKind, Option<std::path::PathBuf>, bool)> = self
             .history
-            .get(range)
-            .unwrap_or_default()
-            .iter()
+            .in_range(range)
             .filter(|e| self.thumbs_checked.insert(e.id))
             .map(|e| (e.id, e.kind, e.file_path.clone(), e.best_url().is_some()))
             .collect();
@@ -897,30 +897,43 @@ impl MainWindow {
         let hist = AppState::get(cx).history.clone();
         cx.spawn(async move |this, cx| {
             type Found = (i64, Option<std::path::PathBuf>, Option<FileState>);
-            let found: Vec<Found> = cx
-                .background_spawn(async move {
-                    todo.into_iter()
-                        .map(|(id, kind, file, linked)| {
+            let mut todo = todo.into_iter();
+            // Shown every so often: making the thumbnails of files found in a folder takes a
+            // while.
+            while todo.len() > 0 {
+                let hist = hist.clone();
+                let (rest, found): (_, Vec<Found>) = cx
+                    .background_spawn(async move {
+                        let start = std::time::Instant::now();
+                        let mut found = Vec::new();
+                        while start.elapsed().as_millis() < 150
+                            && let Some((id, kind, file, linked)) = todo.next()
+                        {
                             let record = file.as_deref().and_then(|p| hist.lock().ok()?.hash_record(p).ok().flatten());
                             let state = FileState::of(kind, file.as_deref(), linked, record.as_ref());
-                            (id, card_picture(id, kind, file, keep), state)
-                        })
-                        .collect()
-                })
-                .await;
-            let _ = this.update(cx, |mw, cx| {
-                for (id, p, state) in found {
-                    match p {
-                        Some(p) => mw.thumbs.insert(id, p),
-                        None => mw.thumbs.remove(&id),
-                    };
-                    match state {
-                        Some(s) => mw.file_states.insert(id, s),
-                        None => mw.file_states.remove(&id),
-                    };
+                            found.push((id, card_picture(id, kind, file, keep), state));
+                        }
+                        (todo, found)
+                    })
+                    .await;
+                todo = rest;
+                let r = this.update(cx, |mw, cx| {
+                    for (id, p, state) in found {
+                        match p {
+                            Some(p) => mw.thumbs.insert(id, p),
+                            None => mw.thumbs.remove(&id),
+                        };
+                        match state {
+                            Some(s) => mw.file_states.insert(id, s),
+                            None => mw.file_states.remove(&id),
+                        };
+                    }
+                    cx.notify();
+                });
+                if r.is_err() {
+                    break;
                 }
-                cx.notify();
-            });
+            }
         })
         .detach();
     }
