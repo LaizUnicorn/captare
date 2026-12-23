@@ -62,6 +62,14 @@ About page and, when there is an update, in the update window.
 - 157 more image effects, with their options: frames and borders, film and print looks, glitches,
   mosaics, warps, 3D turns, weather, neon, pencil and ink, Remove Background and more. ShareX
   presets that use them can be imported
+- History notes the program and window title of each capture (Settings, History, can be turned
+  off): search and filter by them, and see which programs you capture most
+- Import a folder of pictures and videos into History; the files stay where they are
+- Edit an entry's type, destination and links by hand
+- More statistics: the last 12 months as a calendar, hours, weekdays and days in a row, also as a
+  picture to share
+- Stop one upload and let the others go on (in the sidebar)
+- History can hide entries whose file is missing, and remember the last search
 - Watch folders can have the settings of a hotkey each (destination, tasks, names) and list which
   files count
 - Pictures uploaded as files, from a watch folder or the clipboard can go through the after-capture

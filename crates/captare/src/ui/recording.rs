@@ -65,6 +65,8 @@ struct RecordingGlobal {
     /// For the log.
     task: Option<Task>,
     output: Option<Reserved>,
+    /// The recorded window, for the History entry.
+    names: NameContext,
 }
 impl Global for RecordingGlobal {}
 
@@ -391,7 +393,8 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         let origin = Origin { gif, target, area: Area { region, window, chosen: chosen.clone() } };
         // Where the video is, for the frame rate of its monitor.
         let shown = region.or_else(|| chosen.as_ref().map(|w| w.logical).filter(|r| !r.is_empty()));
-        let names = if audio { NameContext::default() } else { crate::pipeline::window_names(&task, chosen, None, cx).await };
+        let names = if audio { NameContext::default() } else { crate::pipeline::window_names(&task, cx.update(|cx| { let h = &AppState::config(cx).history; h.enabled && h.note_windows }), chosen, None, cx).await };
+        let recorded_names = names.clone();
         let opts = cx.update(|cx| options(&origin, shown, &task, names, cx));
         let (mut opts, reserved) = match opts {
             Ok(o) => o,
@@ -530,7 +533,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                         cx.notify();
                     });
                 }
-                cx.set_global(RecordingGlobal { active: true, bar, borders, cam, origin: Some(origin), workflow, task: Some(t), output: Some(reserved) });
+                cx.set_global(RecordingGlobal { active: true, bar, borders, cam, origin: Some(origin), workflow, task: Some(t), output: Some(reserved), names: recorded_names });
                 crate::app::set_tray_recording(true, cx);
                 watch(watch_slot, cx);
                 crate::command::reply(reply, Reply::data(serde_json::json!({ "file": output })));
@@ -802,7 +805,7 @@ fn restart(cx: &mut App) {
 
 /// The recording that runs, no longer Captare's current one: its windows close.
 fn take_recording(cx: &mut App) -> Option<RecordingGlobal> {
-    let none = RecordingGlobal { active: false, bar: None, borders: Vec::new(), cam: None, origin: None, workflow: None, task: None, output: None };
+    let none = RecordingGlobal { active: false, bar: None, borders: Vec::new(), cam: None, origin: None, workflow: None, task: None, output: None, names: NameContext::default() };
     let mut g = std::mem::replace(cx.try_global::<RecordingGlobal>().is_some().then(|| cx.global_mut::<RecordingGlobal>())?, none);
     close_windows(g.bar.take(), std::mem::take(&mut g.borders), g.cam.take(), cx);
     crate::app::set_tray_recording(false, cx);
@@ -825,7 +828,7 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
         log::info!("nothing to stop: not recording");
         return crate::command::reply(reply, Reply::error("not recording"));
     }
-    let Some(RecordingGlobal { workflow, task, output, .. }) = take_recording(cx) else { return };
+    let Some(RecordingGlobal { workflow, task, output, names, .. }) = take_recording(cx) else { return };
     let t = task.unwrap_or_else(Task::start);
     log::info!("{t}recording {}", if abort { "discarded" } else { "stopped; finishing the file" });
     let slot = AppState::get(cx).recorder.clone();
@@ -867,7 +870,7 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
                     Some("m4a" | "wav") => EntryKind::File,
                     _ => EntryKind::Video,
                 };
-                let out = crate::pipeline::process_file(path, kind, task, cx).await;
+                let out = crate::pipeline::process_file(path, kind, names, task, cx).await;
                 crate::command::reply(reply, out.into_reply());
             }
             Err(e) => {

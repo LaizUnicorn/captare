@@ -100,7 +100,7 @@
 # crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/unsent.rs
 "Discard" = "Discard"
 
-# crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/remote_manage.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/same_names.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs, crates/captare/src/unsent.rs
+# crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/remote_manage.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/history_window/links.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/menus.rs, crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/same_names.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_more.rs, crates/captare/src/ui/tools_remote/browser.rs, crates/captare/src/ui/uploader_prompt.rs, crates/captare/src/unsent.rs
 "Cancel" = "Cancel"
 
 # crates/captare/src/app.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -109,7 +109,7 @@
 # crates/captare/src/app.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Upload Files" = "Upload Files"
 
-# crates/captare/src/app.rs, crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools/body.rs
+# crates/captare/src/app.rs, crates/captare/src/found_files.rs, crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/destinations.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/actions.rs, crates/captare/src/ui/tools/body.rs
 "File dialog failed" = "File dialog failed"
 
 # crates/captare/src/app.rs
@@ -262,6 +262,21 @@
 # crates/captare/src/deleting.rs
 "You can restore it from the trash." = "You can restore it from the trash."
 
+# crates/captare/src/found_files.rs
+"A folder is being imported already" = "A folder is being imported already"
+
+# crates/captare/src/found_files.rs
+"Import a Folder into History" = "Import a Folder into History"
+
+# crates/captare/src/found_files.rs
+"{n} was in History already" = { one = "{n} was in History already", other = "{n} were in History already" }
+
+# crates/captare/src/found_files.rs
+"Maximum Entries is {n}: the oldest entries leave the list with the next capture" = "Maximum Entries is {n}: the oldest entries leave the list with the next capture"
+
+# crates/captare/src/found_files.rs
+"{n} file added to History" = { one = "{n} file added to History", other = "{n} files added to History" }
+
 # crates/captare/src/headless.rs
 "A file named {name} was there already, so this one is named {new}" = "A file named {name} was there already, so this one is named {new}"
 
@@ -392,7 +407,7 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/task_settings/pages.rs
 "Fullscreen" = "Fullscreen"
 
-# crates/captare/src/menu_model.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/history_window/preview.rs
 "Window" = "Window"
 
 # crates/captare/src/menu_model.rs
@@ -2115,7 +2130,7 @@
 # crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs
 "Continue" = "Continue"
 
-# crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/file_exists.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs
+# crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/file_exists.rs, crates/captare/src/ui/history_window/links.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/main_window/pages/effects.rs
 "Save" = "Save"
 
 # crates/captare/src/ui/editor/render.rs
@@ -2157,7 +2172,7 @@
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Cannot open {name}: {error}" = "Cannot open {name}: {error}"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools/options.rs
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools/options.rs
 "Choose Folder…" = "Choose Folder…"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools/body.rs
@@ -2547,7 +2562,7 @@
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs
 "{n} item selected" = { one = "{n} item selected", other = "{n} items selected" }
 
-# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploader_form.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/links.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/custom_uploader_form.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "URL" = "URL"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs
@@ -2706,8 +2721,26 @@
 # crates/captare/src/ui/file_exists.rs
 "The old file goes to the trash" = "The old file goes to the trash"
 
-# crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, captare-upload: uploader setting (Destination Settings)
+# crates/captare/src/ui/history_window/links.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, captare-upload: uploader setting (Destination Settings)
 "Host" = "Host"
+
+# crates/captare/src/ui/history_window/links.rs, crates/captare/src/ui/history_window/preview.rs
+"Short" = "Short"
+
+# crates/captare/src/ui/history_window/links.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/task_windows.rs
+"Thumbnail" = "Thumbnail"
+
+# crates/captare/src/ui/history_window/links.rs, crates/captare/src/ui/history_window/preview.rs
+"Deletion" = "Deletion"
+
+# crates/captare/src/ui/history_window/links.rs
+"Links start with https:// or http://" = "Links start with https:// or http://"
+
+# crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
+"Program" = "Program"
+
+# crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs
+"Window Title" = "Window Title"
 
 # crates/captare/src/ui/history_window/mod.rs
 "Newest First" = "Newest First"
@@ -2735,6 +2768,30 @@
 
 # crates/captare/src/ui/history_window/mod.rs
 "{path} already exists" = "{path} already exists"
+
+# crates/captare/src/ui/history_window/picture.rs
+"Capture Statistics" = "Capture Statistics"
+
+# crates/captare/src/ui/history_window/picture.rs, crates/captare/src/ui/history_window/views.rs
+"Entries" = "Entries"
+
+# crates/captare/src/ui/history_window/picture.rs, crates/captare/src/ui/history_window/views.rs
+"Total Size" = "Total Size"
+
+# crates/captare/src/ui/history_window/picture.rs, crates/captare/src/ui/history_window/views.rs
+"Days in a Row" = "Days in a Row"
+
+# crates/captare/src/ui/history_window/picture.rs, crates/captare/src/ui/history_window/views.rs
+"Most Days in a Row" = "Most Days in a Row"
+
+# crates/captare/src/ui/history_window/picture.rs, crates/captare/src/ui/history_window/views.rs
+"Last 12 Months" = "Last 12 Months"
+
+# crates/captare/src/ui/history_window/picture.rs, crates/captare/src/ui/history_window/views.rs
+"By Hour" = "By Hour"
+
+# crates/captare/src/ui/history_window/picture.rs, crates/captare/src/ui/history_window/views.rs
+"By Weekday" = "By Weekday"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Play in a Larger Window" = "Play in a Larger Window"
@@ -2797,15 +2854,6 @@
 "Path" = "Path"
 
 # crates/captare/src/ui/history_window/preview.rs
-"Short" = "Short"
-
-# crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/task_windows.rs
-"Thumbnail" = "Thumbnail"
-
-# crates/captare/src/ui/history_window/preview.rs
-"Deletion" = "Deletion"
-
-# crates/captare/src/ui/history_window/preview.rs
 "Links" = "Links"
 
 # crates/captare/src/ui/history_window/preview.rs
@@ -2839,6 +2887,9 @@
 "Edit Tags…" = "Edit Tags…"
 
 # crates/captare/src/ui/history_window/preview.rs
+"Edit Links…" = "Edit Links…"
+
+# crates/captare/src/ui/history_window/preview.rs
 "Rename File…" = "Rename File…"
 
 # crates/captare/src/ui/history_window/preview.rs
@@ -2846,6 +2897,9 @@
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
 "All Hosts" = "All Hosts"
+
+# crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs
+"All Programs" = "All Programs"
 
 # crates/captare/src/ui/history_window/views.rs
 "Search names, links and tags (Ctrl+F)" = "Search names, links and tags (Ctrl+F)"
@@ -2874,6 +2928,9 @@
 # crates/captare/src/ui/history_window/views.rs
 "Stats" = "Stats"
 
+# crates/captare/src/ui/history_window/views.rs
+"Hide Entries Whose File Is Missing" = "Hide Entries Whose File Is Missing"
+
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools/options.rs, captare-core: image effect parameter (Image Effects)
 "Columns" = "Columns"
 
@@ -2894,6 +2951,9 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Statistics for the whole history" = "Statistics for the whole history"
+
+# crates/captare/src/ui/history_window/views.rs
+"Import Pictures and Videos from a Folder…" = "Import Pictures and Videos from a Folder…"
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/tools/monitor_test.rs, captare-core: image effect parameter (Image Effects), captare-upload: uploader setting (Destination Settings)
 "From" = "From"
@@ -2941,16 +3001,19 @@
 "No files yet." = "No files yet."
 
 # crates/captare/src/ui/history_window/views.rs
-"Entries" = "Entries"
+"By Program" = "By Program"
 
 # crates/captare/src/ui/history_window/views.rs
-"Total Size" = "Total Size"
+"No captures of windows yet." = "No captures of windows yet."
 
 # crates/captare/src/ui/history_window/views.rs
 "Hosts" = "Hosts"
 
 # crates/captare/src/ui/history_window/views.rs
 "Last 30 Days" = "Last 30 Days"
+
+# crates/captare/src/ui/history_window/views.rs
+"Open as Picture" = "Open as Picture"
 
 # crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/pages/backup.rs
 "Archives" = "Archives"
@@ -4403,6 +4466,24 @@
 "No text recognizer is available. Install Tesseract, or a language with text recognition in Windows." = "No text recognizer is available. Install Tesseract, or a language with text recognition in Windows."
 
 # crates/captare/src/ui/main_window/pages/settings.rs
+"Note Program and Window Title" = "Note Program and Window Title"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Keeps them with each capture, on this computer only, so History can search and filter by them" = "Keeps them with each capture, on this computer only, so History can search and filter by them"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Remember Search" = "Remember Search"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"The History window opens with the last search" = "The History window opens with the last search"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Import a Folder" = "Import a Folder"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Lists its pictures and videos in History. The files stay where they are, and ones already listed are skipped" = "Lists its pictures and videos in History. The files stay where they are, and ones already listed are skipped"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
 "Show File Type" = "Show File Type"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -4813,6 +4894,15 @@
 # crates/captare/src/ui/main_window/sidebar.rs, crates/captare/src/ui/progress.rs
 "Uploading to {host}…" = "Uploading to {host}…"
 
+# crates/captare/src/ui/main_window/sidebar.rs
+"Stopping…" = "Stopping…"
+
+# crates/captare/src/ui/main_window/sidebar.rs
+"Stop This Upload" = "Stop This Upload"
+
+# crates/captare/src/ui/main_window/sidebar.rs
+"and {n} more" = { one = "and {n} more", other = "and {n} more" }
+
 # crates/captare/src/ui/main_window/zoom.rs
 "Fit" = "Fit"
 
@@ -5142,9 +5232,6 @@
 
 # crates/captare/src/ui/task_settings/actions.rs
 "Choose a Program" = "Choose a Program"
-
-# crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/mod.rs
-"Program" = "Program"
 
 # crates/captare/src/ui/task_settings/actions.rs
 "This program was not found." = "This program was not found."

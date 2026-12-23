@@ -37,16 +37,19 @@ pub struct CaptureMeta {
     pub area: Option<Rect>,
     /// The name the picture has already, without its extension (an uploaded file).
     pub name: Option<String>,
+    /// It isn't a capture (a file, the clipboard, a tool's picture): no window belongs to it.
+    pub made: bool,
 }
 
 /// What file names say about the captured program (`%pn`, as in ShareX, and `%t`), for
 /// screenshots and recordings. `window` is the captured one; regions and screens don't
 /// target a window: then it is the one that shows most of `area`, or for the whole screen
-/// the active one other than Captare (see [`recorded_window`]).
-pub async fn window_names(task: &TaskSettings, window: Option<WindowInfo>, area: Option<Rect>, cx: &mut AsyncApp) -> NameContext {
+/// the active one other than Captare (see [`recorded_window`]). Looked up when the name
+/// wants it or `note` is set.
+pub async fn window_names(task: &TaskSettings, note: bool, window: Option<WindowInfo>, area: Option<Rect>, cx: &mut AsyncApp) -> NameContext {
     let window = match window {
         Some(w) => Some(w),
-        None if [&task.filename_template, &task.subfolder_template].iter().any(|t| t.contains("%pn") || t.contains("%t")) => recorded_window(area, cx).await,
+        None if note || [&task.filename_template, &task.subfolder_template].iter().any(|t| t.contains("%pn") || t.contains("%t")) => recorded_window(area, cx).await,
         None => None,
     };
     NameContext { window_title: window.as_ref().map(|w| w.title.clone()), process_name: window.map(|w| w.app_id), read_files: true, ..Default::default() }
@@ -722,7 +725,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
         }
         None => image,
     };
-    Ok(Some(Selected { image, meta: CaptureMeta { window, area: Some(region), name: None }, action: res.action }))
+    Ok(Some(Selected { image, meta: CaptureMeta { window, area: Some(region), ..Default::default() }, action: res.action }))
 }
 
 /// The last or custom region, captured without interaction; `Ok(None)` when none is stored.
@@ -1204,7 +1207,7 @@ async fn quick_action(action: QuickAction, image: RgbaImage, meta: CaptureMeta, 
 /// reported as an error notification titled `error_title`.
 pub fn spawn_process_image(image: RgbaImage, task: TaskSettings, error_title: &'static str, cx: &mut App) {
     Task::start().spawn(cx, async move |cx| {
-        if let Err(e) = process_image(image, CaptureMeta::default(), task, cx).await {
+        if let Err(e) = process_image(image, CaptureMeta { made: true, ..Default::default() }, task, cx).await {
             cx.update(|cx| error(error_title, &e, cx));
         }
     })
@@ -1223,7 +1226,7 @@ pub fn upload_image(image: RgbaImage, uploaded: impl FnOnce(&mut App) + 'static,
     }
     task.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
     Task::start().spawn(cx, async move |cx| {
-        let r = process_image(image, CaptureMeta::default(), task, cx).await;
+        let r = process_image(image, CaptureMeta { made: true, ..Default::default() }, task, cx).await;
         cx.update(|cx| match r {
             Ok(o) if o.host.is_some() => uploaded(cx),
             Ok(_) => {}
@@ -1363,7 +1366,8 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     let image = Arc::new(image);
     // The workflow's own folder and image settings, where it has them.
     let config = cx.update(|cx| AppState::config(cx).with_task(&task));
-    let named = window_names(&task, meta.window, meta.area, cx).await;
+    let note = config.history.enabled && config.history.note_windows && !meta.made;
+    let named = window_names(&task, note, meta.window, meta.area, cx).await;
     let ctx = NameContext { width: Some(image.width()), height: Some(image.height()), auto_increment: config.output.auto_increment + 1, name: meta.name, ..named };
     cx.update(|cx| AppState::update_config(cx, |c| c.output.auto_increment += 1));
 
@@ -1489,6 +1493,9 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     entry.width = Some(image.width());
     entry.height = Some(image.height());
     entry.size = Some(enc.bytes.len() as u64);
+    if note {
+        entry.of_window(&ctx);
+    }
     let entry_id = record_history(&entry, Some(image.clone()), cx).await;
     entry.id = entry_id.unwrap_or(0);
     // (The Recognize Text task keeps what it finds too.)
@@ -2119,7 +2126,8 @@ pub(crate) async fn upload_now(data: Arc<UploadData>, kind: DataKind, task: &Tas
     let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
     let res = cx
         .background_spawn(t.follow(async move {
-            headless::upload_through(&chain, &|| upload_generation() != generation, &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, ask.then_some(&interactor), settled && d == dest, bar))
+            let stop = crate::ui::progress::stop_flag(bar);
+            headless::upload_through(&chain, &|| upload_generation() != generation || stop.load(std::sync::atomic::Ordering::SeqCst), &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, ask.then_some(&interactor), settled && d == dest, bar))
         }))
         .await;
     cx.update(|cx| {
@@ -2148,7 +2156,7 @@ fn run_upload(
     settled: bool,
     bar: crate::ui::progress::UploadId,
 ) -> anyhow::Result<UploadResult> {
-    let cancel = CancelFlag::register();
+    let cancel = CancelFlag::of(crate::ui::progress::stop_flag(bar));
     let progress = |done: u64, total: u64| crate::ui::progress::report(bar, done, total);
     let interact = |i: captare_upload::syntax::Interaction| interactor?.ask(i);
     let ctx = UploadContext { options, secrets, settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
@@ -2166,7 +2174,11 @@ struct CancelFlag(Arc<AtomicBool>);
 
 impl CancelFlag {
     fn register() -> CancelFlag {
-        let f = Arc::new(AtomicBool::new(false));
+        Self::of(Arc::new(AtomicBool::new(false)))
+    }
+
+    /// `f`, which stops one upload alone, also hears "Stop all uploads".
+    fn of(f: Arc<AtomicBool>) -> CancelFlag {
         if let Ok(mut v) = ACTIVE_UPLOADS.lock() {
             v.push(f.clone());
         }
@@ -2596,7 +2608,7 @@ fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>
                 match cx.background_spawn(async move { headless::still_picture(&path) }).await {
                     Ok(Some(image)) => {
                         let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned());
-                        let r = process_image(image, CaptureMeta { name: stem, ..Default::default() }, and_upload(&task), cx).await;
+                        let r = process_image(image, CaptureMeta { name: stem, made: true, ..Default::default() }, and_upload(&task), cx).await;
                         f.cleanup();
                         if let Err(e) = r {
                             cx.update(|cx| error(tr("Upload failed"), &e, cx));
@@ -2790,7 +2802,7 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
                         if !tasks {
                             t.after_capture = vec![AfterCaptureTask::SaveImageToFile, AfterCaptureTask::UploadImage];
                         }
-                        if let Err(e) = process_image(img, CaptureMeta::default(), t, cx).await {
+                        if let Err(e) = process_image(img, CaptureMeta { made: true, ..Default::default() }, t, cx).await {
                             cx.update(|cx| error(tr("Upload failed"), &e, cx));
                         }
                     }
@@ -2826,17 +2838,17 @@ pub fn url_like(s: &str) -> bool {
 }
 
 /// Process a finished recording (or any non-image file) with the after-capture tasks
-/// that make sense for files.
-pub async fn process_file(path: PathBuf, kind: EntryKind, task: TaskSettings, cx: &mut AsyncApp) -> Outcome {
+/// that make sense for files. `names`: the recorded window.
+pub async fn process_file(path: PathBuf, kind: EntryKind, names: NameContext, task: TaskSettings, cx: &mut AsyncApp) -> Outcome {
     let t = Task::current_or_new();
     let started = std::time::Instant::now();
     log::info!("{t}file {}; after-capture tasks: {:?}", path.display(), task.after_capture);
-    let o = t.follow(after_recording(path, kind, task, cx)).await;
+    let o = t.follow(after_recording(path, kind, names, task, cx)).await;
     log_outcome(t, &o, started);
     o
 }
 
-async fn after_recording(path: PathBuf, kind: EntryKind, mut task: TaskSettings, cx: &mut AsyncApp) -> Outcome {
+async fn after_recording(path: PathBuf, kind: EntryKind, names: NameContext, mut task: TaskSettings, cx: &mut AsyncApp) -> Outcome {
     use AfterCaptureTask as T;
     let t = trail::current();
     let host = if kind == EntryKind::Image { DataKind::Image } else { DataKind::File };
@@ -2848,6 +2860,9 @@ async fn after_recording(path: PathBuf, kind: EntryKind, mut task: TaskSettings,
     let mut entry = HistoryEntry::new(kind, path.file_name().unwrap_or_default().to_string_lossy().into_owned());
     entry.file_path = Some(path.clone());
     entry.size = std::fs::metadata(&path).map_err(|e| log::warn!("{t}cannot read the size of {}: {e}", path.display())).ok().map(|m| m.len());
+    if cx.update(|cx| AppState::config(cx).history.note_windows) {
+        entry.of_window(&names);
+    }
     entry.id = record_history(&entry, None, cx).await.unwrap_or(0);
     if entry.id > 0 {
         let (hist, integrity) = cx.update(|cx| (AppState::get(cx).history.clone(), AppState::config(cx).integrity.clone()));

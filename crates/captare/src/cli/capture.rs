@@ -111,6 +111,9 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     entry.width = Some(image.width());
     entry.height = Some(image.height());
     entry.size = Some(bytes.len() as u64);
+    if config.history.note_windows {
+        entry.of_window(&ctx);
+    }
 
     if o.upload {
         let name = match &file {

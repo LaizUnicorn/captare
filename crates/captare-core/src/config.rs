@@ -1318,6 +1318,10 @@ pub struct HistorySettings {
     pub preview_zoom_pixels: ResolutionFilter,
     /// Read the text in every capture in the background, so a search finds it.
     pub read_text: bool,
+    /// Note the program and title of the captured window with each capture.
+    pub note_windows: bool,
+    /// The History window opens with the last search.
+    pub remember_search: bool,
 }
 
 /// How the History preview draws a picture shrunk to fit the screen.
@@ -1346,6 +1350,8 @@ impl Default for HistorySettings {
             preview_quality: PreviewQuality::High,
             preview_zoom_pixels: ResolutionFilter::Sharp,
             read_text: false,
+            note_windows: true,
+            remember_search: false,
         }
     }
 }
@@ -1422,6 +1428,14 @@ pub struct HistoryViewPrefs {
     /// Grid thumbnail size in pixels (0 = default).
     #[serde(skip_serializing_if = "is_zero")]
     pub thumb: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// Leave out entries whose file is gone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_missing: bool,
+    /// The last search (only with [`HistorySettings::remember_search`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub search: String,
     /// List columns switched off (`"host"`, `"size"`, `"url"`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden_columns: Vec<String>,

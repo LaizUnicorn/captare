@@ -610,6 +610,27 @@ impl MainWindow {
                 ))
                 .when(history.read_text && !ocr_ready, |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("No text recognizer is available. Install Tesseract, or a language with text recognition in Windows."))))
                 .child(row(
+                    tr("Note Program and Window Title"),
+                    Some(tr("Keeps them with each capture, on this computer only, so History can search and filter by them")),
+                    self.toggle("note-windows", history.note_windows, |c| c.history.note_windows = !c.history.note_windows, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Remember Search"),
+                    Some(tr("The History window opens with the last search")),
+                    self.toggle("remember-search", history.remember_search, |c| {
+                        c.history.remember_search = !c.history.remember_search;
+                        c.history.window.search.clear();
+                    }, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Import a Folder"),
+                    Some(tr("Lists its pictures and videos in History. The files stay where they are, and ones already listed are skipped")),
+                    button("import-folder", tr("Choose Folder…"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::found_files::import(cx)),
+                    t,
+                ))
+                .child(row(
                     tr("Show File Type"),
                     Some(tr("Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark")),
                     self.toggle("show-file-type", history.show_file_type, |c| c.history.show_file_type = !c.history.show_file_type, t),

@@ -215,6 +215,36 @@ impl MainWindow {
                     .text_xs()
                     .child(div().min_w_0().truncate().child(trf!("Uploading to {host}…", host)))
                     .child(div().h(px(4.0)).w_full().rounded_full().bg(t.border).child(div().h_full().rounded_full().bg(t.accent).w(gpui::relative(frac.unwrap_or(0.3)))))
+                    .children(upload_rows(t))
             }))
     }
+}
+
+/// The uploads under way, each with a button that stops it.
+fn upload_rows(t: &Theme) -> Vec<gpui::Div> {
+    const SHOWN: usize = 5;
+    let rows = crate::ui::progress::uploads();
+    let more = rows.len().saturating_sub(SHOWN);
+    let mut out: Vec<gpui::Div> = rows
+        .into_iter()
+        .take(SHOWN)
+        .map(|u| {
+            let id = u.id;
+            let state = if u.stopping { tr("Stopping…").to_string() } else { u.percent.map(|p| format!("{p} %")).unwrap_or_default() };
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().id(ElementId::Name(format!("upload-{id:?}").into())).flex_1().min_w_0().truncate().tooltip(text_tooltip(u.what.clone())).child(u.what))
+                .child(div().flex_none().text_color(t.text_muted).child(state))
+                .child(icon_button("close", tr("Stop This Upload"), t).id(ElementId::Name(format!("stop-{id:?}").into())).size(px(20.0)).on_click(move |_, _, cx| {
+                    crate::ui::progress::stop(id);
+                    cx.refresh_windows();
+                }))
+        })
+        .collect();
+    if more > 0 {
+        out.push(div().text_color(t.text_muted).child(trn!("and {n} more", "and {n} more", more)));
+    }
+    out
 }
