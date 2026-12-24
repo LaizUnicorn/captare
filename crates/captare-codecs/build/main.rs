@@ -171,8 +171,12 @@ pub fn sanitized(b: &mut cc::Build) {
     let Ok(kinds) = std::env::var("CARGO_CFG_SANITIZE") else { return };
     for kind in kinds.split(',').filter(|k| matches!(*k, "address" | "thread" | "memory")) {
         b.flag(format!("-fsanitize={kind}"));
-        // (Clang's; GCC has no such coverage.)
-        b.flag_if_supported("-fsanitize=fuzzer-no-link").flag("-fno-omit-frame-pointer").flag("-gline-tables-only").opt_level(2);
+        b.flag("-fno-omit-frame-pointer").flag("-gline-tables-only").opt_level(2);
+        // (Clang's; GCC has no such coverage. Threads share its counters, each of which would be
+        // reported as a data race.)
+        if kind != "thread" {
+            b.flag_if_supported("-fsanitize=fuzzer-no-link");
+        }
     }
 }
 
