@@ -1096,7 +1096,7 @@ impl Ac3Decoder {
                 code * 3 + 73
             };
             let group = 3 << (strategy - 1);
-            s.num_exp_groups[c] = (s.end_freq[c] + group - 4) / group;
+            s.num_exp_groups[c] = (s.end_freq[c] + group).saturating_sub(4) / group;
             if blk > 0 && s.end_freq[c] != before {
                 stages = [3; MAX_CHANNELS];
             }

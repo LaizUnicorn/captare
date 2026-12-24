@@ -45,6 +45,8 @@ smb2 = "0.43"
 [features]
 # Exposes the local mock HTTP server (`captare_upload::mock`) to other crates' tests.
 test-util = []
+# Only for the fuzz tests in fuzz/: a way in to the reader of folder listings.
+fuzzing = []
 
 [dev-dependencies]
 tempfile.workspace = true

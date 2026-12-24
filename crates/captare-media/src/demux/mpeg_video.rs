@@ -370,7 +370,7 @@ impl Times {
         }
         // compute_frame_duration
         let frame = (f.rate.1 * (1 + f.repeat), f.rate.0 * 2);
-        let duration = if f.rate.0 > 0 && f.rate.1 * 1000 > f.rate.0 { CLOCK * frame.0 / frame.1 } else { 0 };
+        let duration = if f.rate.0 > 0 && f.rate.1 * 1000 > f.rate.0 { (CLOCK * frame.0 / frame.1).min(LONGEST) } else { 0 };
         late |= pts.is_some() && dts.is_some() && pts > dts;
         if late {
             dts = dts.or(self.last_ip_pts);
@@ -411,9 +411,17 @@ impl Times {
     }
 }
 
+/// The longest a picture is taken to last, half a day: a damaged file can say centuries, and the
+/// times would not fit.
+const LONGEST: i64 = 1 << 32;
+
 /// `av_add_stable`: `t` and one frame of `frame` seconds, without the rounding adding up.
 fn after(t: i64, frame: (i64, i64)) -> i64 {
     let (m, d) = (frame.0 * CLOCK, frame.1);
+    // (Room is left above [`COUNTED`] for one more.)
+    if m / d > LONGEST || t > COUNTED + (1 << 47) {
+        return t;
+    }
     if m % d == 0 {
         return t + m / d;
     }
@@ -422,7 +430,8 @@ fn after(t: i64, frame: (i64, i64)) -> i64 {
     }
     let (m, d) = (m as i128, d as i128);
     let old = rescale(t, d, m);
-    rescale(old + 1, m, d) + t - rescale(old, m, d)
+    // (The two are a frame apart; adding `t` first could be too much for an i64.)
+    t + rescale(old + 1, m, d).wrapping_sub(rescale(old, m, d))
 }
 
 /// Which of a picture's two times is right (`guess_correct_pts`), and the last one given.
@@ -686,6 +695,9 @@ impl MpegVideo {
     pub fn seek(&mut self, secs: f64) -> Result<()> {
         // In an AVI the pictures' times are those of other ones, a few away.
         let mut at = secs - self.avi.map_or(0.0, |a| 8.0 * a.1);
+        // Back by a second at a time, and by more when that finds nothing for long: a damaged file
+        // can claim to last for days.
+        let (mut steps, mut back) = (0, 1.0);
         loop {
             self.go(at)?;
             if at <= 0.0 {
@@ -710,7 +722,11 @@ impl MpegVideo {
                 }
                 self.ready.pop_front();
             }
-            at -= 1.0;
+            steps += 1;
+            if steps > 30 {
+                back *= 2.0;
+            }
+            at -= back;
         }
     }
 

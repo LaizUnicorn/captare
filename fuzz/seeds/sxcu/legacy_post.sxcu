@@ -1,0 +1,13 @@
+{
+  "Name": "Legacy POST",
+  "DestinationType": "ImageUploader, FileUploader",
+  "RequestType": "POST",
+  "RequestURL": "https://example.com/upload.php",
+  "FileFormName": "file",
+  "Arguments": { "key": "k-$filename$" },
+  "ResponseType": "Text",
+  "RegexList": [ "\"hash\":\"(\\w+)\"" ],
+  "URL": "$json:files[0].url$",
+  "ThumbnailURL": "https://example.com/thumb/$regex:1,1$.jpg",
+  "DeletionURL": "https://example.com/del?h=$regex:1,1$"
+}

@@ -1,0 +1,10 @@
+{
+  "Version": "15.0.0",
+  "Name": "Post none",
+  "DestinationType": "URLShortener",
+  "RequestMethod": "POST",
+  "RequestURL": "https://example.com/shorten",
+  "Parameters": { "u": "{input}", "slug": "{inputbox:Custom slug|auto}" },
+  "Body": "None",
+  "URL": "{response}"
+}

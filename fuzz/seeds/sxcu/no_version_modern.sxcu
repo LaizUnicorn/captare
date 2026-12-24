@@ -1,0 +1,11 @@
+{
+  "Name": "No version",
+  "DestinationType": "ImageUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "https://example.com/api/upload",
+  "Body": "MultipartFormData",
+  "FileFormName": "file",
+  "Headers": { "token": "abc", "X-File": "name={filename}" },
+  "URL": "{json:data.url}",
+  "DeletionURL": "https://nv.example/delete/{json:data.delete}"
+}

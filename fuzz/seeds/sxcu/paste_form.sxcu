@@ -1,0 +1,10 @@
+{
+  "Version": "15.0.0",
+  "Name": "Paste form",
+  "DestinationType": "TextUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "https://example.com/api/",
+  "Body": "FormURLEncoded",
+  "Arguments": { "content": "{input}", "title": "{filename}", "expiry": "1d" },
+  "URL": "{response}"
+}

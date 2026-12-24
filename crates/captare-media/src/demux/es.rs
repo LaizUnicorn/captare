@@ -1786,7 +1786,7 @@ impl Frames {
             o.seek(&mut self.f, to)?;
         } else if self.more.flac.is_some() {
             let (mut lo, mut hi) = (self.more.first, self.len);
-            while hi - lo > 1 << 18 {
+            while hi.saturating_sub(lo) > 1 << 18 {
                 let mid = lo + (hi - lo) / 2;
                 self.go(mid)?;
                 match self.next()? {
@@ -1811,7 +1811,7 @@ impl Frames {
         // The first stamp, which the times count from.
         while self.zero.0.is_none() && self.fill()? {}
         let (mut lo, mut hi) = (0, self.len);
-        while hi - lo > 1 << 18 {
+        while hi.saturating_sub(lo) > 1 << 18 {
             let mid = lo + (hi - lo) / 2;
             match self.time_at(mid, hi)? {
                 Some(t) if t <= secs => lo = mid,

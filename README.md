@@ -331,7 +331,8 @@ Captare doesn't collect anything, and has nothing to collect it with.
 Captare never passes file names, links or other outside text to a shell, uploads over HTTPS only (unless you allow plain HTTP), checks
 every redirect, caps response sizes, decodes untrusted images with size and memory
 limits, parses `.sxcu` files with strict limits, and talks to its running instance over a
-private, token-protected socket.
+private, token-protected socket. Weekly [fuzz tests](fuzz/README.md) give its file
+readers millions of broken inputs, to find crashes before anyone else does.
 
 ## Desktop Support
 

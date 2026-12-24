@@ -1150,17 +1150,17 @@ fn parse_stbl(d: &[u8], t: &mut Trak, brands: Brands) -> Result<()> {
                         dur = 1;
                         corrected = corrected.saturating_add((if mag < 0 { mag as i64 } else { 1 }) * count as i64);
                     } else {
-                        corrected = corrected.saturating_add(dur as i64 * count as i64);
+                        corrected = corrected.saturating_add((dur as i64).saturating_mul(count as i64));
                     }
-                    current = current.saturating_add(dur as i64 * count as i64);
+                    current = current.saturating_add((dur as i64).saturating_mul(count as i64));
                     if current > corrected {
                         let drift = (current - corrected) / count.max(1) as i64;
                         let correction = if dur as i64 > drift { drift as u32 } else { dur.saturating_sub(1) };
-                        current = current.saturating_sub(correction as i64 * count as i64);
+                        current = current.saturating_sub((correction as i64).saturating_mul(count as i64));
                         dur -= correction;
                     }
                     t.stts.push((count, dur));
-                    duration = duration.saturating_add(dur as i64 * count as i64);
+                    duration = duration.saturating_add((dur as i64).saturating_mul(count as i64));
                     total += count as u64;
                 }
                 if duration > 0 {

@@ -7,6 +7,11 @@ pub mod accounts;
 pub mod ai;
 pub mod browse;
 pub mod builtin;
+#[cfg(feature = "fuzzing")]
+pub mod fuzzing {
+    //! Ways in for the fuzz tests in `fuzz/` to what is private here.
+    pub use crate::browse::xml_listing;
+}
 pub mod http;
 pub mod multipart;
 pub mod oauth;

@@ -221,6 +221,8 @@ sh scripts/clippy-release.sh    # as a release build sees the code
 
   `CAPTARE_CODECS_NO_ASM=1` (another target folder) puts the parts that are otherwise
   assembly under it too.
+- **Fuzz tests:** [`fuzz/`](../fuzz/README.md) gives the readers of files and server replies
+  random broken input. Run its targets when you change a demuxer, a decoder or a parser.
 - **Formatting:** the code isn't formatted with `rustfmt`, so don't run `cargo fmt` on
   the whole project: it would rewrite thousands of unrelated lines. Match the style of
   the code around your change.
@@ -334,6 +336,9 @@ request:
 The tests and the Windows package reuse the dependencies and codecs compiled by the last run
 on `main`, so only what changed is compiled again. The packages of a release are always
 compiled from scratch.
+
+[`fuzz.yml`](../.github/workflows/fuzz.yml) runs the [fuzz tests](../fuzz/README.md) every
+Monday.
 
 Each package is kept as a download on the run's page, so you can try a pull request's
 build without building it yourself.

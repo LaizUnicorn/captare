@@ -1,0 +1,11 @@
+{
+  "Version": "15.0.0",
+  "Name": "Binary PUT",
+  "DestinationType": "ImageUploader, FileUploader",
+  "RequestMethod": "PUT",
+  "RequestURL": "https://example.com/put/{filename}",
+  "Headers": { "Max-Days": "7" },
+  "Body": "Binary",
+  "URL": "{header:Location}",
+  "DeletionURL": "{header:X-Url-Delete}"
+}

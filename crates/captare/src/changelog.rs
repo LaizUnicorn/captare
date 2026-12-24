@@ -186,7 +186,8 @@ mod tests {
     #[test]
     fn ci_actions_are_pinned_to_a_commit() {
         let ci = include_str!("../../../.github/workflows/ci.yml");
-        let uses: Vec<&str> = ci.lines().filter_map(|l| l.trim().trim_start_matches("- ").strip_prefix("uses: ")).collect();
+        let fuzz = include_str!("../../../.github/workflows/fuzz.yml");
+        let uses: Vec<&str> = ci.lines().chain(fuzz.lines()).filter_map(|l| l.trim().trim_start_matches("- ").strip_prefix("uses: ")).collect();
         assert!(uses.len() > 10);
         for u in uses {
             let commit = u.split_once('@').map(|(_, r)| r.split(' ').next().unwrap_or("")).unwrap_or("");
