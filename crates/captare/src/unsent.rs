@@ -205,14 +205,36 @@ fn data_of(dir: &Path, u: &Unsent, moved: Option<&Path>) -> anyhow::Result<Uploa
     }
 }
 
-/// Upload `data` like [`pipeline::upload`]; when it fails, say so, and keep it for Try
-/// Again and for sending it later. The error is shown already when this returns it.
+/// Whether uploads with `task` go out under random names.
+pub fn random_names(task: &TaskSettings, cx: &App) -> bool {
+    task.upload.as_ref().map_or(AppState::config(cx).upload.random_file_name, |o| o.random_file_name)
+}
+
+/// [`upload_settled`], once the user chose another name if `data`'s is taken there.
 pub async fn upload_or_keep(data: UploadData, kind: DataKind, task: &TaskSettings, then: Afterwards, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
+    let dest = crate::headless::destination(task, kind);
+    if dest.is_empty() || matches!(data, UploadData::Url(_)) || cx.update(|cx| random_names(task, cx)) {
+        return upload_settled(data, kind, task, then, cx).await;
+    }
+    let place = cx.update(|cx| crate::ui::same_names::Place::of(&dest, cx));
+    match crate::ui::same_names::settle(place, vec![data.name().to_string()], cx).await.and_then(|mut v| v.pop()) {
+        Some(name) => upload_settled(data.renamed(name), kind, task, then, cx).await,
+        None => {
+            log::info!("{}not uploaded: cancelled in the question about a taken name", trail::current());
+            Err(captare_upload::Cancelled("upload cancelled").into())
+        }
+    }
+}
+
+/// Upload `data`, whose name is free, like [`pipeline::upload`]; when it fails, say so, and
+/// keep it for Try Again and for sending it later. The error is shown already when this
+/// returns it.
+pub async fn upload_settled(data: UploadData, kind: DataKind, task: &TaskSettings, then: Afterwards, cx: &mut AsyncApp) -> anyhow::Result<UploadResult> {
     // One name for all tries, also the later ones.
     let shown = data.name().to_string();
     let mut task = task.clone();
     let global = cx.update(|cx| AppState::config(cx).upload.clone());
-    let data = if task.upload.as_ref().map_or(global.random_file_name, |o| o.random_file_name) {
+    let data = if cx.update(|cx| random_names(&task, cx)) {
         crate::headless::keep_typed_name(&mut task, &global);
         data.with_random_name()
     } else {
@@ -220,7 +242,7 @@ pub async fn upload_or_keep(data: UploadData, kind: DataKind, task: &TaskSetting
     };
     let data = Arc::new(data);
     let t = Task::current_or_new();
-    let e = match t.follow(pipeline::upload_now(data.clone(), kind, &task, &shown, true, cx)).await {
+    let e = match t.follow(pipeline::upload_now(data.clone(), kind, &task, &shown, true, true, cx)).await {
         Ok(r) => {
             cx.update(works_again);
             return Ok(r);
@@ -492,7 +514,7 @@ async fn send_now(u: Unsent, how: How, cx: &mut AsyncApp) -> Sent {
         }
     };
     let generation = pipeline::upload_generation();
-    let e = match pipeline::upload_now(Arc::new(data), u.kind, &u.task, &u.shown, how == How::Asked, cx).await {
+    let e = match pipeline::upload_now(Arc::new(data), u.kind, &u.task, &u.shown, how == How::Asked, false, cx).await {
         Ok(r) => {
             // First of all, so it can't be sent twice. A copy kept here stays when the
             // host didn't confirm that it could use the file.

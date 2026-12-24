@@ -22,11 +22,12 @@ pub(super) fn gcs_public(ctx: &UploadContext, bucket: &str, key: &str) -> String
     if custom.trim().is_empty() { format!("https://storage.googleapis.com/{bucket}/{enc}") } else { format!("{}/{enc}", base(&custom)) }
 }
 
-pub(super) fn gcs_list(ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
+/// The entries of `dir` whose names begin with `start`.
+pub(super) fn gcs_list(ctx: &UploadContext, dir: &str, start: &str) -> Result<Vec<RemoteEntry>> {
     let bucket = gcs_bucket(ctx)?;
     let auth = bearer(ctx, "gcs", &oauth::GOOGLE_STORAGE)?;
     let api = ctx.api("https://storage.googleapis.com");
-    let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+    let prefix = if dir.is_empty() { start.to_string() } else { format!("{dir}/{start}") };
     let mut out = Vec::new();
     let mut page: Option<String> = None;
     for n in 1..=100 {

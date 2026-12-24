@@ -409,6 +409,30 @@ fn upload_pause(attempt: u32) -> std::time::Duration {
     })
 }
 
+/// The names taken where uploads of `names` to `dest` would go. `None` when the destination
+/// doesn't store files by name or can't be asked now (the log says why).
+pub fn names_there(registry: &Registry, dest: &str, ctx: &UploadContext, names: &[String]) -> Option<captare_upload::browse::There> {
+    captare_upload::browse::names_there(registry, dest, ctx, names)
+        .inspect_err(|e| log::info!("{}cannot tell which names are taken on {dest} (the folder may not be there yet): {e:#}", trail::current()))
+        .ok()
+        .flatten()
+}
+
+/// [`upload_with_retries`] where nobody can be asked: a file whose name is taken there is
+/// stored under one with a number, and the result says so.
+pub fn upload_beside(registry: &Registry, dest: &str, ctx: &UploadContext, data: &UploadData) -> anyhow::Result<UploadResult> {
+    if ctx.settings.random_file_name || matches!(data, UploadData::Url(_)) {
+        return upload_with_retries(registry, dest, ctx, data);
+    }
+    let name = data.name().to_string();
+    let free = names_there(registry, dest, ctx, std::slice::from_ref(&name)).map(|mut t| t.free(&name)).filter(|n| *n != name);
+    let Some(free) = free else { return upload_with_retries(registry, dest, ctx, data) };
+    log::info!("{}{name} is there already: uploading as {free}", trail::current());
+    let mut r = upload_with_retries(registry, dest, ctx, &data.renamed(free.clone()))?;
+    r.warning.get_or_insert_with(|| trf!("A file named {name} was there already, so this one is named {new}", name, new = free));
+    Ok(r)
+}
+
 /// Upload `data` to `dest`, again as often as "Retry Failed Uploads" says.
 pub fn upload_with_retries(registry: &Registry, dest: &str, ctx: &UploadContext, data: &UploadData) -> anyhow::Result<UploadResult> {
     let what = describe(data);
@@ -621,6 +645,18 @@ pub fn move_into(file: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     Ok(dest)
 }
 
+/// Which kind of upload a file is, by its name.
+pub fn data_kind(path: &Path) -> DataKind {
+    let mime = captare_upload::mime_for_path(path);
+    if mime.starts_with("image/") {
+        DataKind::Image
+    } else if mime.starts_with("text/") {
+        DataKind::Text
+    } else {
+        DataKind::File
+    }
+}
+
 /// Classify a file for upload: images go to the image host, small text files to the
 /// text host, everything else to the file host. `path` is what is sent (maybe a
 /// metadata-free copy), `original` the user's file (named in history).
@@ -630,13 +666,7 @@ pub fn plan_file(path: &Path, original: &Path) -> anyhow::Result<FileUpload> {
         _ => anyhow::bail!("{} is not a regular file", original.display()),
     };
     let mime = captare_upload::mime_for_path(path).to_string();
-    let kind = if mime.starts_with("image/") {
-        DataKind::Image
-    } else if mime.starts_with("text/") {
-        DataKind::Text
-    } else {
-        DataKind::File
-    };
+    let kind = data_kind(path);
     let name = original.file_name().unwrap_or_default().to_string_lossy().into_owned();
     // A text file is under Text in History, as text uploaded from the clipboard is.
     let entry_kind = if kind == DataKind::Image {
@@ -720,7 +750,7 @@ impl Uploads<'_> {
     pub fn upload(&self, dest: &str, data: &UploadData) -> anyhow::Result<UploadResult> {
         let options = self.config.uploader_options(dest);
         let ctx = UploadContext { options: &options, secrets: self.secrets, settings: self.settings, progress: self.progress, cancel: self.cancel, interact: None };
-        upload_with_retries(self.registry, dest, &ctx, data)
+        upload_beside(self.registry, dest, &ctx, data)
     }
 
     /// Upload to the task's destination for `kind`, then to its fallbacks.
@@ -766,6 +796,31 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_on_the_destination_is_never_replaced_unasked() {
+        use captare_upload::mock::{Env, Reply, serve};
+        let (base, rx) = serve(2, |r| match r.method.as_str() {
+            "PROPFIND" => Reply {
+                status: 207,
+                headers: vec![],
+                body: r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response><d:response><d:href>/shot.png</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response></d:multistatus>"#.into(),
+            },
+            _ => Reply { status: 201, headers: vec![], body: String::new() },
+        });
+        let mut env = Env::new();
+        for (k, v) in [("url", base.as_str()), ("username", "bob"), ("path", "")] {
+            env.options.insert(k.into(), v.into());
+        }
+        env.secrets.set("webdav.password", "pw-test");
+        env.settings.random_file_name = false;
+        env.settings.retries = 0;
+        let data = UploadData::Bytes { data: b"new".to_vec().into(), name: "shot.png".into(), mime: "image/png".into() };
+        let r = upload_beside(&Registry::new(vec![]), "webdav", &env.ctx(), &data).unwrap();
+        let (look, put) = (rx.recv().unwrap(), rx.recv().unwrap());
+        assert_eq!((look.method.as_str(), put.method.as_str(), put.path.as_str()), ("PROPFIND", "PUT", "/shot%20%281%29.png"));
+        assert!(r.warning.is_some_and(|w| w.contains("shot (1).png")));
+    }
 
     #[test]
     fn an_animation_shows_its_first_frame() {

@@ -7742,9 +7742,6 @@
 "This type can't be cut without converting it, so it was re-encoded." = "この種類は変換せずに切り出せないため、再エンコードしました。"
 "{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} ピクセルは GIF には大きすぎます。倍率を小さくしてください。"
 "Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "EXIF、GPS、カメラ、テキストのメタデータを削除します。JPEG、PNG、WebP の画像はそのまま保たれ、他の種類は再エンコードされます。コピーは <name>_clean.<ext> として保存されます。"
-"Replace {n} file?" = { other = "{n} 個のファイルを置き換えますか？" }
-"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "フォルダーに同じ名前のファイルがすでにあります。アップロードすると置き換えられ、元に戻せません。"
-"Replace" = "置き換える"
 "The folder can't be shown" = "フォルダーを表示できません"
 "No Uploader Is Turned On" = "オンのアップローダーがありません"
 "Choose one under Destinations." = "「アップロード先」で選んでください。"

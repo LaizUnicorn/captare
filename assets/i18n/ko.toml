@@ -7727,9 +7727,6 @@
 "This type can't be cut without converting it, so it was re-encoded." = "이 형식은 변환하지 않고 자를 수 없어 다시 인코딩했습니다."
 "{width} × {height} pixels is too large for a GIF. Choose a smaller scale." = "{width} × {height} 픽셀은 GIF로 만들기에 너무 큽니다. 더 작은 배율을 선택하세요."
 "Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "EXIF, GPS, 카메라, 텍스트 메타데이터를 제거합니다. JPEG, PNG, WebP는 그림이 그대로 유지되고 다른 형식은 다시 인코딩됩니다. 정리된 사본은 <name>_clean.<ext>로 저장됩니다."
-"Replace {n} file?" = { other = "파일 {n}개를 바꿀까요?" }
-"The folder has files with these names already. Uploading replaces them, and they can't be brought back." = "폴더에 같은 이름의 파일이 이미 있습니다. 업로드하면 바뀌며 되돌릴 수 없습니다."
-"Replace" = "바꾸기"
 "The folder can't be shown" = "폴더를 표시할 수 없음"
 "No Uploader Is Turned On" = "켜져 있는 업로더가 없습니다"
 "Choose one under Destinations." = "대상에서 하나를 선택하세요."

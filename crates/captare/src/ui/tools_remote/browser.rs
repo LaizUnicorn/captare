@@ -29,10 +29,10 @@ impl Job {
 
 /// Upload `files` one after the other; returns the last link and the problems of files
 /// that are stored all the same. The clean copies among them are removed.
-fn send_files(j: &Job, options: Option<&toml::Table>, files: &[Prepared]) -> anyhow::Result<(usize, Option<String>, Vec<String>)> {
+fn send_files(j: &Job, options: Option<&toml::Table>, files: &[(Prepared, String)]) -> anyhow::Result<(usize, Option<String>, Vec<String>)> {
     let (mut sent, mut link, mut problems, mut failed) = (0, None, Vec::new(), None);
-    let mut send = |f: &Prepared| -> anyhow::Result<()> {
-        let name = f.original.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut send = |f: &Prepared, name: &str| -> anyhow::Result<()> {
+        let name = name.to_string();
         let data = UploadData::File { path: f.path.clone(), name: name.clone(), mime: captare_upload::mime_for_path(&f.path).to_string() };
         let r = j.run(options, |reg, ctx| captare_upload::upload(reg, &j.id, ctx, &data))?;
         // Saved when the job ends, also when a later file fails.
@@ -44,8 +44,8 @@ fn send_files(j: &Job, options: Option<&toml::Table>, files: &[Prepared]) -> any
     };
     // One that fails doesn't keep the others from being sent.
     let mut errors = Vec::new();
-    for f in files {
-        if let Err(e) = send(f) {
+    for (f, name) in files {
+        if let Err(e) = send(f, name) {
             errors.push(format!("{}: {e:#}", f.original.file_name().unwrap_or_default().to_string_lossy()));
             let stopped = captare_upload::is_cancelled(&e);
             failed.get_or_insert(e);
@@ -54,36 +54,12 @@ fn send_files(j: &Job, options: Option<&toml::Table>, files: &[Prepared]) -> any
             }
         }
     }
-    files.iter().for_each(Prepared::cleanup);
+    files.iter().for_each(|(f, _)| f.cleanup());
     problems.extend(errors);
     match failed {
         Some(e) if sent == 0 => Err(e),
         _ => Ok((sent, link, problems)),
     }
-}
-
-/// The files of `files` that `there` has already: uploading them would replace those.
-fn taken(files: &[Prepared], there: &[RemoteEntry]) -> Vec<String> {
-    let name = |f: &Prepared| f.original.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    files.iter().map(name).filter(|n| there.iter().any(|e| !e.is_dir && e.name.eq_ignore_ascii_case(n))).collect()
-}
-
-/// Ask before files in the open folder are replaced.
-async fn may_replace(names: Vec<String>, cx: &mut gpui::AsyncApp) -> bool {
-    let spec = crate::ui::confirm::Confirm {
-        title: tr("Remote Storage Browser").into(),
-        heading: trn!("Replace {n} file?", "Replace {n} files?", names.len()),
-        warning: Vec::new(),
-        message: tr("The folder has files with these names already. Uploading replaces them, and they can't be brought back.").into(),
-        details: names,
-        changes: Vec::new(),
-        confirm: tr("Replace").into(),
-        cancel: tr("Cancel").into(),
-        danger: true,
-        checkbox: None,
-        type_to_confirm: None,
-    };
-    crate::ui::confirm::ask(spec, cx).await.confirmed
 }
 
 struct Browser {
@@ -397,20 +373,20 @@ impl Browser {
                 }
                 let options = browse::upload_options(&j.id, &j.options, &dir);
                 let here = options.is_some();
-                // Most destinations replace a file of the same name: never without asking.
-                let j = Arc::new(j);
-                let there = if here {
-                    let j = j.clone();
-                    let r = cx.background_spawn(async move { j.run(None, |r, ctx| browse::list(r, &j.id, ctx, &dir)) }).await;
-                    r.inspect_err(|_| files.iter().for_each(Prepared::cleanup))?
-                } else {
-                    Vec::new()
+                // Many destinations replace a file of the same name: both are kept instead.
+                let names = files.iter().map(|f| f.original.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+                let place = crate::ui::same_names::Place {
+                    registry: j.registry.clone(),
+                    id: j.id.clone(),
+                    options: options.clone().unwrap_or_else(|| j.options.clone()),
+                    secrets: j.secrets.clone(),
+                    settings: j.settings.clone(),
                 };
-                let names = taken(&files, &there);
-                if !names.is_empty() && !may_replace(names, cx).await {
+                let Some(names) = crate::ui::same_names::settle(place, names, cx).await else {
                     files.iter().for_each(Prepared::cleanup);
                     return Ok((0, None, Vec::new(), true));
-                }
+                };
+                let files: Vec<_> = files.into_iter().zip(names).collect();
                 cx.background_spawn(async move {
                     let (n, link, problems) = send_files(&j, options.as_ref(), &files)?;
                     Ok((n, link, problems, here))
@@ -710,15 +686,12 @@ mod tests {
         std::fs::write(&photo, crate::import::jpeg_with_gps()).unwrap();
         let (files, failed) = crate::import::resolve(vec![(photo.clone(), crate::import::scan(&photo))], true);
         assert!(failed.is_empty() && files[0].path != photo);
+        let files: Vec<_> = files.into_iter().map(|f| (f, "photo.jpg".to_string())).collect();
         let (n, link, problems) = send_files(&job, None, &files).unwrap();
         assert_eq!(n, files.len());
-        // A file of that name there already is asked about; a folder isn't in the way.
-        let there = |name: &str, is_dir| RemoteEntry { name: name.into(), path: name.into(), is_dir, size: None, modified: None, public_url: None };
-        assert_eq!(taken(&files, &[there("a.txt", false), there("Photo.jpg", false)]), ["photo.jpg"]);
-        assert!(taken(&files, &[there("photo.jpg", true)]).is_empty());
         assert!(link.is_some_and(|l| l.ends_with("/photo.jpg")) && problems.is_empty());
         let sent = rx.recv().unwrap();
         assert!(sent.body.starts_with(b"\xff\xd8") && !sent.body.windows(6).any(|w| w == b"Exif\0\0"));
-        assert!(!files[0].path.exists() && photo.exists());
+        assert!(!files[0].0.path.exists() && photo.exists());
     }
 }

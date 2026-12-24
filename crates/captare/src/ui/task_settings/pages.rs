@@ -127,6 +127,33 @@ fn thumb(now: u32, other: u32, dir: i64, shift: bool) -> u32 {
     if next < 16 && other == 0 { 16 } else { next }
 }
 
+/// "x, y, width, height" as it is typed for the custom region.
+fn region_of(typed: &str) -> Option<[i32; 4]> {
+    let n: Vec<i32> = typed.split([',', ' ', ';', '×', 'x']).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
+    let r: [i32; 4] = n.try_into().ok()?;
+    (r[2] > 0 && r[3] > 0).then_some(r)
+}
+
+/// Seconds between automatic captures: "45 s", "5 min", "1 h 30 min".
+fn interval_label(secs: u32) -> String {
+    match (secs / 3600, secs % 3600 / 60, secs % 60) {
+        (0, 0, s) => trf!("{n} s", n = s),
+        (0, m, 0) => trf!("{n} min", n = m),
+        (h, m, s) => format!("{h}:{m:02}:{s:02}"),
+    }
+}
+
+/// The next interval: finer steps for short ones.
+fn next_interval(now: u32, dir: i64, shift: bool) -> u32 {
+    let at = if dir < 0 { now.saturating_sub(1) } else { now };
+    let by = match at {
+        0..60 => if shift { 10 } else { 1 },
+        60..600 => if shift { 60 } else { 30 },
+        _ => if shift { 1800 } else { 300 },
+    };
+    stepped(now, dir, by, 1, 24 * 3600)
+}
+
 fn wide(field: gpui::Div) -> gpui::Div {
     div().w(px(440.0)).max_w_full().child(field)
 }
@@ -142,7 +169,7 @@ impl TaskWindow {
             TaskPage::Notifications => self.notifications(c, t, window, cx),
             TaskPage::Image => self.image(c, t, window, cx),
             TaskPage::Effects => self.effects(c, t, cx),
-            TaskPage::Capture => self.screenshot(c, t),
+            TaskPage::Capture => self.screenshot(c, t, window, cx),
             TaskPage::Region => self.region(&c.region, t, window, cx),
             TaskPage::Recording => self.recording(c, t, window, cx),
             TaskPage::Scrolling => self.scrolling(c, t, window, cx),
@@ -652,11 +679,11 @@ impl TaskWindow {
             ))]
     }
 
-    fn screenshot(&mut self, c: &Config, t: &Theme) -> Vec<Rows> {
+    fn screenshot(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
         use TaskGroup::Capture as G;
         let k = &c.capture;
         let delay = c.task.capture_delay.round() as u32;
-        vec![card(Some(tr("Screenshot")), t)
+        let mut cards = vec![card(Some(tr("Screenshot")), t)
             .child(row(
                 tr("Capture Delay"),
                 Some(tr("Wait before capturing (for menus and tooltips)")),
@@ -694,7 +721,81 @@ impl TaskWindow {
                 Some(tr("Sharp keeps text and edges crisp; Smooth blends the pixels, for photos")),
                 self.choose("res-filter", &resolution_filters(), &k.resolution_filter, G, |c, v| c.capture.resolution_filter = v, t),
                 t,
-            ))]
+            ))];
+        // One of each, whatever hotkey is used.
+        if self.defaults() {
+            cards.push(self.custom_region(c, t, window, cx));
+            cards.push(self.auto_capture(c, t, cx));
+        }
+        cards
+    }
+
+    fn custom_region(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
+        const KEY: &str = "custom-region";
+        let now = c.capture.custom_region;
+        // What was typed stays as typed while it means the same.
+        let shown = self.drafts.get(KEY).filter(|d| region_of(d) == now).cloned().unwrap_or_else(|| now.map(|[x, y, w, h]| format!("{x}, {y}, {w}, {h}")).unwrap_or_default());
+        let (edited, field) = edited_text_field(ElementId::Name("ts-custom-region".into()), &shown, "0, 0, 1280, 720".into(), window, cx);
+        if let Some(typed) = edited {
+            AppState::get_mut(cx).config.capture.custom_region = region_of(&typed);
+            self.drafts.insert(KEY.to_string(), typed);
+            crate::ui::main_window::save_soon(cx);
+            notify_after_draw(cx);
+        }
+        let select = button("ts-custom-region-pick", tr("Select on Screen"), ButtonKind::Normal, t).on_click(cx.listener(|w, _, _, cx| {
+            w.drafts.remove(KEY);
+            crate::ui::tools::choose_custom_region(cx);
+        }));
+        card(Some(tr("Custom Region")), t).child(row(
+            tr("Area"),
+            Some(tr("Left, top, width and height. The Custom Region capture always takes this area; while it is empty, you select one each time")),
+            div().flex().items_center().gap_2().w(px(440.0)).max_w_full().child(div().flex_1().min_w_0().child(field)).child(select),
+            t,
+        ))
+    }
+
+    fn auto_capture(&mut self, c: &Config, t: &Theme, cx: &mut Context<Self>) -> Rows {
+        use TaskGroup::Capture as G;
+        use captare_core::task::CaptureKind as K;
+        let a = &c.auto_capture;
+        let secs = a.interval_secs.round().max(1.0) as u32;
+        let running = AppState::get(cx).auto_capture_running.load(std::sync::atomic::Ordering::SeqCst);
+        let limit = if a.repeat_limit == 0 { tr("Never").to_string() } else { a.repeat_limit.to_string() };
+        let start = button("ts-auto-start", if running { tr("Stop") } else { tr("Start") }, if running { ButtonKind::Primary } else { ButtonKind::Normal }, t)
+            .on_click(move |_, _, cx| crate::ui::tools::set_auto_capture(Some(!running), None, cx));
+        card(Some(tr("Auto Capture")), t)
+            .child(row(tr("Capture Again and Again"), Some(tr("Changes to the settings below apply from the next start")), start, t))
+            .child(row(
+                tr("What to Capture"),
+                None,
+                self.choose(
+                    "auto-kind",
+                    &[(K::Fullscreen, tr("Fullscreen")), (K::ActiveMonitor, tr("Active Monitor")), (K::ActiveWindow, tr("Active Window")), (K::LastRegion, tr("Last Region")), (K::CustomRegion, tr("Custom Region"))],
+                    &a.kind,
+                    G,
+                    |c, v| c.auto_capture.kind = v,
+                    t,
+                ),
+                t,
+            ))
+            .child(row(
+                tr("Time Between Captures"),
+                None,
+                self.step("auto-secs", interval_label(secs), 72.0, G, |c, dir, shift| c.auto_capture.interval_secs = next_interval(c.auto_capture.interval_secs.round().max(1.0) as u32, dir, shift) as f32, t, cx),
+                t,
+            ))
+            .child(row(
+                tr("Stop After"),
+                Some(tr("The number of captures")),
+                self.step("auto-limit", limit, 60.0, G, |c, dir, shift| c.auto_capture.repeat_limit = stepped(c.auto_capture.repeat_limit, dir, if shift { 10 } else { 1 }, 0, 100_000), t, cx),
+                t,
+            ))
+            .child(row(
+                tr("Wait for Uploads"),
+                Some(tr("Take the next capture only when the earlier ones are saved and uploaded")),
+                self.toggle("auto-wait", a.wait_for_uploads, G, |c| c.auto_capture.wait_for_uploads = !c.auto_capture.wait_for_uploads, t),
+                t,
+            ))
     }
 
     fn region(&mut self, r: &RegionSettings, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
@@ -966,6 +1067,30 @@ mod tests {
         assert_eq!(FolderLayout::detect("%y-%mo/Woche %wy"), FolderLayout::Week);
         assert_eq!(FolderLayout::detect("%y/%mo/%d"), FolderLayout::Custom);
         assert_eq!(FolderLayout::detect(""), FolderLayout::Custom);
+    }
+
+    #[test]
+    fn a_custom_region_is_read_as_typed() {
+        assert_eq!(region_of("0, 0, 1280, 720"), Some([0, 0, 1280, 720]));
+        assert_eq!(region_of("-1920 40 800x600"), Some([-1920, 40, 800, 600]));
+        // Unfinished, without a size, or not numbers: none, so nothing wrong is captured.
+        for s in ["", "0, 0, 1280", "0, 0, 0, 720", "0, 0, 10, -5", "1, 2, 3, 4, 5", "a, b, c, d", "0, 0, 99999999999, 1"] {
+            assert_eq!(region_of(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn the_capture_interval_goes_up_and_down_the_same_steps() {
+        for shift in [false, true] {
+            for start in [1u32, 10, 60, 600] {
+                let up = next_interval(start, 1, shift);
+                assert!(up > start);
+            }
+        }
+        assert_eq!((next_interval(59, 1, false), next_interval(60, 1, false), next_interval(90, -1, false), next_interval(60, -1, false)), (60, 90, 60, 59));
+        assert_eq!((next_interval(600, 1, false), next_interval(900, -1, false), next_interval(600, -1, false)), (900, 600, 570));
+        // Never under a second or over a day.
+        assert_eq!((next_interval(1, -1, true), next_interval(24 * 3600, 1, true)), (1, 24 * 3600));
     }
 
     #[test]
