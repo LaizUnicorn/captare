@@ -24,7 +24,7 @@ capture too: annotate, blur, beautify, find it again, and send it wherever you w
 | **One App for All of It** | Screenshots, screen recordings, an editor, text recognition, uploads, a searchable history and more than 30 tools. No second program to install, not even FFmpeg. |
 | **Windows and Linux** | The same app on both, built for each: Windows' own capture and text recognition, and Wayland and X11 with every major Linux desktop. |
 | **Light** | About 30 MB of memory in the tray, no CPU use while idle, and an overlay as smooth as your monitor. |
-| **Private** | No account, no ads, no telemetry. Nothing leaves your computer unless you upload it. |
+| **Private** | No account, no ads, no telemetry. Apart from a daily update check that you can turn off, nothing leaves your computer unless you upload it. |
 | **Careful With Your Files** | Uploads never replace a file of the same name, a failed save is kept and tried again, and removed files go to the Recycle Bin. |
 | **Free** | Open source under the GPL. No paid version, no watermark, no limits. |
 
