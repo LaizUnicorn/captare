@@ -75,7 +75,7 @@ pub fn run(id: &str, width: u32, sink: &mut Sink) -> Result<()> {
                 (g.gst_structure_get_int)(s, c"width".as_ptr(), &mut w);
                 (g.gst_structure_get_int)(s, c"height".as_ptr(), &mut h);
             }
-            let Some(stride) = (w > 0 && h > 0).then(|| w.checked_mul(4)).flatten() else {
+            let Some(stride) = (w > 0 && h > 0).then_some(w.checked_mul(4)).flatten() else {
                 return Ok(true);
             };
             match packed(data, w as u32, h as u32, stride) {

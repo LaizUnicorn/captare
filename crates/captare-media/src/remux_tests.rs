@@ -199,7 +199,7 @@ fn ffmpeg_summary(ff: &Path, path: &Path) -> (Option<f64>, u32, u32, f64, String
 fn ffmpeg_measured(ff: &Path, path: &Path) -> Option<f64> {
     let out = run(ff, &["-v", "error", "-i", p(path), "-map", "0:v?", "-map", "0:a?", "-c", "copy", "-progress", "pipe:1", "-f", "null", "-"]);
     let us: i64 = out.lines().filter_map(|l| l.strip_prefix("out_time_us=")).next_back()?.trim().parse().ok()?;
-    (us > 0).then(|| us as f64 / 1e6)
+    (us > 0).then_some(us as f64 / 1e6)
 }
 
 #[test]
