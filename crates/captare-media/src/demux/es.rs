@@ -2240,7 +2240,7 @@ pub fn avi_tick(path: &Path) -> Option<f64> {
         return None;
     }
     let (scale, rate) = avi_video(&mut f)?.1.rate;
-    (scale > 0 && rate > 0).then(|| scale as f64 / rate as f64)
+    (scale > 0 && rate > 0).then_some(scale as f64 / rate as f64)
 }
 
 /// The pixels' shape in an ASF (WMV) header: "AspectRatioX" and "AspectRatioY" in its extended
