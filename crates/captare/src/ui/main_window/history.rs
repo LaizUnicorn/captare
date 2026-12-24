@@ -2,7 +2,8 @@
 //! tiles, content), their cards and rows, and the full-size preview (lightbox).
 
 use super::*;
-use captare_core::config::HomeView;
+use captare_core::config::{HomeClick, HomeNames, HomeView};
+use crate::ui::drag_out::Dragged;
 
 /// Smallest history card width in the Large Icons view; cards grow to fill the row.
 const CARD_MIN_W: f32 = 188.0;
@@ -219,7 +220,33 @@ fn click_entry(mw: &mut MainWindow, id: i64, i: usize, ev: &gpui::ClickEvent, wi
         mw.mark(id, m.shift, window, cx);
     } else {
         mw.marked.clear();
-        mw.open_preview(i, window, cx);
+        if !click_action(mw, id, cx) {
+            mw.open_preview(i, window, cx);
+        }
+    }
+}
+
+/// What a click does instead of opening the preview; false: that's what it does.
+fn click_action(mw: &mut MainWindow, id: i64, cx: &mut Context<MainWindow>) -> bool {
+    use crate::ui::entry_menu::{Key, run};
+    let click = AppState::config(cx).history.home_click;
+    if click == HomeClick::Preview {
+        return false;
+    }
+    let entries = mw.entries_of(&[id].into(), cx);
+    match click {
+        HomeClick::Preview => false,
+        HomeClick::OpenFile => run(Key::Open, &entries, cx),
+        HomeClick::OpenFolder => run(Key::OpenFolder, &entries, cx),
+        HomeClick::Edit => run(Key::Edit, &entries, cx),
+        HomeClick::OpenLink => match entries.first().and_then(|e| e.best_url()) {
+            Some(url) => {
+                let url = url.to_string();
+                AppState::get(cx).commands.send(Command::OpenUrl { url });
+                true
+            }
+            None => false,
+        },
     }
 }
 
@@ -394,11 +421,12 @@ impl MainWindow {
         let marked = self.marked.contains(&id);
         let group: SharedString = format!("hcard-{id}").into();
         let accent = t.accent;
+        let names = AppState::config(cx).history.home_names;
         self.draggable(div().id(ElementId::Name(format!("hist-{id}").into())), id, cx)
             .group(group.clone())
             .min_w_0()
             .flex()
-            .flex_col()
+            .map(|d| if names == HomeNames::Above { d.flex_col_reverse() } else { d.flex_col() })
             .gap_1()
             .on_mouse_down(
                 MouseButton::Right,
@@ -439,7 +467,8 @@ impl MainWindow {
                         self.more_button(id, 26.0, 16.0, &group, menu_open, t, cx).absolute().top(px(4.0)).right(px(4.0))
                     }),
             )
-            .child(
+            .when(names != HomeNames::Hidden, |d| {
+                d.child(
                 div()
                     .px_1()
                     .flex()
@@ -457,7 +486,8 @@ impl MainWindow {
                             .tooltip(text_tooltip(e.file_name.clone()))
                             .child(e.file_name.clone()),
                     ),
-            )
+                )
+            })
     }
 
     /// The "⋯" button that opens an entry's menu: shown while the pointer is on the entry
@@ -538,6 +568,20 @@ impl MainWindow {
     /// Let an entry's file, or those of all marked ones, be dragged into another program.
     fn draggable(&self, el: gpui::Stateful<gpui::Div>, id: i64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let view = cx.weak_entity();
+        let accent = Theme::get(cx).accent;
+        let onto = view.clone();
+        // Pictures dropped on another one: the Image Combiner opens with all of them.
+        let el = el.drag_over::<Dragged>(move |s, _, _, _| s.bg(with_alpha(accent, 0.25))).on_drop(move |d: &Dragged, _, cx| {
+            let from = d.files(cx);
+            let mut files = onto.update(cx, |mw, cx| crate::ui::entry_menu::files(&mw.entries_of(&[id].into(), cx))).unwrap_or_default();
+            if from.iter().any(|f| files.contains(f)) {
+                return;
+            }
+            files.extend(from);
+            if files.len() > 1 && files.iter().all(|f| crate::ui::entry_menu::is_picture(f)) {
+                crate::ui::tools::open_files(crate::ui::tools::Tool::Combiner, files, cx);
+            }
+        });
         crate::ui::drag_out::drag_out(el, move |cx| {
             view.update(cx, |mw, cx| {
                 let ids = if mw.marked.contains(&id) { mw.marked.iter().copied().collect() } else { [id].into() };
@@ -798,7 +842,10 @@ impl MainWindow {
         // each stretched to share the leftover space. Only the visible rows are built
         // (uniform list), so long histories stay fast.
         let view = AppState::config(cx).history.home_view;
-        let lay = layout(view, f32::from(window.viewport_size().width) - SIDEBAR_W - HISTORY_PAGE_PAD);
+        let mut lay = layout(view, f32::from(window.viewport_size().width) - SIDEBAR_W - HISTORY_PAGE_PAD);
+        if AppState::config(cx).history.home_names == HomeNames::Hidden && icon_size(view).is_some() {
+            lay.row_h = lay.thumb_h + lay.gap_y;
+        }
         let cols = lay.cols;
         let details = details_columns(lay.item_w);
         // Another view (or width): keep the entry that was at the top in sight.

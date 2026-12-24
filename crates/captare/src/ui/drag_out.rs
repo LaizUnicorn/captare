@@ -11,7 +11,14 @@ use crate::theme::Theme;
 /// Finds the files once the drag leaves the window.
 type Files = dyn Fn(&mut App) -> Vec<PathBuf>;
 
-struct Dragged(Box<Files>);
+/// Files being dragged, still inside the window.
+pub struct Dragged(Box<Files>);
+
+impl Dragged {
+    pub fn files(&self, cx: &mut App) -> Vec<PathBuf> {
+        (self.0)(cx)
+    }
+}
 
 /// What the pointer carries inside the window.
 struct Chip(String);

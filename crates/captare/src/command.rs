@@ -95,6 +95,14 @@ pub enum Command {
     TrayClick,
     /// Tray icon middle click.
     TrayMiddleClick,
+    /// Open a tool with files.
+    OpenWith {
+        action: HotkeyAction,
+        paths: Vec<PathBuf>,
+    },
+    /// Open the window of the very first start. Never sent by the command line.
+    #[serde(skip)]
+    Welcome,
     /// Right click on the tray icon (XEmbed on X11, and Windows): open Captare's tray
     /// menu at this screen position (logical pixels). Never sent by the command line.
     #[serde(skip)]
@@ -405,6 +413,7 @@ impl std::fmt::Display for Command {
             }
             Command::Select { kind, .. } => write!(f, "select {}", HotkeyAction::Capture(*kind).id()),
             Command::RecordStart { gif, target, workflow } => write!(f, "start recording {target:?}{}{}", if *gif { " as GIF" } else { "" }, wf(workflow)),
+            Command::OpenWith { action, paths } => write!(f, "open {} with {} file(s)", action.id(), paths.len()),
             // Only a name, numbers or settings.
             Command::ShowStats
             | Command::ShowArchive
@@ -414,6 +423,7 @@ impl std::fmt::Display for Command {
             | Command::TrayClick
             | Command::TrayMiddleClick
             | Command::TrayMenu { .. }
+            | Command::Welcome
             | Command::SetTrayStyle { .. }
             | Command::Set { .. }
             | Command::Entry { .. }

@@ -188,7 +188,7 @@ impl TaskWindow {
             TaskPage::Scrolling => self.scrolling(c, t, window, cx),
             TaskPage::Ocr => self.ocr(c, t, window, cx),
             TaskPage::Pin => self.pin(c, t, cx),
-            TaskPage::Upload => self.uploads(c, t),
+            TaskPage::Upload => self.uploads(c, t, window, cx),
             TaskPage::Actions => self.actions(c, t, window, cx),
             TaskPage::WatchFolders => self.watch_folders(c, t, window, cx),
         }
@@ -506,6 +506,8 @@ impl TaskWindow {
         });
         let sub = self.text("sub", c.task.subfolder_template.clone(), "%y-%mo", G, |c, v| c.task.subfolder_template = v, window, cx);
         let name = self.text("fname", c.task.filename_template.clone(), captare_core::task::DEFAULT_FILENAME_TEMPLATE, G, |c, v| c.task.filename_template = v, window, cx);
+        let window_name = self.text("wfname", c.task.window_filename_template.clone(), tr("The same"), G, |c, v| c.task.window_filename_template = v, window, cx);
+        let window_sub = self.text("wsub", c.task.window_subfolder_template.clone(), tr("The same"), G, |c, v| c.task.window_subfolder_template = v, window, cx);
         let next = c.output.auto_increment + 1;
         let preview = {
             let ctx = captare_core::naming::NameContext { width: Some(1920), height: Some(1080), window_title: Some("Window".into()), process_name: Some("firefox".into()), auto_increment: next, read_files: true, name: None };
@@ -528,8 +530,10 @@ impl TaskWindow {
                 t,
             ))
             .child(row(tr("Subfolder"), Some(tr("%y year · %mo month · %wy week · %d day")), wide(sub), t))
-            .child(row(tr("File Name"), Some(tr("%pn program · %h %mi %s time · %ra{6} random · %t window title · %i{4} counter · %radjective%ranimal such as BraveFox")), wide(name), t))
+            .child(row(tr("File Name"), Some(tr("%pn program · %h %mi %s time · %ra{6} random · %t window title (%t{40}: its start) · %i{4} counter · %radjective%ranimal such as BraveFox")), wide(name), t))
             .child(div().w_full().min_w_0().pb_2().text_xs().text_color(t.text_muted).truncate().child(preview))
+            .child(row(tr("File Name of Window Captures"), Some(tr("When empty, they are named like the others")), wide(window_name), t))
+            .child(row(tr("Subfolder of Window Captures"), Some(tr("Such as %pn for a folder per program")), wide(window_sub), t))
             .child(row(
                 tr("If the File Exists"),
                 Some(if cfg!(windows) { tr("For screenshots. A replaced file goes to the Recycle Bin") } else { tr("For screenshots. A replaced file goes to the trash") }),
@@ -538,7 +542,24 @@ impl TaskWindow {
             ))
             // One counter for all captures.
             .when(self.defaults(), |d| {
+                let offset = c.output.name_utc_offset;
                 d.child(row(
+                    tr("Time in Names"),
+                    None,
+                    self.choose("name-zone", &[(false, tr("This Computer's")), (true, tr("Another Time Zone"))], &offset.is_some(), G, |c, other| c.output.name_utc_offset = other.then_some(0), t),
+                    t,
+                ))
+                .when_some(offset, |d, m| {
+                    d.child(row(
+                        tr("Time Zone"),
+                        Some(tr("Hours and minutes from UTC")),
+                        self.step("name-offset", format!("UTC{}{}:{:02}", if m < 0 { "-" } else { "+" }, m.abs() / 60, m.abs() % 60), 90.0, G, |c, dir, shift| {
+                            c.output.name_utc_offset = c.output.name_utc_offset.map(|m| (m + dir as i32 * if shift { 60 } else { 15 }).clamp(-12 * 60, 14 * 60))
+                        }, t, cx),
+                        t,
+                    ))
+                })
+                .child(row(
                     tr("Next Counter Number"),
                     Some(tr("What %i stands for in the next file name")),
                     self.step("counter", next.to_string(), 64.0, G, |c, dir, shift| c.output.auto_increment = c.output.auto_increment.saturating_add_signed(dir * if shift { 10 } else { 1 }), t, cx),
@@ -764,11 +785,14 @@ impl TaskWindow {
         if self.defaults() {
             let width = self.step("thumb-w", size(o.thumbnail_width), 72.0, G, |c, dir, shift| c.output.thumbnail_width = thumb(c.output.thumbnail_width, c.output.thumbnail_height, dir, shift), t, cx);
             let height = self.step("thumb-h", size(o.thumbnail_height), 72.0, G, |c, dir, shift| c.output.thumbnail_height = thumb(c.output.thumbnail_height, c.output.thumbnail_width, dir, shift), t, cx);
+            let suffix = self.text("thumb-suffix", o.thumbnail_suffix.clone(), "", G, |c, v| c.output.thumbnail_suffix = v, window, cx);
             cards.push(
                 card(Some(tr("Thumbnails")), t)
                     .child(div().pb_1().child(muted(tr("Size of the small picture saved by the \"Save Thumbnail to File\" task."), t)))
                     .child(row(tr("Width"), None, width, t))
-                    .child(row(tr("Height"), Some(tr("Automatic keeps the picture's shape")), height, t)),
+                    .child(row(tr("Height"), Some(tr("Automatic keeps the picture's shape")), height, t))
+                    .child(row(tr("Added to the Name"), Some(tr("After the picture's own name")), div().w(px(160.0)).child(suffix), t))
+                    .child(row(tr("Skip Small Pictures"), Some(tr("No thumbnail of a picture that is no bigger than one")), self.toggle("thumb-small", o.thumbnail_skip_small, G, |c| c.output.thumbnail_skip_small = !c.output.thumbnail_skip_small, t), t)),
             );
         }
         cards
@@ -776,8 +800,13 @@ impl TaskWindow {
 
     fn effects(&mut self, c: &Config, t: &Theme, cx: &mut Context<Self>) -> Vec<Rows> {
         let preset = crate::ui::main_window::preset_in_use(c, &c.task).unwrap_or_else(|| tr("None").to_string());
+        use TaskGroup::Effects as G;
+        let k = &c.task;
         vec![card(Some(tr("Image Effects")), t)
-            .child(row(tr("Add Image Effects"), Some(tr("Effect preset used by the \"Add Image Effects\" task")), self.pick(Pick::Effects, preset, t, cx), t))
+            .when(!k.effects_random, |d| d.child(row(tr("Add Image Effects"), Some(tr("Effect preset used by the \"Add Image Effects\" task")), self.pick(Pick::Effects, preset, t, cx), t)))
+            .child(row(tr("Random Preset"), Some(tr("Add Image Effects uses another of your presets each time")), self.toggle("fx-random", k.effects_random, G, |c| c.task.effects_random = !c.task.effects_random, t), t))
+            .child(row(tr("Only for Areas"), Some(tr("Add Image Effects leaves captures of windows and screens as they are")), self.toggle("fx-region", k.effects_region_only, G, |c| c.task.effects_region_only = !c.task.effects_region_only, t), t))
+            .child(row(tr("Show the Effects Window First"), Some(tr("To change the effects of each capture. Closing it adds none")), self.toggle("fx-window", k.effects_window, G, |c| c.task.effects_window = !c.task.effects_window, t), t))
             .when(self.defaults(), |d| d.child(row(tr("Beautify Image"), Some(tr("Effect preset used by the \"Beautify Image\" task")), self.pick(Pick::Beautify, c.beautify_preset.clone(), t, cx), t)))
             .child(row(
                 tr("Effect Presets"),
@@ -1291,10 +1320,10 @@ impl TaskWindow {
             .child(row(tr("Single Line"), Some(tr("Read the selection as one line of text")), self.toggle("ocr-single", o.single_line, G, |c| c.ocr.single_line = !c.ocr.single_line, t), t))]
     }
 
-    fn uploads(&mut self, c: &Config, t: &Theme) -> Vec<Rows> {
+    fn uploads(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
         use TaskGroup::Upload as G;
         let u = &c.upload;
-        vec![card(Some(tr("Uploads")), t)
+        let mut cards = vec![card(Some(tr("Uploads")), t)
             .child(row(tr("Random File Names"), Some(tr("Do not reveal local file names to hosts")), self.toggle("rnd", u.random_file_name, G, |c| c.upload.random_file_name = !c.upload.random_file_name, t), t))
             .child(row(tr("Shorten Copied Links"), Some(tr("Uploading a URL from the clipboard shortens it")), self.toggle("shorten", u.shorten_clipboard_urls, G, |c| c.upload.shorten_clipboard_urls = !c.upload.shorten_clipboard_urls, t), t))
             .child(row(
@@ -1314,7 +1343,65 @@ impl TaskWindow {
                 Some(tr("The same for a picture uploaded from the clipboard; off, it is saved and uploaded")),
                 self.toggle("tasks-clip", u.tasks_for_clipboard, G, |c| c.upload.tasks_for_clipboard = !c.upload.tasks_for_clipboard, t),
                 t,
-            ))]
+            ))];
+        // For all hotkeys.
+        if self.defaults() {
+            cards.push(card(None, t).child(row(
+                tr("Name Uploaded Files by the Pattern"),
+                Some(tr("Files you upload get a name like captures do, from the File Naming page, instead of their own. Only while Random File Names is off")),
+                self.toggle("up-pattern", u.name_files_by_pattern, G, |c| c.upload.name_files_by_pattern = !c.upload.name_files_by_pattern, t),
+                t,
+            )));
+            let kind = self.text("text-ext", u.text_extension.clone(), "txt", G, |c, v| c.upload.text_extension = v, window, cx);
+            let wrapper = self.text("text-wrap", u.text_wrapper.clone(), "<pre>%input</pre>", G, |c, v| c.upload.text_wrapper = v, window, cx);
+            let lost = !u.text_wrapper.trim().is_empty() && !u.text_wrapper.contains("%input");
+            cards.push(
+                card(Some(tr("Clipboard")), t)
+                    .child(row(
+                        tr("Upload the File Behind a Link"),
+                        Some(tr("Uploading a link to a file, such as a picture, from the clipboard downloads the file and uploads it")),
+                        self.toggle("clip-links", u.clipboard_links_as_files, G, |c| c.upload.clipboard_links_as_files = !c.upload.clipboard_links_as_files, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Share Copied Links"),
+                        Some(tr("Uploading any other link from the clipboard sends it to the sharing service chosen under Destinations")),
+                        self.toggle("clip-share", u.clipboard_share_links, G, |c| c.upload.clipboard_share_links = !c.upload.clipboard_share_links, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Upload a List of a Copied Folder Path"),
+                        Some(tr("When the clipboard has the path of a folder as text: the names of what is in it, made as set in the Directory Indexer")),
+                        self.toggle("clip-index", u.clipboard_index_folders, G, |c| c.upload.clipboard_index_folders = !c.upload.clipboard_index_folders, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Empty the Clipboard When an Upload Starts"),
+                        Some(tr("So that an old link isn't pasted before the new one is there")),
+                        self.toggle("clip-clear", u.clear_clipboard, G, |c| c.upload.clear_clipboard = !c.upload.clear_clipboard, t),
+                        t,
+                    )),
+            );
+            cards.push(
+                card(Some(tr("Text")), t)
+                    .child(row(tr("File Type"), Some(tr("The ending of uploaded text, such as txt or md")), div().w(px(110.0)).child(kind), t))
+                    .child(row(tr("Put Text Into"), Some(tr("%input is the text. Leave empty to upload it as it is")), div().w(px(300.0)).max_w_full().child(wrapper), t))
+                    .when(lost, |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("Not used: there is no %input in it"))))
+                    .child(row(
+                        tr("Write the Text for HTML"),
+                        Some(tr("So that < and & in it show as they are")),
+                        self.toggle("text-html", u.text_wrapper_html, G, |c| c.upload.text_wrapper_html = !c.upload.text_wrapper_html, t),
+                        t,
+                    )),
+            );
+            cards.push(card(Some(tr("After Upload Window")), t).child(row(
+                tr("Close by Itself"),
+                Some(tr("Not while the pointer is on it")),
+                self.choose("up-close", &[(0u32, tr("Never")), (10, tr("10 s")), (30, tr("30 s")), (60, tr("1 min"))], &u.close_window_after, G, |c, v| c.upload.close_window_after = v, t),
+                t,
+            )));
+        }
+        cards
     }
 }
 

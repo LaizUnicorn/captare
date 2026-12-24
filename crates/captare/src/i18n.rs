@@ -368,7 +368,9 @@ pub fn font_fallbacks(code: &str) -> Option<gpui::FontFallbacks> {
         "ja" => &["Yu Gothic UI", "Meiryo UI"],
         "ko" => &["Malgun Gothic"],
         "zh-CN" => &["Microsoft YaHei UI"],
-        _ => return None,
+        // Left alone, Windows takes one font for a whole Chinese word and shows boxes for the
+        // characters it lacks (the 简 of 简体中文, file names, window titles).
+        _ => &["Yu Gothic UI", "Microsoft YaHei UI", "Malgun Gothic"],
     };
     #[cfg(target_os = "macos")]
     let fonts: &[&str] = match code {

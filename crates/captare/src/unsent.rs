@@ -73,6 +73,9 @@ struct Unsent {
     task: TaskSettings,
     after: TaskSettings,
     entry: HistoryEntry,
+    /// Why it failed the last time.
+    #[serde(default)]
+    error: String,
 }
 
 /// The most uploads kept: with more, the alert says that one failed, as it always did.
@@ -109,6 +112,19 @@ fn dir() -> PathBuf {
 /// How many uploads are still to be sent.
 pub fn count() -> usize {
     list().len()
+}
+
+/// The uploads that are still to be sent and why they failed, for the user; only that of
+/// History entry `id` when given. `None`: there are none.
+pub fn errors(id: Option<i64>) -> Option<String> {
+    let l = list();
+    let time = |s: i64| chrono::DateTime::from_timestamp(s, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+    let texts: Vec<String> = l
+        .iter()
+        .filter(|u| id.is_none_or(|id| id > 0 && u.entry.id == id))
+        .map(|u| format!("{}\n{}\n{}", u.shown, time(u.last), if u.error.is_empty() { tr("The reason wasn't kept") } else { &u.error }))
+        .collect();
+    (!texts.is_empty()).then(|| texts.join("\n\n"))
 }
 
 /// The wait after `tries` tries by itself: from a minute to an hour.
@@ -256,6 +272,7 @@ pub async fn upload_settled(data: UploadData, kind: DataKind, task: &TaskSetting
     log::error!("{t}upload failed: {e:#}");
     let at = now();
     let next = next_try(&e, 0, at, at);
+    let why = format!("{e:#}");
     let kept = cx
         .background_spawn(async move {
             let dir = dir();
@@ -279,6 +296,7 @@ pub async fn upload_settled(data: UploadData, kind: DataKind, task: &TaskSetting
                     task,
                     after: then.task,
                     entry: then.entry,
+                    error: why,
                 };
                 write(&dir, &u)?;
                 Ok(u)
@@ -399,7 +417,7 @@ async fn run_due(cx: &mut AsyncApp) {
         return;
     }
     let due: Vec<String> = list().iter().filter(|u| u.next.is_some_and(|n| n <= now())).map(|u| u.id.clone()).collect();
-    if cx.update(|cx| AppState::config(cx).upload.disabled) {
+    if cx.update(|cx| AppState::config(cx).upload.off()) {
         put_off(&due);
     } else {
         for (i, id) in due.iter().enumerate() {
@@ -551,6 +569,7 @@ async fn send_now(u: Unsent, how: How, cx: &mut AsyncApp) -> Sent {
         u.last = now();
         u.tries += u32::from(how == How::Alone);
         u.next = next_try(&e, u.tries, u.since, u.last);
+        u.error = format!("{e:#}");
     }) else {
         return Sent::No;
     };
@@ -670,6 +689,7 @@ mod tests {
             task: TaskSettings::default(),
             after: TaskSettings::default(),
             entry: HistoryEntry::new(EntryKind::Image, "shot.png"),
+            error: String::new(),
         }
     }
 

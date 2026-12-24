@@ -75,7 +75,7 @@ impl HistoryWindow {
                 actions = actions.child(act("edit", tr("Open in Editor"), Action::Edit, cx)).child(act("pin", tr("Pin to Screen"), Action::Pin, cx));
             }
             // Greyed out while "Disable Uploads" is on (a click says why).
-            let off = AppState::config(cx).upload.disabled;
+            let off = AppState::config(cx).upload.off();
             actions = actions.child(act("upload", tr("Upload Again"), Action::Reupload, cx).when(off, |b| b.opacity(0.4)));
         } else if crate::ui::archive_window::is_archived(id, cx) {
             actions = actions.child(act("archive", tr("Open from Archive"), Action::OpenFile, cx));
@@ -290,7 +290,7 @@ impl HistoryWindow {
             .child(thumbs)
             .when(n > 9, |d| d.child(div().text_xs().text_color(t.text_muted).child(trf!("and {count} more", count = n - 9))));
         let mut actions = div().flex().flex_col().gap_0p5().pt_1();
-        let uploads_off = AppState::config(cx).upload.disabled;
+        let uploads_off = AppState::config(cx).upload.off();
         for (k, it) in self.bulk_items().into_iter().enumerate() {
             match it {
                 None => actions = actions.child(div().h(px(1.0)).my_1().bg(t.border)),

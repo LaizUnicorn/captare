@@ -107,7 +107,7 @@ impl AfterCaptureView {
             }))));
         } else {
             side = side.child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(tr("Tasks for This Capture")));
-            let uploads_off = AppState::config(cx).upload.disabled;
+            let uploads_off = AppState::config(cx).upload.off();
             for task in AfterCaptureTask::all().iter().copied().filter(|x| selectable(*x)) {
                 // Greyed out while "Disable Uploads" is on: they wouldn't run.
                 if uploads_off && task.uploads() {
@@ -530,6 +530,18 @@ pub fn after_upload_window(result: UploadResult, file: Option<PathBuf>, file_nam
     match crate::ui::window::open(cx, opts, move |_, cx| cx.new(|_| AfterUploadView { result, image: None, file, file_name, is_image, copied: None, focus: None })) {
         // The preview is decoded in the background and appears when ready.
         Ok(h) => {
+            let after = crate::state::AppState::config(cx).upload.close_window_after;
+            if after > 0 {
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs(after.into())).await;
+                    // Not from under the user's hands: it goes once the pointer has left.
+                    while h.update(cx, |_, w, _| w.is_window_hovered()).unwrap_or(false) {
+                        cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                    }
+                    let _ = h.update(cx, |_, w, _| w.remove_window());
+                })
+                .detach();
+            }
             if let Some(p) = image {
                 cx.spawn(async move |cx| {
                     let thumb = cx

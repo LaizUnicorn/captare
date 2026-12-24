@@ -1384,6 +1384,7 @@ dependencies = [
  "flate2",
  "hex",
  "image",
+ "libc",
  "log",
  "lz4_flex",
  "lzma-rust2",

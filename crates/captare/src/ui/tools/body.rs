@@ -58,7 +58,7 @@ impl ToolView {
                             })
                             .child({
                                 let workflow = self.workflow.clone();
-                                icon_text_button("upl", "upload", tr("Upload"), ButtonKind::Normal, &t).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(move |_, _, cx| pipeline::upload_text(text2.clone(), workflow.clone(), cx))
+                                icon_text_button("upl", "upload", tr("Upload"), ButtonKind::Normal, &t).when(crate::state::AppState::config(cx).upload.off(), |b| b.opacity(0.4)).on_click(move |_, _, cx| pipeline::upload_text(text2.clone(), workflow.clone(), cx))
                             })
                             .child(icon_text_button("cp", "copy", tr("Copy"), ButtonKind::Primary, &t).on_click(move |_, _, cx| {
                                 let s = text.clone();
@@ -362,7 +362,7 @@ impl ToolView {
                                     })
                                     .detach();
                                 }))
-                                .child(button("upload", tr("Upload"), ButtonKind::Primary, &t).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(move |_, _, cx| pipeline::upload_files(vec![p3.clone()], None, cx))),
+                                .child(button("upload", tr("Upload"), ButtonKind::Primary, &t).when(crate::state::AppState::config(cx).upload.off(), |b| b.opacity(0.4)).on_click(move |_, _, cx| pipeline::upload_files(vec![p3.clone()], None, cx))),
                         )
                     })
                     .into_any_element()
@@ -382,7 +382,7 @@ impl ToolView {
                             .child(muted(self.s.status.clone(), &t))
                             .child(div().flex_1())
                             .child(icon_text_button("refresh", "last", tr("Refresh"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.refresh_clipboard(cx))))
-                            .child(icon_text_button("upc", "upload", tr("Upload"), ButtonKind::Primary, &t).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(cx.listener(|v, _, _, cx| match v.s.clipboard.clone() {
+                            .child(icon_text_button("upc", "upload", tr("Upload"), ButtonKind::Primary, &t).when(crate::state::AppState::config(cx).upload.off(), |b| b.opacity(0.4)).on_click(cx.listener(|v, _, _, cx| match v.s.clipboard.clone() {
                                 // What is shown, not what was copied since.
                                 Some(c) => pipeline::upload_content(Ok(c), v.workflow.clone(), cx),
                                 None => pipeline::upload_clipboard(v.workflow.clone(), cx),
@@ -581,36 +581,13 @@ impl ToolView {
                 });
             }
             Tool::DirectoryIndexer => {
-                use captare_tools::indexer::{IndexFormat, IndexOptions};
                 let dir = self.s.files[0].clone();
-                let format = [IndexFormat::Html, IndexFormat::Text, IndexFormat::Json, IndexFormat::Xml][self.o.index.format.min(3)];
                 let o = self.o.index.clone();
                 self.job(
                     cx,
                     move |cancel| {
                         Options::keep(|all| all.index = o.clone());
-                        let css = o.css.as_ref().filter(|_| format == IndexFormat::Html).map(|p| read_css(p)).transpose()?;
-                        let footer = o.footer.then(|| trf!("Made with Captare on {date}", date = chrono::Local::now().format("%Y-%m-%d %H:%M")));
-                        let how = IndexOptions {
-                            format,
-                            max_depth: o.depth,
-                            include_hidden: o.hidden,
-                            include_files: o.files,
-                            show_sizes: o.sizes,
-                            full_path: o.full_path,
-                            plain: o.plain,
-                            compact: o.compact,
-                            css,
-                            footer,
-                            cancel: Some(cancel),
-                            ..Default::default()
-                        };
-                        let s = captare_tools::indexer::index(&dir, &how)?;
-                        let out = captare_core::paths::runtime_dir().join("index");
-                        captare_core::fsutil::ensure_private_dir(&out)?;
-                        let name = format!("{}_index.{}", dir.file_name().unwrap_or_default().to_string_lossy(), format.extension());
-                        let p = captare_core::fsutil::write_unique(&out.join(captare_core::fsutil::sanitize_file_name(&name)), s.as_bytes())?;
-                        Ok((s, p))
+                        index_folder(&o, &dir, Some(cancel))
                     },
                     |v, (s, p), _| {
                         v.s.result = p.display().to_string();
@@ -950,6 +927,33 @@ fn text_strip(text: &str) -> Option<RgbaImage> {
 }
 
 /// A style sheet for the index, which goes into the page.
+/// The list of what is in `dir`, and the file it was written to (in the folder for
+/// temporary files).
+pub(crate) fn index_folder(o: &super::options::Index, dir: &Path, cancel: Option<Arc<AtomicBool>>) -> anyhow::Result<(String, PathBuf)> {
+    use captare_tools::indexer::{IndexFormat, IndexOptions};
+    let format = [IndexFormat::Html, IndexFormat::Text, IndexFormat::Json, IndexFormat::Xml][o.format.min(3)];
+    let how = IndexOptions {
+        format,
+        max_depth: o.depth,
+        include_hidden: o.hidden,
+        include_files: o.files,
+        show_sizes: o.sizes,
+        full_path: o.full_path,
+        plain: o.plain,
+        compact: o.compact,
+        css: o.css.as_ref().filter(|_| format == IndexFormat::Html).map(|p| read_css(p)).transpose()?,
+        footer: o.footer.then(|| trf!("Made with Captare on {date}", date = chrono::Local::now().format("%Y-%m-%d %H:%M"))),
+        cancel,
+        ..Default::default()
+    };
+    let s = captare_tools::indexer::index(dir, &how)?;
+    let out = captare_core::paths::runtime_dir().join("index");
+    captare_core::fsutil::ensure_private_dir(&out)?;
+    let name = format!("{}_index.{}", dir.file_name().unwrap_or_default().to_string_lossy(), format.extension());
+    let p = captare_core::fsutil::write_unique(&out.join(captare_core::fsutil::sanitize_file_name(&name)), s.as_bytes())?;
+    Ok((s, p))
+}
+
 fn read_css(p: &Path) -> anyhow::Result<String> {
     captare_tools::proc::require_file(p)?;
     anyhow::ensure!(std::fs::metadata(p)?.len() <= 1 << 20, tr("The style sheet is too large"));

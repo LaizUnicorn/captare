@@ -326,7 +326,7 @@ pub fn is_disabled(e: &anyhow::Error) -> bool {
 /// Refuse when "Disable Uploads" is on. Every upload, shortening and sharing goes
 /// through here, so nothing leaves even from a path the user interface missed.
 fn check_enabled(id: &str, ctx: &UploadContext) -> Result<()> {
-    if ctx.settings.disabled {
+    if ctx.settings.off() {
         log::info!("{id}: not sent, uploading is turned off");
         return Err(UploadsDisabled.into());
     }

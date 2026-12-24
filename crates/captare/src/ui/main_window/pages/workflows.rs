@@ -47,7 +47,7 @@ impl Group {
             | A::RestartRecording
             | A::AbortRecording => Group::ScreenRecord,
             A::UploadFile | A::UploadFolder | A::UploadClipboardWithViewer | A::StopUploads | A::UploadClipboard | A::UploadText | A::UploadUrl | A::DragDropUpload | A::ShortenUrl => Group::Upload,
-            A::OpenMainWindow | A::OpenHistory | A::OpenImageHistory | A::OpenScreenshotsFolder | A::OpenSettings | A::ActionsToolbar | A::ToggleHotkeys | A::RunWorkflow(_) | A::Exit => Group::Other,
+            A::OpenMainWindow | A::OpenHistory | A::OpenImageHistory | A::OpenScreenshotsFolder | A::OpenSettings | A::ActionsToolbar | A::ToggleTrayMenu | A::ToggleTheme | A::ActiveWindowBorderless | A::ActiveWindowOnTop | A::ToggleHotkeys | A::RunWorkflow(_) | A::Exit => Group::Other,
             _ => Group::Tools,
         }
     }
@@ -124,11 +124,15 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
         A::VideoConverter => "video",
         A::AnalyzeImage | A::InspectWindow => "search",
         A::RemoteStorageBrowser => "cloud",
-        A::BorderlessWindow => "window",
+        A::BorderlessWindow | A::ActiveWindowBorderless => "window",
         A::ImageThumbnailer | A::VideoThumbnailer => "grid",
         A::QrCode | A::QrCodeScanRegion | A::QrCodeScanScreen => "qr",
         A::HashChecker => "hash",
         A::MonitorTest => "test",
+        A::NetworkMonitor => "network",
+        A::ToggleTrayMenu => "more",
+        A::ToggleTheme => "palette",
+        A::ActiveWindowOnTop => "to-front",
         A::OpenMainWindow => "home",
         A::OpenHistory | A::OpenImageHistory => "history",
         A::OpenSettings => "settings",

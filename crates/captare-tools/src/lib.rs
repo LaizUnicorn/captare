@@ -13,6 +13,7 @@ pub mod indexer;
 pub mod monitor_test;
 pub mod ocr;
 pub mod ocr_windows;
+pub mod ping;
 pub mod playback;
 pub mod proc;
 pub mod qr;

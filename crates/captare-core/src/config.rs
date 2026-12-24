@@ -532,6 +532,13 @@ pub struct General {
     pub pause_hotkeys_in_fullscreen: bool,
     /// Less room between settings, menu entries and pages.
     pub compact: bool,
+    /// How many entries Recent Items in the tray menu has (0: no Recent Items).
+    pub recent_items: u32,
+    pub recent_oldest_first: bool,
+    /// A shortcut pressed again within this many milliseconds does nothing (0: it does).
+    pub hotkey_repeat_ms: u32,
+    /// The main window stays above other windows (Windows).
+    pub main_window_on_top: bool,
 }
 
 impl General {
@@ -658,6 +665,10 @@ impl Default for General {
             tray_progress: true,
             pause_hotkeys_in_fullscreen: false,
             compact: false,
+            recent_items: 10,
+            recent_oldest_first: false,
+            hotkey_repeat_ms: 0,
+            main_window_on_top: false,
             close_to_tray: true,
             check_updates: true,
             update_check_time: "00:00".into(),
@@ -1200,6 +1211,13 @@ pub struct OutputSettings {
     pub png_compression: PngCompression,
     pub thumbnail_width: u32,
     pub thumbnail_height: u32,
+    /// What a saved thumbnail's name has after the picture's.
+    pub thumbnail_suffix: String,
+    /// No thumbnail of a picture that is no bigger than one.
+    pub thumbnail_skip_small: bool,
+    /// Names say the time this many minutes from UTC (unset: the computer's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_utc_offset: Option<i32>,
     /// Keep auto-increment counter for `%i`.
     pub auto_increment: u64,
     pub strip_metadata: bool,
@@ -1226,6 +1244,9 @@ impl Default for OutputSettings {
             png_compression: PngCompression::Default,
             thumbnail_width: 256,
             thumbnail_height: 0,
+            thumbnail_suffix: "-thumbnail".into(),
+            thumbnail_skip_small: false,
+            name_utc_offset: None,
             auto_increment: 0,
             strip_metadata: true,
         }
@@ -1322,6 +1343,31 @@ pub struct HistorySettings {
     pub note_windows: bool,
     /// The History window opens with the last search.
     pub remember_search: bool,
+    /// What a click on an entry of the Home page does.
+    pub home_click: HomeClick,
+    /// Where the icon views of the Home page have the names.
+    pub home_names: HomeNames,
+}
+
+/// What a click on an entry of the Home page does (where it can't, it opens the preview).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeClick {
+    #[default]
+    Preview,
+    OpenFile,
+    OpenFolder,
+    OpenLink,
+    Edit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeNames {
+    #[default]
+    Below,
+    Above,
+    Hidden,
 }
 
 /// How the History preview draws a picture shrunk to fit the screen.
@@ -1352,6 +1398,8 @@ impl Default for HistorySettings {
             read_text: false,
             note_windows: true,
             remember_search: false,
+            home_click: HomeClick::default(),
+            home_names: HomeNames::default(),
         }
     }
 }
@@ -1551,6 +1599,31 @@ pub struct UploadSettings {
     pub confirm_file_size_mb: u32,
     /// Ask before Ctrl+V on Home uploads what is on the clipboard.
     pub confirm_paste: bool,
+    /// Uploading a link to a file from the clipboard downloads the file and uploads it.
+    pub clipboard_links_as_files: bool,
+    /// Uploading a link from the clipboard shares it with the sharing service.
+    pub clipboard_share_links: bool,
+    /// Uploading the path of a folder from the clipboard uploads a list of what is in it.
+    pub clipboard_index_folders: bool,
+    /// Uploaded files are named by the file name pattern (without `random_file_name`).
+    pub name_files_by_pattern: bool,
+    /// The type of uploaded text, `txt` when empty.
+    pub text_extension: String,
+    /// What goes around an uploaded text, with `%input` for the text; empty: nothing.
+    pub text_wrapper: String,
+    /// `<`, `>`, `&` and quotes of the text are written for HTML inside the wrapper.
+    pub text_wrapper_html: bool,
+    /// Empty the clipboard when an upload starts, so an old link isn't pasted by mistake.
+    pub clear_clipboard: bool,
+    /// Seconds after which the After Upload window closes by itself (0: it stays).
+    pub close_window_after: u32,
+}
+
+impl UploadSettings {
+    /// Whether nothing may be uploaded: turned off by the user or by the administrator.
+    pub fn off(&self) -> bool {
+        self.disabled || crate::policy::get().no_uploads
+    }
 }
 
 impl Default for UploadSettings {
@@ -1577,6 +1650,15 @@ impl Default for UploadSettings {
             confirm_file_count: 10,
             confirm_file_size_mb: 0,
             confirm_paste: true,
+            clipboard_links_as_files: false,
+            clipboard_share_links: false,
+            clipboard_index_folders: false,
+            name_files_by_pattern: false,
+            text_extension: "txt".into(),
+            text_wrapper: String::new(),
+            text_wrapper_html: false,
+            clear_clipboard: false,
+            close_window_after: 0,
         }
     }
 }
@@ -2042,6 +2124,7 @@ impl Config {
         match read_existing(path).map_err(|e| e.to_string())? {
             Some(bytes) => {
                 let c = Self::from_bytes(&bytes)?;
+                crate::naming::set_zone(c.output.name_utc_offset);
                 log::debug!(
                     "{} loaded ({} bytes): {} workflows, {} actions, {} watch folders, {} effect presets",
                     path.display(),
@@ -2112,6 +2195,7 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<()> {
+        crate::naming::set_zone(self.output.name_utc_offset);
         let dir = paths::config_dir();
         fsutil::ensure_private_dir(&dir)?;
         let s = toml::to_string_pretty(self).map_err(|e| Error::Config(e.to_string()))?;

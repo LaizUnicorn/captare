@@ -231,7 +231,7 @@ fn upload_rows(t: &Theme) -> Vec<gpui::Div> {
         .map(|u| {
             let id = u.id;
             let state = if u.stopping { tr("Stopping…").to_string() } else { u.percent.map(|p| format!("{p} %")).unwrap_or_default() };
-            div()
+            let line = div()
                 .flex()
                 .items_center()
                 .gap_1()
@@ -240,7 +240,8 @@ fn upload_rows(t: &Theme) -> Vec<gpui::Div> {
                 .child(icon_button("close", tr("Stop This Upload"), t).id(ElementId::Name(format!("stop-{id:?}").into())).size(px(20.0)).on_click(move |_, _, cx| {
                     crate::ui::progress::stop(id);
                     cx.refresh_windows();
-                }))
+                }));
+            div().flex().flex_col().child(line).when(!u.times.is_empty() && !u.stopping, |d| d.child(div().truncate().text_color(t.text_muted).child(u.times)))
         })
         .collect();
     if more > 0 {

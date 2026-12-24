@@ -126,6 +126,10 @@ pub fn to_command(a: &LegacyArgs) -> anyhow::Result<(Option<Command>, bool)> {
         files.extend(a.files.iter().cloned());
         return Ok((Some(Command::ImportUploaders { paths: abs(&files)? }), true));
     }
+    // A link on its own: the file behind it is uploaded.
+    if ["http://", "https://"].iter().any(|s| action.get(..s.len()).is_some_and(|a| a.eq_ignore_ascii_case(s))) {
+        return Ok((Some(Command::FromBrowser { ask: crate::browser::Ask::UploadLink(action.to_string()) }), true));
+    }
     let cmd = match action {
         "upload" => Command::UploadPaths { paths: abs(&a.files)?, workflow: a.workflow.clone() },
         "edit" => Command::EditImage { path: abs(&a.files)?.remove(0) },
@@ -145,6 +149,7 @@ pub fn to_command(a: &LegacyArgs) -> anyhow::Result<(Option<Command>, bool)> {
         "effects" => Command::ShowMain { page: Some(Page::Effects) },
         "quit" => Command::Run { action: HotkeyAction::Exit, workflow: None },
         id => match HotkeyAction::from_id(id) {
+            Some(action) if !a.files.is_empty() && crate::app::opens_files(&action) => Command::OpenWith { action, paths: abs(&a.files)? },
             Some(action) => Command::Run { action, workflow: a.workflow.clone() },
             None => bail!("unknown action `{id}` (see `captare --help`)"),
         },
@@ -177,8 +182,14 @@ mod tests {
     #[test]
     fn every_listed_name_dispatches() {
         for a in HotkeyAction::all() {
-            let (cmd, _) = to_command(&args(&a.id())).unwrap();
-            assert!(matches!(cmd, Some(Command::Run { action, .. }) if action == a), "{}", a.id());
+            let alone = LegacyArgs { files: vec![], ..args(&a.id()) };
+            assert!(matches!(to_command(&alone).unwrap().0, Some(Command::Run { action, .. }) if action == a), "{}", a.id());
+            // With a file, the tools for files open it.
+            match to_command(&args(&a.id())).unwrap().0 {
+                Some(Command::OpenWith { action, paths }) => assert!(action == a && crate::app::opens_files(&a) && paths.len() == 1, "{}", a.id()),
+                Some(Command::Run { action, .. }) => assert!(action == a && !crate::app::opens_files(&a), "{}", a.id()),
+                _ => panic!("{}", a.id()),
+            }
         }
         for p in PAGES {
             assert!(to_command(&args(p)).unwrap().0.is_some(), "{p}");

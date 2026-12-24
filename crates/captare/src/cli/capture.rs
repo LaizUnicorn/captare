@@ -41,7 +41,7 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     }
 
     let config = load_config()?;
-    let task = task_for(&config, cli.workflow.as_deref())?;
+    let mut task = task_for(&config, cli.workflow.as_deref())?;
     let config = config.with_task(&task);
     let cursor = o.cursor().unwrap_or(crate::pipeline::shows_cursor(&config, cli.workflow.as_deref()));
     let t = std::time::Instant::now();
@@ -63,6 +63,9 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     };
     let bytes = Arc::new(headless::encode_as(&image, &config, format)?);
     log::debug!("encoded as {}, {} bytes", format.extension(), bytes.len());
+    if window.is_some() {
+        task.named_for_window();
+    }
     let ctx = NameContext {
         window_title: window.as_ref().map(|w| w.title.clone()),
         process_name: window.as_ref().map(|w| w.app_id.clone()),

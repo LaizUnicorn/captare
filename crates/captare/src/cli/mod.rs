@@ -115,6 +115,10 @@ pub struct Cli {
     /// Start in the background without opening the main window.
     #[arg(long, short = 'b', global = true)]
     pub background: bool,
+    /// Keep settings, history and captures in this folder instead, apart from the usual ones:
+    /// a second Captare can run beside the first.
+    #[arg(long, global = true, value_name = "FOLDER")]
+    pub data_dir: Option<PathBuf>,
     /// Start a new instance even if one is running (it takes over the IPC socket).
     #[arg(long, hide = true, global = true)]
     pub replace: bool,

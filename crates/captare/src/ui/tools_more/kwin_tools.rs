@@ -71,6 +71,16 @@ const TOGGLE_SCRIPT: &str = r#"
 })();
 "#;
 
+/// The same for the window in front.
+const TOGGLE_ACTIVE_SCRIPT: &str = r#"
+(function () {
+  var what = @WHAT@, w = workspace.windowList ? workspace.activeWindow : workspace.activeClient;
+  if (!w || !w.normalWindow || w.pid === @PID@) return report(null);
+  if (what === "border") w.noBorder = !w.noBorder; else w.keepAbove = !w.keepAbove;
+  report(describe(w));
+})();
+"#;
+
 /// Brings the window of `@PID@` to the front, unless another program is full screen.
 #[cfg(target_os = "linux")]
 const ACTIVATE_SCRIPT: &str = r#"
@@ -272,6 +282,41 @@ fn open_windows(mode: WinMode, cx: &mut App) {
 fn own_frame(id: &str) -> Option<KwinWindow> {
     let (no_border, keep_above) = captare_capture::window_frame(id)?;
     Some(KwinWindow { id: id.to_string(), no_border, keep_above, ..Default::default() })
+}
+
+/// Switch the border (`"border"`) or staying above the others (`"above"`) of the window in
+/// front, for a hotkey; says what it did.
+pub fn toggle_active_window(what: &'static str, cx: &mut App) {
+    if !WIN && !is_kde() {
+        return crate::pipeline::notify_text(tr("Only on Windows and KDE Plasma"), "", cx);
+    }
+    let cap = AppState::get(cx).capturer.clone();
+    cx.spawn(async move |cx| {
+        let r = cx.background_spawn(async move { if WIN { toggle_front(what, &cap) } else { toggle_front_kwin(what) } }).await;
+        cx.update(|cx| match r {
+            Ok(Some(w)) => crate::pipeline::notify_text(changed(what, &w), "", cx),
+            Ok(None) => crate::pipeline::notify_text(tr("No window is in front"), "", cx),
+            Err(e) => crate::pipeline::error(tr("Cannot change the window"), &e, cx),
+        });
+    })
+    .detach();
+}
+
+fn toggle_front(what: &str, cap: &std::sync::Mutex<Option<captare_capture::Capturer>>) -> anyhow::Result<Option<KwinWindow>> {
+    let windows = match cap.lock().map_err(|_| anyhow::anyhow!("the screen capture is unavailable"))?.as_ref() {
+        Some(c) => c.windows()?,
+        None => return Ok(None),
+    };
+    let own = Some(std::process::id());
+    let Some(w) = windows.into_iter().find(|w| w.active && w.pid != own && !matches!(w.title.as_str(), "Taskbar" | "Program Manager")) else { return Ok(None) };
+    let k = own_frame(&w.id).unwrap_or_default();
+    if what == "border" { captare_capture::set_borderless(&w.id, !k.no_border, false)? } else { captare_capture::set_above(&w.id, !k.keep_above)? }
+    Ok(own_frame(&w.id))
+}
+
+fn toggle_front_kwin(what: &str) -> anyhow::Result<Option<KwinWindow>> {
+    let script = TOGGLE_ACTIVE_SCRIPT.replace("@WHAT@", &serde_json::to_string(what)?).replace("@PID@", &std::process::id().to_string());
+    Ok(serde_json::from_str(&dbus::run_script(&script)?)?)
 }
 
 fn changed(what: &str, w: &KwinWindow) -> String {

@@ -42,5 +42,6 @@ pub mod actions_toolbar;
 pub mod tray_menu;
 pub mod uploader_prompt;
 pub mod webcam;
+pub mod welcome;
 pub mod widgets;
 pub mod window;

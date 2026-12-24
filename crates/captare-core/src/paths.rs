@@ -21,13 +21,37 @@ pub fn is_test_copy() -> bool {
     test_home().is_some()
 }
 
+/// The folder beside the program that makes a copy portable: everything is kept in it.
+pub const PORTABLE: &str = "Captare Data";
+
+/// Where a portable copy keeps everything; `None` for an installed one.
+pub fn portable_dir() -> Option<&'static PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let program = crate::programs::appimage().or_else(|| crate::programs::current_exe().ok())?;
+        Some(program.parent()?.join(PORTABLE)).filter(|d| d.is_dir())
+    })
+    .as_ref()
+}
+
+/// The variable `--data-dir` sets, so the programs Captare starts use the folder too.
+pub const DATA_DIR_VAR: &str = "CAPTARE_DATA_DIR";
+
+/// The one folder that holds everything: a test copy's, the one asked for with
+/// `--data-dir`, or a portable copy's. `None`: the system's own places.
+fn one_folder() -> Option<PathBuf> {
+    test_home()
+        .or_else(|| std::env::var_os(DATA_DIR_VAR).map(PathBuf::from).filter(|d| d.is_absolute()))
+        .or_else(|| portable_dir().cloned())
+}
+
 fn project() -> Option<ProjectDirs> {
     ProjectDirs::from("io.github", "captare", "captare")
 }
 
 /// `$XDG_CONFIG_HOME/captare`
 pub fn config_dir() -> PathBuf {
-    if let Some(h) = test_home() {
+    if let Some(h) = one_folder() {
         return h.join("config");
     }
     project()
@@ -37,7 +61,7 @@ pub fn config_dir() -> PathBuf {
 
 /// `$XDG_DATA_HOME/captare` (history database, thumbnails)
 pub fn data_dir() -> PathBuf {
-    if let Some(h) = test_home() {
+    if let Some(h) = one_folder() {
         return h.join("data");
     }
     project()
@@ -47,7 +71,7 @@ pub fn data_dir() -> PathBuf {
 
 /// `$XDG_CACHE_HOME/captare` (temporary captures, thumbnails)
 pub fn cache_dir() -> PathBuf {
-    if let Some(h) = test_home() {
+    if let Some(h) = one_folder() {
         return h.join("cache");
     }
     project()
@@ -65,7 +89,14 @@ pub fn runtime_dir() -> PathBuf {
     }
     #[cfg(target_os = "linux")]
     if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") {
-        return PathBuf::from(d).join("captare");
+        // A USB stick can't hold sockets: a folder of its own here instead.
+        let name = one_folder().map_or_else(|| "captare".into(), |h| {
+            use std::hash::{Hash, Hasher};
+            let mut n = std::collections::hash_map::DefaultHasher::new();
+            h.hash(&mut n);
+            format!("captare-{:016x}", n.finish())
+        });
+        return PathBuf::from(d).join(name);
     }
     cache_dir().join("run")
 }
@@ -92,7 +123,7 @@ pub fn thumbnails_dir() -> PathBuf {
 
 /// Default directory screenshots are saved to: `~/Pictures/Captare`.
 pub fn default_screenshots_dir() -> PathBuf {
-    if let Some(h) = test_home() {
+    if let Some(h) = one_folder() {
         return h.join("screenshots");
     }
     UserDirs::new()
@@ -103,7 +134,7 @@ pub fn default_screenshots_dir() -> PathBuf {
 
 /// Default folder for backups: `~/Documents/Captare Backups`.
 pub fn default_backups_dir() -> PathBuf {
-    if let Some(h) = test_home() {
+    if let Some(h) = one_folder() {
         return h.join("backups");
     }
     UserDirs::new()
@@ -114,7 +145,7 @@ pub fn default_backups_dir() -> PathBuf {
 
 /// Default directory screen recordings are saved to: `~/Videos/Captare`.
 pub fn default_recordings_dir() -> PathBuf {
-    if let Some(h) = test_home() {
+    if let Some(h) = one_folder() {
         return h.join("recordings");
     }
     UserDirs::new()

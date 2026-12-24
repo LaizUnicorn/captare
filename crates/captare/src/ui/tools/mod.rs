@@ -21,6 +21,7 @@ use crate::ui::widgets::*;
 
 mod actions;
 mod body;
+pub(crate) use body::index_folder;
 mod color_picker;
 mod recognized;
 pub use recognized::open_recognized;
@@ -158,6 +159,14 @@ pub struct ToolView {
 
 pub fn open(tool: Tool, cx: &mut App) {
     open_with(tool, |_| {}, cx);
+}
+
+/// Open `tool` with `files` loaded.
+pub fn open_files(tool: Tool, mut files: Vec<PathBuf>, cx: &mut App) {
+    if !matches!(tool, Tool::Combiner | Tool::Thumbnailer) {
+        files.truncate(1);
+    }
+    open_with(tool, move |v| v.s.files = files, cx);
 }
 
 /// Open an upload tool for a workflow's hotkey: its uploads use that workflow.

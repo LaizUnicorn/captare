@@ -14,7 +14,7 @@
 //! Every token can be repeated, e.g. `%ra%ra%ra%ra`; random ones also as `%ra{4}`. A counter
 //! gets zeros in front: `%i{4}` is `0001`. A literal `%` is written `%%`.
 
-use chrono::{DateTime, Datelike, Local, Timelike};
+use chrono::{DateTime, Datelike, FixedOffset, Local, Timelike};
 use rand::Rng;
 
 /// Context values available to templates.
@@ -65,12 +65,33 @@ const EMOJI: &[&str] = &[
 ];
 
 /// Expand a template using the current local time.
+/// The time in names: minutes from UTC, or [`COMPUTER_TIME`].
+static ZONE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(COMPUTER_TIME);
+const COMPUTER_TIME: i32 = i32::MIN;
+
+/// Names say the time this many minutes from UTC (`None`: the computer's).
+pub(crate) fn set_zone(minutes: Option<i32>) {
+    ZONE.store(minutes.unwrap_or(COMPUTER_TIME), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `now` at `minutes` from UTC.
+fn at_zone(now: DateTime<Local>, minutes: i32) -> DateTime<FixedOffset> {
+    match minutes.checked_mul(60).and_then(FixedOffset::east_opt) {
+        Some(z) if minutes != COMPUTER_TIME => now.with_timezone(&z),
+        _ => now.fixed_offset(),
+    }
+}
+
 pub fn expand(template: &str, ctx: &NameContext) -> String {
-    expand_at(template, ctx, Local::now())
+    expand_zoned(template, ctx, at_zone(Local::now(), ZONE.load(std::sync::atomic::Ordering::Relaxed)))
 }
 
 /// Expand a template at a fixed time (testable).
 pub fn expand_at(template: &str, ctx: &NameContext, now: DateTime<Local>) -> String {
+    expand_zoned(template, ctx, now.fixed_offset())
+}
+
+fn expand_zoned(template: &str, ctx: &NameContext, now: DateTime<FixedOffset>) -> String {
     let mut out = String::with_capacity(template.len() + 16);
     let mut rng = rand::rng();
     let mut rest = template;
@@ -104,13 +125,21 @@ pub fn expand_at(template: &str, ctx: &NameContext, now: DateTime<Local>) -> Str
 }
 
 fn takes_arg(tok: &str) -> bool {
-    tok.starts_with("%i") || matches!(tok, "%rn" | "%ra" | "%rna" | "%rx" | "%rX" | "%remoji" | "%rf")
+    tok.starts_with("%i") || matches!(tok, "%rn" | "%ra" | "%rna" | "%rx" | "%rX" | "%remoji" | "%rf" | "%t")
 }
 
 /// `tok{arg}`: a counter with that many digits, or a random value that often.
-fn with_arg(tok: &str, arg: &str, ctx: &NameContext, now: &DateTime<Local>, rng: &mut impl Rng) -> String {
+fn with_arg(tok: &str, arg: &str, ctx: &NameContext, now: &DateTime<FixedOffset>, rng: &mut impl Rng) -> String {
     if tok == "%rf" {
         return if ctx.read_files { random_line(arg, rng) } else { String::new() };
+    }
+    // `%t{40}`: no more than 40 characters of the title.
+    if tok == "%t" {
+        let title = value(tok, ctx, now, rng);
+        return match arg.parse::<usize>() {
+            Ok(n) if n > 0 => title.chars().take(n).collect::<String>().trim_end().to_string(),
+            _ => title,
+        };
     }
     let mut numbers = arg.split(',').map(|n| n.trim().parse::<usize>().unwrap_or(0));
     let first = numbers.next().unwrap_or(0);
@@ -166,7 +195,7 @@ fn random_line(path: &str, rng: &mut impl Rng) -> String {
     if lines.is_empty() { String::new() } else { one_segment(pick(&lines, rng)).chars().take(120).collect() }
 }
 
-fn value(tok: &str, ctx: &NameContext, now: &DateTime<Local>, rng: &mut impl Rng) -> String {
+fn value(tok: &str, ctx: &NameContext, now: &DateTime<FixedOffset>, rng: &mut impl Rng) -> String {
     let one = |set: &[u8], rng: &mut dyn rand::RngCore| (set[rng.random_range(0..set.len())] as char).to_string();
     match tok {
         "%y" => format!("{:04}", now.year()),
@@ -362,6 +391,21 @@ mod tests {
         let none = NameContext::default();
         let n = file_name("%pn_%y-%mo", &none);
         assert!(n.starts_with("20") && !n.starts_with('_'), "{n}");
+    }
+
+    #[test]
+    fn names_can_say_the_time_elsewhere() {
+        let now = DateTime::parse_from_rfc3339("2026-12-31T23:30:00Z").unwrap().with_timezone(&Local);
+        let at = |m| expand_zoned("%y-%mo-%d %h-%mi", &NameContext::default(), at_zone(now, m));
+        assert_eq!((at(0), at(330), at(-120)), ("2026-12-31 23-30".into(), "2027-01-01 05-00".into(), "2026-12-31 21-30".into()));
+        // Not a time zone: the computer's.
+        assert_eq!(at(i32::MAX), at(COMPUTER_TIME));
+    }
+
+    #[test]
+    fn a_title_can_be_cut_short() {
+        let ctx = NameContext { window_title: Some("Größe of things".into()), ..Default::default() };
+        assert_eq!(["%t{5}", "%t{6}_x", "%t{99}", "%t{}", "%t"].map(|t| expand(t, &ctx)), ["Größe", "Größe_x", "Größe of things", "Größe of things", "Größe of things"]);
     }
 
     #[test]

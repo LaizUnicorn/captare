@@ -317,15 +317,36 @@ pub struct Row {
     pub what: String,
     /// `None`: not known yet.
     pub percent: Option<u8>,
+    /// Its speed, how long it has run and how long it still takes, as far as known.
+    pub times: String,
     /// Told to stop, but not over yet.
     pub stopping: bool,
 }
 
+/// "2.1 MB/s · 0:12 · About 20 s left"; nothing for the first moment.
+fn times(u: &Running, now: Instant) -> String {
+    let ran = now - u.begun;
+    if ran < FIRST_LOOK {
+        return String::new();
+    }
+    let mut out = Vec::new();
+    if u.done > 0 && u.done < u.total {
+        out.push(trf!("{size}/s", size = human_size((u.done as f64 / ran.as_secs_f64()) as u64)));
+    }
+    out.push(format!("{}:{:02}", ran.as_secs() / 60, ran.as_secs() % 60));
+    if u.total > 0 && u.done >= u.total {
+        out.push(tr("Waiting for the server").to_string());
+    }
+    out.extend(time_left(ran, u.done, u.total).and_then(left_text));
+    out.join(" · ")
+}
+
 pub fn uploads() -> Vec<Row> {
     let r = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
     r.iter()
         .filter(|u| u.host.is_some())
-        .map(|u| Row { id: UploadId(u.id), what: u.what.clone(), percent: (u.total > 0).then(|| (u.done.min(u.total) as f64 / u.total as f64 * 100.0) as u8), stopping: u.stop.load(Ordering::SeqCst) })
+        .map(|u| Row { id: UploadId(u.id), what: u.what.clone(), times: times(u, now), percent: (u.total > 0).then(|| (u.done.min(u.total) as f64 / u.total as f64 * 100.0) as u8), stopping: u.stop.load(Ordering::SeqCst) })
         .collect()
 }
 

@@ -191,6 +191,18 @@ fn when_open(cx: &mut App, f: impl FnOnce(isize) + 'static) {
     .detach();
 }
 
+/// Keep the main window above the others, or not, as the setting says.
+#[cfg(windows)]
+pub fn apply_on_top(cx: &mut App) {
+    let on = AppState::config(cx).general.main_window_on_top;
+    let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) else { return };
+    let hwnd = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten();
+    if let Some(hwnd) = hwnd {
+        // Later: Windows tells the window about it at once, which is still in use here.
+        cx.spawn(async move |_| captare_capture::set_topmost(hwnd, on)).detach();
+    }
+}
+
 pub fn show(page: Option<Page>, cx: &mut App) {
     if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
         let ok = h
@@ -325,6 +337,10 @@ pub fn show(page: Option<Page>, cx: &mut App) {
         Ok(h) => {
             AppState::get_mut(cx).main_window = Some(AnyWindowHandle::from(h));
             cx.set_global(MainHandle(Some(h)));
+            #[cfg(windows)]
+            if AppState::config(cx).general.main_window_on_top {
+                apply_on_top(cx);
+            }
             // Windows only lets the foreground app put a new window in front: started by
             // the installer, at login or from the tray, the window opened behind the
             // others and Captare seemed not to start. gpui's activate gets around that.

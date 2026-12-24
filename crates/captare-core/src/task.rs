@@ -118,6 +118,7 @@ pub enum HotkeyAction {
     HashChecker,
     DirectoryIndexer,
     MonitorTest,
+    NetworkMonitor,
     VideoTrimmer,
     ClipboardViewer,
     // ---- Application
@@ -130,6 +131,14 @@ pub enum HotkeyAction {
     OpenSettings,
     /// Show or close the bar of actions that stays on the screen.
     ActionsToolbar,
+    /// Open the tray icon's menu at the pointer, or close it.
+    ToggleTrayMenu,
+    /// Between the light and the dark theme.
+    ToggleTheme,
+    /// Take the border off the window in front, or put it back.
+    ActiveWindowBorderless,
+    /// Keep the window in front above the others, or stop that.
+    ActiveWindowOnTop,
     ToggleHotkeys,
     RunWorkflow(String),
     Exit,
@@ -293,6 +302,7 @@ impl HotkeyAction {
             HashChecker => "Hash Checker",
             DirectoryIndexer => "Directory Indexer",
             MonitorTest => "Monitor Test",
+            NetworkMonitor => "Network Monitor",
             ClipboardViewer => "Clipboard Viewer",
             VideoTrimmer => "Video Trimmer",
             OpenMainWindow => "Open Main Window",
@@ -301,6 +311,10 @@ impl HotkeyAction {
             OpenScreenshotsFolder => "Open Screenshots Folder",
             OpenSettings => "Open Settings",
             ActionsToolbar => "Actions Toolbar",
+            ToggleTrayMenu => "Toggle Tray Menu",
+            ToggleTheme => "Toggle Light/Dark Theme",
+            ActiveWindowBorderless => "Active Window: Borderless On/Off",
+            ActiveWindowOnTop => "Active Window: Keep Above On/Off",
             ToggleHotkeys => "Toggle Hotkeys",
             RunWorkflow(_) => "Workflow: {name}",
             Exit => "Quit Captare",
@@ -397,6 +411,7 @@ impl HotkeyAction {
             HashChecker,
             DirectoryIndexer,
             MonitorTest,
+            NetworkMonitor,
             VideoTrimmer,
             ClipboardViewer,
             OpenMainWindow,
@@ -404,6 +419,10 @@ impl HotkeyAction {
             OpenScreenshotsFolder,
             OpenSettings,
             ActionsToolbar,
+            ToggleTrayMenu,
+            ToggleTheme,
+            ActiveWindowBorderless,
+            ActiveWindowOnTop,
             ToggleHotkeys,
             Exit,
         ]
@@ -558,6 +577,18 @@ impl AfterUploadTask {
     }
 }
 
+impl TaskSettings {
+    /// Name files as captures of a window.
+    pub fn named_for_window(&mut self) {
+        if !self.window_filename_template.trim().is_empty() {
+            self.filename_template = self.window_filename_template.clone();
+        }
+        if !self.window_subfolder_template.trim().is_empty() {
+            self.subfolder_template = self.window_subfolder_template.clone();
+        }
+    }
+}
+
 /// Default capture file name: the captured program first, as in ShareX
 /// (`dolphin_2026-11-30_14-05-09`).
 pub const DEFAULT_FILENAME_TEMPLATE: &str = "%pn_%y-%mo-%d_%h-%mi-%s";
@@ -593,6 +624,21 @@ pub struct TaskSettings {
     /// Subfolder template (relative to the output directory), e.g. `"%y-%mo"`.
     pub subfolder_template: String,
     pub filename_template: String,
+    /// File name of window captures; empty: as the others.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub window_filename_template: String,
+    /// Their subfolder; empty: as the others.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub window_subfolder_template: String,
+    /// `AddImageEffects` picks one of the presets by chance.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub effects_random: bool,
+    /// Only for captures of an area, not of windows and screens.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub effects_region_only: bool,
+    /// Show the effects window first, to change or skip them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub effects_window: bool,
     /// What happens when a screenshot's name is taken in its folder.
     pub if_exists: IfExists,
     /// What is copied, opened and shown after an upload, and the link rules.
@@ -847,6 +893,11 @@ impl Default for TaskSettings {
             effects_preset: None,
             subfolder_template: "%y-%mo".into(),
             filename_template: DEFAULT_FILENAME_TEMPLATE.into(),
+            window_filename_template: String::new(),
+            window_subfolder_template: String::new(),
+            effects_random: false,
+            effects_region_only: false,
+            effects_window: false,
             if_exists: IfExists::KeepBoth,
             output: Default::default(),
             fallbacks: Default::default(),

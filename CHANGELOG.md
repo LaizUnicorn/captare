@@ -34,6 +34,23 @@ About page and, when there is an update, in the update window.
   wheel does nothing
 - Transparent Windows (Windows): a captured window keeps its see-through parts, round corners
   and shadow
+- A welcome window on the very first start: language, theme and starting with the desktop
+- Portable copy: Captare in a folder that holds its settings, history and captures, for a USB
+  stick. Made in Settings > General. `--data-dir FOLDER` starts a second Captare that keeps
+  everything in that folder
+- Task Settings: another file name for window captures; a random effect preset, effects only on
+  captures of an area, or the effects window first; what a thumbnail's name gets added, and no
+  thumbnails of small pictures
+- Uploads: the file behind a copied link, the type of uploaded text and what to put around it, an
+  emptied clipboard when an upload starts, and an After Upload window that closes by itself
+- Settings: how many recent items the tray menu has and in which order, ignoring a shortcut that
+  repeats, and a main window that stays on top (Windows). Toggle Light/Dark Theme can be a hotkey
+- Command line: `captare https://…` uploads the file behind a link, and `captare TOOL FILE` opens
+  a tool with a file, such as `captare image-resizer photo.png`
+- Network Monitor in Tools: how fast the internet answers as a graph, and a log of when it was
+  gone. It checks only while its window is open
+- Hotkeys to take the border off the window in front, to keep it above the others, and to open
+  the tray menu at the mouse
 - Mouse Highlighter, Borderless Window and Keep Above Others now work on Windows. The highlighter
   can run while recording only
 - By File Type, in Task Settings > Uploads: send some file types to another destination
@@ -85,6 +102,12 @@ About page and, when there is an update, in the update window.
   details, spacing, shadow and border in Video Thumbnailer; compression, transparency, background
   and file names in Image Converter; cropping, scale, quality and repeats in the GIF tools; an
   output folder in Image Splitter
+- Home: a click can open the file, its folder, its link or the editor; names can be above the pictures or hidden; pictures dropped on another one open the Image Combiner
+- History menus: Show Upload Error, Show Response, and Open and Copy for a saved thumbnail
+- Running uploads show their speed, how long they have run and how long they still take
+- Uploads: name files by the file name pattern; share copied links; upload a list of a copied folder path
+- File names in another time zone, and `%t{40}` for the first 40 characters of the window title
+- Administrators can turn off uploads or updates for everyone on a computer (`DisableUploads`, `DisableUpdates`)
 
 ### Improved
 
@@ -96,6 +119,7 @@ About page and, when there is an update, in the update window.
 
 ### Fixed
 
+- Chinese names show all their characters on Windows, also when Captare is in another language
 - After an update Captare's window opens in front of the others, also when you kept working
   while it was installed. It opened behind them. Only a full-screen program stays in front
 - Videos start playing at once in the previews. They showed a picture from their middle, jumped

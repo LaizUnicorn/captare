@@ -744,20 +744,69 @@ pub fn url_entry(long: &str, short: &captare_upload::ShortLink, shortener_name: 
 }
 
 /// A history entry for uploaded text.
-pub fn text_upload(text: String) -> (HistoryEntry, UploadData) {
+pub fn text_upload(text: String, u: &UploadSettings) -> (HistoryEntry, UploadData) {
     let entry = HistoryEntry::for_text(&text);
-    let data = UploadData::Text { text, name: format!("{}.txt", naming::expand("%y%mo%d_%h%mi%s", &NameContext::default())) };
+    (entry, UploadData::Text { text: wrapped(text, u), name: text_name(u) })
+}
+
+/// Names for uploaded files from the file name pattern, each with its file's own extension.
+/// None of them twice: a pattern without a counter gets " 2", " 3"…
+pub fn names_by_pattern(template: &str, files: &[String], counter: u64) -> Vec<String> {
+    let mut used = std::collections::HashSet::new();
+    files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let ctx = NameContext { auto_increment: counter + 1 + i as u64, read_files: true, ..NameContext::default() };
+            let base = naming::file_name(template, &ctx);
+            let ext = Path::new(f).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+            let mut name = format!("{base}{ext}");
+            let mut n = 2;
+            while !used.insert(name.to_lowercase()) {
+                name = format!("{base} {n}{ext}");
+                n += 1;
+            }
+            name
+        })
+        .collect()
+}
+
+/// Text uploaded as a file to the file destination (`upload.clipboard_text_as_file`).
+pub fn text_file_upload(text: String, u: &UploadSettings) -> (HistoryEntry, UploadData) {
+    let name = text_name(u);
+    let kept = captare_core::history::kept_text(&text);
+    let text = wrapped(text, u);
+    let mut entry = HistoryEntry::new(EntryKind::File, name.clone());
+    entry.size = Some(text.len() as u64);
+    entry.text = kept;
+    let mime = if matches!(text_extension(u).as_str(), "html" | "htm") { "text/html" } else { "text/plain" };
+    let data = UploadData::Bytes { data: std::sync::Arc::new(text.into_bytes()), name, mime: mime.into() };
     (entry, data)
 }
 
-/// Text uploaded as a `.txt` file to the file destination (`upload.clipboard_text_as_file`).
-pub fn text_file_upload(text: String) -> (HistoryEntry, UploadData) {
-    let name = format!("{}.txt", naming::expand("%y%mo%d_%h%mi%s", &NameContext::default()));
-    let mut entry = HistoryEntry::new(EntryKind::File, name.clone());
-    entry.size = Some(text.len() as u64);
-    entry.text = captare_core::history::kept_text(&text);
-    let data = UploadData::Bytes { data: std::sync::Arc::new(text.into_bytes()), name, mime: "text/plain".into() };
-    (entry, data)
+/// The type of uploaded text: what was typed, without a dot, if a file can have it.
+fn text_extension(u: &UploadSettings) -> String {
+    let e = u.text_extension.trim().trim_start_matches('.').to_lowercase();
+    if e.is_empty() || e.len() > 16 || !e.bytes().all(|b| b.is_ascii_alphanumeric()) { "txt".into() } else { e }
+}
+
+fn text_name(u: &UploadSettings) -> String {
+    format!("{}.{}", naming::expand("%y%mo%d_%h%mi%s", &NameContext::default()), text_extension(u))
+}
+
+/// `text` inside the user's wrapper. A wrapper without a place for the text is left out:
+/// the text would be lost.
+fn wrapped(text: String, u: &UploadSettings) -> String {
+    const INPUT: &str = "%input";
+    if !u.text_wrapper.contains(INPUT) {
+        return text;
+    }
+    let text = if u.text_wrapper_html {
+        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
+    } else {
+        text
+    };
+    u.text_wrapper.replace(INPUT, &text)
 }
 
 /// Copy an upload's links into its history entry.
@@ -834,6 +883,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn text_goes_into_its_wrapper() {
+        let mut u = UploadSettings::default();
+        assert_eq!(wrapped("a < b".into(), &u), "a < b");
+        u.text_wrapper = "<pre>%input</pre>".into();
+        assert_eq!(wrapped("a < b".into(), &u), "<pre>a < b</pre>");
+        u.text_wrapper_html = true;
+        assert_eq!(wrapped("a < \"b\" %input".into(), &u), "<pre>a &lt; &quot;b&quot; %input</pre>");
+        // Without a place for it the text isn't lost.
+        u.text_wrapper = "<pre></pre>".into();
+        assert_eq!(wrapped("a".into(), &u), "a");
+        for (typed, used) in [("", "txt"), (".MD", "md"), ("../x", "txt"), ("html", "html")] {
+            u.text_extension = typed.into();
+            assert_eq!(text_extension(&u), used);
+        }
+    }
+
+    #[test]
     fn a_file_on_the_destination_is_never_replaced_unasked() {
         use captare_upload::mock::{Env, Reply, serve};
         let (base, rx) = serve(2, |r| match r.method.as_str() {
@@ -891,6 +957,13 @@ mod tests {
 
     /// A name typed for one upload turns random names off for it alone, keeping the
     /// workflow's other upload settings.
+    #[test]
+    fn a_pattern_names_uploaded_files_without_repeats() {
+        let files = ["Holiday.JPG", "b.jpg", "notes", "c.png"].map(String::from);
+        assert_eq!(names_by_pattern("shot-%i{3}", &files, 7), ["shot-008.JPG", "shot-009.jpg", "shot-010", "shot-011.png"]);
+        assert_eq!(names_by_pattern("shot", &files, 7), ["shot.JPG", "shot 2.jpg", "shot", "shot.png"]);
+    }
+
     #[test]
     fn a_typed_name_turns_random_names_off() {
         let global = UploadSettings { random_file_name: true, clipboard_text_as_file: true, ..Default::default() };

@@ -185,7 +185,7 @@ impl ToolView {
                                 .child(web("ocr-search", "search", tr("Search"), tr("Opens your browser and searches for the text with Google"), format!("https://www.google.com/search?q={q}")))
                                 .child(
                                     icon_text_button("ocr-upload", "upload", tr("Upload"), ButtonKind::Normal, t)
-                                        .when(AppState::config(cx).upload.disabled, |b| b.opacity(0.4))
+                                        .when(AppState::config(cx).upload.off(), |b| b.opacity(0.4))
                                         .on_click(move |_, _, cx| pipeline::upload_text(up.clone(), workflow.clone(), cx)),
                                 )
                                 .child(icon_text_button("ocr-copy", "copy", tr("Copy"), ButtonKind::Primary, t).on_click(move |_, _, cx| {

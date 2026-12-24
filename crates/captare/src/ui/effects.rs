@@ -1004,6 +1004,19 @@ fn open_window(image: Option<(RgbaImage, String)>, apply_to_image: bool, preset:
     open_window_with(image, apply_to_image, preset, None, cx)
 }
 
+/// Show `preset` on a capture before it goes on; an error when the window was closed.
+pub fn ask(image: RgbaImage, preset: EffectPreset, cx: &mut App) -> futures::channel::oneshot::Receiver<RgbaImage> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let tx = std::cell::Cell::new(Some(tx));
+    let done: ApplyFn = std::rc::Rc::new(move |img, _| {
+        if let Some(tx) = tx.take() {
+            let _ = tx.send(img);
+        }
+    });
+    open_window_with(Some((image, tr("Capture").into())), true, preset, Some(done), cx);
+    rx
+}
+
 /// The effect browser on an image held elsewhere (the editor): the catalogue, settings
 /// and live preview of a preset; "Apply" gives the result to `on_apply`.
 pub fn open_on_image(image: RgbaImage, label: String, on_apply: ApplyFn, cx: &mut App) {

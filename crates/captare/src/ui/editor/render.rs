@@ -97,7 +97,7 @@ impl Editor {
             .child(icon_button("copy", tr("Copy Image (Ctrl+Shift+C)"), theme).on_click(cx.listener(|e, _, _, cx| e.action_copy(cx))))
             .child(icon_button("pin", tr("Pin to Screen (Ctrl+Shift+P)"), theme).on_click(cx.listener(|e, _, w, cx| e.action_pin(w, cx))))
             .child(icon_button("file", tr("Print (Ctrl+P)"), theme).on_click(cx.listener(|e, _, _, cx| e.action_print(cx))))
-            .child(icon_button("upload", tr("Upload (Ctrl+U)"), theme).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(cx.listener(|e, _, w, cx| e.action_upload(w, cx))))
+            .child(icon_button("upload", tr("Upload (Ctrl+U)"), theme).when(crate::state::AppState::config(cx).upload.off(), |b| b.opacity(0.4)).on_click(cx.listener(|e, _, w, cx| e.action_upload(w, cx))))
             .child(icon_button("save", tr("Save As… (Ctrl+Shift+S)"), theme).on_click(cx.listener(|e, _, w, cx| e.action_save_as(w, cx))))
             .child(div().w(px(8.0)))
             .child(

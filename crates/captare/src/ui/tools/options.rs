@@ -14,6 +14,7 @@ pub(crate) struct Options {
     pub index: Index,
     pub convert: Convert,
     pub gif: Gif,
+    pub network: Network,
 }
 
 /// Image Combiner.
@@ -155,6 +156,24 @@ pub(crate) struct Gif {
     pub forever: bool,
     pub plays: u32,
     pub quality: GifQuality,
+}
+
+/// Network Monitor.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Network {
+    /// 0: all of them; 1 Cloudflare, 2 Google, 3 Quad9.
+    pub server: u8,
+    /// Seconds between checks.
+    pub every: u64,
+    /// What the graph shows; 0: everything since the window opened.
+    pub minutes: u64,
+}
+
+impl Default for Network {
+    fn default() -> Self {
+        Network { server: 0, every: 2, minutes: 5 }
+    }
 }
 
 impl Default for Combine {

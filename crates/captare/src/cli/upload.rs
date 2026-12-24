@@ -115,14 +115,20 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
     let named_ups = Uploads { settings: &typed, ..ups };
     let mut results = Vec::new();
     log::info!("{} file(s) to upload{}", files.len(), opts.destination.as_ref().map(|d| format!(" to {d}")).unwrap_or_default());
-    for (input, f, removed) in files {
+    // Named by the pattern like in the app; the counter is the app's, so it isn't moved on here.
+    let u = &env.config.upload;
+    let by_pattern = (u.name_files_by_pattern && !u.random_file_name && !opts.text).then(|| {
+        let own: Vec<String> = files.iter().map(|(_, f, _)| f.original.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+        headless::names_by_pattern(&env.task.filename_template, &own, env.config.output.auto_increment)
+    });
+    for (i, (input, f, removed)) in files.iter().enumerate() {
         let mut res = Uploaded { input: input.clone(), metadata_removed: *removed, ..Uploaded::default() };
         let r = (|| -> anyhow::Result<()> {
             let named = input == "-" && opts.stdin_named;
             let ups = if named { &named_ups } else { &ups };
             let (kind, mut entry, data) = if opts.text {
                 let text = read_text(&f.path)?;
-                let (entry, mut data) = headless::text_upload(text);
+                let (entry, mut data) = headless::text_upload(text, &env.config.upload);
                 // The text goes up under the name --name gave it, not a time stamp.
                 if named
                     && let (UploadData::Text { name, .. }, Some(n)) = (&mut data, f.original.file_name())
@@ -132,7 +138,11 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
                 (DataKind::Text, entry, data)
             } else {
                 let plan = headless::plan_file(&f.path, &f.original)?;
-                (plan.kind, plan.entry, plan.data)
+                let data = match &by_pattern {
+                    Some(names) if input != "-" => plan.data.renamed(names[i].clone()),
+                    _ => plan.data,
+                };
+                (plan.kind, plan.entry, data)
             };
             // Standard input was saved to a temporary file that is gone after the upload:
             // history keeps its name only, not a path that leads nowhere.

@@ -237,6 +237,7 @@ pub fn names(name: &str) -> &'static [&'static str] {
         "plus" => &["list-add"],
         "minus" => &["list-remove"],
         "search" => &["edit-find", "search"],
+        "network" => &["network-wired", "utilities-system-monitor"],
         "info" => &["help-about", "dialog-information"],
         "open" => &["document-open-remote", "internet-services", "go-next"],
         "chevron-up" => &["arrow-up", "go-up"],
