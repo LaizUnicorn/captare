@@ -638,7 +638,7 @@ impl<R: Read + Seek> Mp4Reader<R> {
         if start != i64::MAX && end != i64::MIN && end >= start {
             dur = dur.max(end.saturating_sub(start));
         }
-        self.duration = (dur > 0).then(|| dur as f64 / AV_TIME_BASE as f64);
+        self.duration = (dur > 0).then_some(dur as f64 / AV_TIME_BASE as f64);
     }
 
     /// The next packet (`mov_find_next_sample`: by file position within a second of dts,

@@ -2687,7 +2687,7 @@ fn avi_sound(f: &mut BufReader<File>) -> Result<Option<(u16, u8, f64, Option<Avi
                 n = n.saturating_add(1);
                 let (scale, rate, count) = (le(data, 20).unwrap_or(0), le(data, 24).unwrap_or(0), le(data, 32).unwrap_or(0));
                 tick = if rate > 0 && le(data, 44) == Some(0) { scale as f64 / rate as f64 } else { 0.0 };
-                sound = data.starts_with(b"auds").then(|| if rate > 0 { count as f64 * scale as f64 / rate as f64 } else { 0.0 });
+                sound = data.starts_with(b"auds").then_some(if rate > 0 { count as f64 * scale as f64 / rate as f64 } else { 0.0 });
             }
             b"strf" => {
                 if let Some(secs) = sound {
