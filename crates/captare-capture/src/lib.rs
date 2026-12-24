@@ -583,9 +583,13 @@ impl Capturer {
         let w = named(&list, text).ok_or_else(|| anyhow::anyhow!("no open window has \"{}\" in its title", text.trim()))?;
         #[cfg(windows)]
         {
-            if win::activate_window(&w.id) {
-                // It has to be drawn in front first.
-                std::thread::sleep(std::time::Duration::from_millis(250));
+            if !win::activate_window(&w.id) {
+                anyhow::bail!("could not bring the window \"{}\" to the front", w.title);
+            }
+            // It has to be drawn in front first.
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if !win::is_foreground_window(&w.id) {
+                anyhow::bail!("the window \"{}\" did not come to the front", w.title);
             }
             self.capture_active_window(cursor, decorations)
         }
@@ -616,6 +620,18 @@ impl Capturer {
     /// Pointer position in global logical coordinates.
     pub fn cursor_position(&self) -> Option<(i32, i32)> {
         self.inner.cursor_position()
+    }
+
+    /// Pointer position in physical pixels (Windows); falls back to [`Self::cursor_position`] elsewhere.
+    pub fn cursor_position_physical(&self) -> Option<(i32, i32)> {
+        #[cfg(windows)]
+        {
+            win::cursor_physical()
+        }
+        #[cfg(not(windows))]
+        {
+            self.inner.cursor_position()
+        }
     }
 
     /// Whether [`Capturer::cursor_layer`] can work here.

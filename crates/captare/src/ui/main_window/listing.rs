@@ -96,11 +96,13 @@ impl MainWindow {
     /// Read the entries around the rows on screen (`range`) that aren't loaded, off the UI
     /// thread, and let go of those far away.
     pub(super) fn load_around(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
-        let near = around(&range, self.history.len());
+        let len = self.history.len();
+        let range = range.start.min(len)..range.end.min(len);
+        let near = around(&range, len);
         self.history.drawn = range.clone();
         // Before the end of what is loaded is reached, not at every row.
         let half = near.start.midpoint(range.start)..range.end.midpoint(near.end).min(near.end);
-        if self.history.reading || self.history.ids[half].iter().all(|id| self.history.asked.contains(id)) {
+        if len == 0 || self.history.reading || self.history.ids[half].iter().all(|id| self.history.asked.contains(id)) {
             return;
         }
         let missing: Vec<i64> = self.history.ids[near].iter().copied().filter(|id| !self.history.asked.contains(id)).collect();

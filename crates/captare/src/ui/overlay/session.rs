@@ -247,6 +247,9 @@ impl Session {
     }
 
     pub(super) fn on_down(&mut self, p: (f32, f32), button: MouseButton, modifiers: gpui::Modifiers, click_count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
         self.cursor = p;
         if self.emoji_at.take().is_some() {
             cx.notify();
@@ -331,6 +334,9 @@ impl Session {
     }
 
     pub(super) fn on_move(&mut self, p: (f32, f32), modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
         let before = std::mem::replace(&mut self.cursor, p);
         self.follow_edges();
         self.toolbar_follow(p);
@@ -486,6 +492,9 @@ impl Session {
     }
 
     pub(super) fn on_up(&mut self, p: (f32, f32), cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
         self.cursor = p;
         if self.toolbar_grab.take().is_some() {
             cx.notify();
@@ -534,6 +543,9 @@ impl Session {
     }
 
     pub(super) fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
         self.settle_pointer(cx);
         let k = ev.keystroke.key.as_str();
         let m = &ev.keystroke.modifiers;
@@ -633,6 +645,9 @@ impl Session {
     }
 
     pub(super) fn on_scroll(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
         let dy: f32 = ev.delta.pixel_delta(px(20.0)).y.into();
         if self.mode == OverlayMode::Ruler && (ev.modifiers.control || ev.modifiers.platform) && dy != 0.0 {
             self.tolerance = if dy > 0.0 { self.tolerance.saturating_add(4) } else { self.tolerance.saturating_sub(4) };

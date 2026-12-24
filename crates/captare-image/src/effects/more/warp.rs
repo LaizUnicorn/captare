@@ -345,22 +345,25 @@ pub(super) fn apply(s: &Src, id: &str, p: &P) -> Option<RgbaImage> {
                 .map(|(c, light, side)| (c.iter().map(|i| q[*i].2).sum::<f32>(), inverse(square_to(c.map(at))), *light, *side))
                 .collect();
             order.sort_by(|a, b| b.0.total_cmp(&a.0));
-            // Each side is the picture's nearest edge, stretched over it.
-            let strips: Vec<RgbaImage> = (0..5)
-                .map(|side| {
-                    s.warp(|x, y| match side {
+            // Each visible side is the picture's nearest edge, stretched over it.
+            let mut strips: [Option<RgbaImage>; 5] = [None, None, None, None, None];
+            for &(_, _, _, side) in &order {
+                if side > 0 && strips[side].is_none() {
+                    strips[side] = Some(s.warp(|x, y| match side {
                         1 => (x, 0.0),
                         2 => (x, s.h - 1.0),
                         3 => (0.0, y),
-                        4 => (s.w - 1.0, y),
-                        _ => (x, y),
-                    })
-                })
-                .collect();
+                        _ => (s.w - 1.0, y),
+                    }));
+                }
+            }
             paint(size.0, size.1, |x, y| {
                 let mut out = [0.0; 4];
                 for (_, back, light, side) in &order {
-                    let c = on_quad(&Src::new(&strips[*side]), back, x, y);
+                    let c = match &strips[*side] {
+                        Some(img) => on_quad(&Src::new(img), back, x, y),
+                        None => on_quad(s, back, x, y),
+                    };
                     out = lay(out, times([c[0], c[1], c[2]], *light), c[3]);
                 }
                 out

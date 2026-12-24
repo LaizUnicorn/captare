@@ -3,6 +3,49 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.35 - 2026-12-24
+
+### Added
+
+- Analyze Image has its own entries for OpenAI, Anthropic, Google DeepMind, Microsoft, NVIDIA, Meta,
+  Amazon Web Services, xAI, Mistral AI and DeepSeek, each with the models that can read pictures.
+  Captare loads a provider's current list with your key, so new models appear on their own
+- Every provider keeps its own API key, address and model. Amazon Web Services works with a Bedrock
+  API key or with an access key
+- Ollama, LM Studio and your own providers (Add Custom Provider), on this computer, in your network
+  or on the internet. Local ones need no key
+- What you set up before stays as it is, under OpenAI-compatible or Anthropic
+
+### Improved
+
+- Analyze Image says what is wrong when a provider refuses: the key, the model, too many requests,
+  no credit left, or a model that can't read pictures
+- Models that think before they answer get extra room for it (`ai.thinking_tokens`), so they no
+  longer run out before the description
+
+### Fixed
+
+- Full codebase audit fixes across uploads, settings, capture/recording, history, tools, codecs,
+  media helper, and UI stability
+- Security hardening: public-host checks on tool downloads, `Disable Uploads` enforced in Analyze
+  Image (including model list fetch), browser data URLs, Share With, and immediate refusal without
+  retries when uploads are turned off; stricter validation for S3 buckets, Bitly segments,
+  Imgur album links, and non-finite TOML floats
+- Fixed a heap buffer overflow in the libde265 AVX2 shim, overflow/EOS handling in SVT-AV1,
+  buffer alignment and bounds checks in libwebp/x264/x265, Opus error rollback timing, and
+  defensive bounds/null guards in `captare-media` (including MKV SimpleTag nesting DoS and
+  LosslessReader allocation cap)
+- Fixed Windows tray menu double-scaling at 125%+ DPI, mouse button swap handling, HDR frame
+  release on errors, maximized window border checks, lock-free webcam polling, history NOCASE
+  lookups and orphaned hash cleanup, duplicate history delete rows, and UI-thread stalls when
+  renaming history items or forgetting archives
+- Fixed clearing optional settings and `output.second_dir`/sound file paths via `captare config`,
+  live draft handling in Custom Uploaders, and stale async result guards across tools
+- Fixed 8 bugs in Analyze Image AI providers: host normalization, Azure Claude endpoint rewriting,
+  Microsoft Chat-to-Responses fallback error reporting, filtering thinking/reasoning blocks from
+  Chat Completions arrays, local model probing and strict JSON checks, cache key scoping by API
+  format, mutex-guarded model cache writes, and preserving legacy keys when a provider has its own
+
 ## 0.1.34 - 2026-12-24
 
 ### Added

@@ -533,12 +533,14 @@ impl ExtraView {
     /// The picture as the settings are now: the preview's when that is ready, else it is
     /// made by calling this.
     pub(super) fn finished(&self) -> Option<Box<dyn FnOnce() -> Arc<RgbaImage> + Send>> {
+        if self.tool == ExtraTool::ImageBeautifier && self.source.is_some() {
+            let bt = self.bt.clone();
+            std::thread::spawn(move || bt.save());
+        }
         if let Some(img) = self.result.clone() {
             return Some(Box::new(move || img));
         }
         let (src, effects) = (self.source.clone()?, self.beautify_effects());
-        // What was used is what it opens with next time.
-        self.bt.save();
         Some(Box::new(move || Arc::new(captare_image::effects::apply((*src).clone(), &effects))))
     }
 

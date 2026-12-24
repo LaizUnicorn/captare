@@ -200,7 +200,7 @@ impl MfAudioDecoder {
                 let mb = sample.ConvertToContiguousBuffer()?;
                 let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
                 mb.Lock(&mut p, None, Some(&mut len))?;
-                let bytes = std::slice::from_raw_parts(p, len as usize);
+                let bytes = if p.is_null() || len == 0 { &[] } else { std::slice::from_raw_parts(p, len as usize) };
                 if !bytes.is_empty() {
                     out.resize(out.len() + std::mem::take(&mut self.delay), 0.0);
                 }

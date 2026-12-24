@@ -791,13 +791,23 @@ impl ArchiveWindow {
     }
 
     fn forget(&mut self, archive: PathBuf, cx: &mut Context<Self>) {
-        if let Ok(h) = AppState::get(cx).history.lock()
-            && let Err(e) = h.forget_archive(&archive)
-        {
-            crate::trail::error("cannot take the archive off the list", &e);
-            self.notice = Some((format!("{e:#}"), true));
-        }
-        self.reload(cx);
+        let hist = AppState::get(cx).history.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.forget_archive(&archive)?;
+                    anyhow::Ok(())
+                })
+                .await;
+            let _ = this.update(cx, |aw, cx| {
+                if let Err(e) = res {
+                    crate::trail::error("cannot take the archive off the list", &e);
+                    aw.notice = Some((format!("{e:#}"), true));
+                }
+                aw.reload(cx);
+            });
+        })
+        .detach();
     }
 
     fn menu_items(&self, key: &MenuKey, cx: &mut Context<Self>) -> Vec<MenuItem> {

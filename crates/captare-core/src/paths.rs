@@ -41,7 +41,18 @@ pub const DATA_DIR_VAR: &str = "CAPTARE_DATA_DIR";
 /// `--data-dir`, or a portable copy's. `None`: the system's own places.
 fn one_folder() -> Option<PathBuf> {
     test_home()
-        .or_else(|| std::env::var_os(DATA_DIR_VAR).map(PathBuf::from).filter(|d| d.is_absolute()))
+        .or_else(|| {
+            let d = std::env::var_os(DATA_DIR_VAR).map(PathBuf::from)?;
+            if d.is_absolute() {
+                Some(d)
+            } else {
+                static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    log::warn!("ignoring relative {DATA_DIR_VAR} ({})", d.display());
+                }
+                None
+            }
+        })
         .or_else(|| portable_dir().cloned())
 }
 

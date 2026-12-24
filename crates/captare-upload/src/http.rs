@@ -99,6 +99,34 @@ pub fn guard_test_host(host: &str) -> Result<()> {
     Ok(())
 }
 
+/// Refuse loopback, private, link-local, unspecified and multicast addresses (and DNS
+/// names that resolve to them, unless a proxy is configured so hostnames don't leak).
+pub fn check_public(url: &Url, has_proxy: bool) -> Result<()> {
+    if is_local_host(url) {
+        bail!("refusing to download from a local or private address");
+    }
+    if has_proxy {
+        return Ok(());
+    }
+    let Some(host) = url.host_str() else { bail!("URL has no host") };
+    let port = url.port_or_known_default().unwrap_or(80);
+    if let Ok(addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)) {
+        for addr in addrs {
+            let is_local = match addr.ip() {
+                std::net::IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast(),
+                std::net::IpAddr::V6(a) => {
+                    let s0 = a.segments()[0];
+                    a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
+                }
+            };
+            if is_local {
+                bail!("refusing to download from a local or private address");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Validate and parse a URL for outgoing requests.
 pub fn validate_url(raw: &str, allow_insecure: bool) -> Result<Url> {
     let url = check_url(raw, allow_insecure)?;

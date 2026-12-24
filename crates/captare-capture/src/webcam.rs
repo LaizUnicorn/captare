@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 
-use crate::record::{end_child_with_us, media, no_window, run_logged};
+use crate::record::{end_child_with_us, media, no_window};
 
 /// Until the settings are read nothing may use a camera.
 static STATE: Mutex<State> = Mutex::new(State { blocked: true, running: Vec::new() });
@@ -57,17 +57,48 @@ const BLOCKED: &str = "the webcam is blocked in Captare's settings";
 
 /// The cameras there are now.
 pub fn list() -> Result<Vec<Camera>> {
-    if blocked() {
-        bail!(BLOCKED);
-    }
     let mut c = Command::new(media()?);
     c.arg("cameras").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     no_window(&mut c);
-    let out = run_logged(&mut c)?;
-    if !out.status.success() {
-        bail!("{}", said(&out.stderr));
+    // Held while starting so `set_blocked(true)` cancels an in-flight enumeration too.
+    let mut s = state();
+    if s.blocked {
+        bail!(BLOCKED);
     }
-    Ok(String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split_once('\t')).map(|(id, name)| Camera { id: id.into(), name: name.into() }).collect())
+    let mut child = c.spawn().context("starting captare-media")?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let child = Arc::new(Mutex::new(child));
+    s.running.push(child.clone());
+    drop(s);
+    let read_all = |r: Option<Box<dyn Read + Send>>| {
+        r.map(|mut r| {
+            std::thread::spawn(move || {
+                let mut b = Vec::new();
+                let _ = r.by_ref().take(1 << 20).read_to_end(&mut b);
+                b
+            })
+        })
+    };
+    let out_t = read_all(stdout.map(|s| Box::new(s) as Box<dyn Read + Send>));
+    let err_t = read_all(stderr.map(|s| Box::new(s) as Box<dyn Read + Send>));
+    let status = loop {
+        match child.lock().unwrap_or_else(|e| e.into_inner()).try_wait() {
+            Ok(Some(st)) => break Ok(st),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(15)),
+            Err(e) => break Err(e),
+        }
+    };
+    state().running.retain(|p| !Arc::ptr_eq(p, &child));
+    let out = out_t.and_then(|t| t.join().ok()).unwrap_or_default();
+    let err = err_t.and_then(|t| t.join().ok()).unwrap_or_default();
+    if blocked() {
+        bail!(BLOCKED);
+    }
+    let status = status.context("waiting for captare-media")?;
+    if !status.success() {
+        bail!("{}", said(&err));
+    }
+    Ok(String::from_utf8_lossy(&out).lines().filter_map(|l| l.split_once('\t')).map(|(id, name)| Camera { id: id.into(), name: name.into() }).collect())
 }
 
 /// The last thing the helper said.

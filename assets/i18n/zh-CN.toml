@@ -7943,12 +7943,6 @@
 "Remove Key" = "移除密钥"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key." = "隐私：点击“分析”时，图像和提示词会发送到配置的提供商。在此之前不会发送任何内容，没有 API 密钥时也不会发送任何内容。"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key." = "隐私：点击“分析”时，图像和提示词会发送到 {host}。在此之前不会发送任何内容，没有 API 密钥时也不会发送任何内容。"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Prompt" = "提示词"
 
 # crates/captare/src/ui/tools_remote/browser.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -10920,3 +10914,90 @@
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "例如 https://polr.example.com"
+
+# Analyze Image: AI providers
+"API key (only if your server asks for one)" = "API 密钥（仅在服务器要求时填写）"
+
+"AWS Region" = "AWS 区域"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Access Key" = "访问密钥"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Add Custom Provider" = "添加自定义提供商"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Built-in list of the models that can read pictures. With an API key, Captare loads the current one." = "能读取图片的模型的内置列表。有 API 密钥时，Captare 会加载最新列表。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Cannot load the models: {error}" = "无法加载模型：{error}"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model in the settings below first (nothing has been sent)" = "请先在下方设置中选择模型（尚未发送任何内容）"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model or type its name" = "选择模型或输入其名称"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Custom Provider" = "自定义提供商"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Load the List Again" = "重新加载列表"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Loading the models…" = "正在加载模型…"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Name of your deployment" = "您的部署名称"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"No model that can read pictures was found. You can still type a name." = "未找到能读取图片的模型。您仍可输入名称。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Not in the list: the name is used as you typed it." = "不在列表中：将按您输入的名称使用。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"On This Computer or in Your Network" = "在此电脑或您的网络中"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Only models that can read pictures are listed." = "仅列出能读取图片的模型。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"If the server says which models can read pictures, only those are listed." = "如果服务器说明哪些模型能读取图片，则仅列出这些模型。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Other Providers" = "其他提供商"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Paste your secret access key" = "粘贴您的私有访问密钥"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "隐私：仅当您点击“分析”时，图片和提示词才会发送给已配置的提供商，此前绝不发送。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Privacy: your image and prompt are sent to {host} when you click Analyze, never before. Opening the list of models only asks for that list." = "隐私：仅当您点击“分析”时，图片和提示词才会发送到 {host}，此前绝不发送。打开模型列表只会请求该列表。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Provider" = "提供商"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Provider removed" = "提供商已移除"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Remove Provider" = "移除提供商"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Session Token (only for temporary keys)" = "会话令牌（仅用于临时密钥）"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Set the address in the settings below first (nothing has been sent)" = "请先在下方设置中填写地址（尚未发送任何内容）"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Show Models" = "显示模型"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Sign In With" = "登录方式"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "请使用您为部署指定的名称。以下是能读取图片的模型的常用名称。"
+

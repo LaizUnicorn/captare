@@ -1272,6 +1272,21 @@ pub fn activate_window(id: &str) -> bool {
     true
 }
 
+/// Whether the window identified by `id` (`"0x…"`) is currently the foreground window.
+pub fn is_foreground_window(id: &str) -> bool {
+    let Some(hwnd) = id.strip_prefix("0x").and_then(|h| isize::from_str_radix(h, 16).ok()) else { return false };
+    // SAFETY: plain query.
+    unsafe { GetForegroundWindow() }.0 as isize == hwnd
+}
+
+/// Physical-pixel cursor position (`GetCursorPos`), without DPI scaling.
+pub fn cursor_physical() -> Option<(i32, i32)> {
+    let mut p = POINT::default();
+    // SAFETY: plain query with valid out pointer.
+    unsafe { GetCursorPos(&mut p) }.ok()?;
+    Some((p.x, p.y))
+}
+
 /// Reveal a file in Explorer with it selected.
 pub(crate) fn reveal(path: &Path) -> Result<()> {
     // Only the path in quotes: Explorer doesn't recognise a quoted "/select,…".

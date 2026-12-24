@@ -45,6 +45,7 @@ impl Editor {
     }
 
     pub(super) fn action_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_crop(cx);
         self.finish_text(cx);
         match self.mode.clone() {
             EditorMode::Pipeline => self.with_output(window, cx, |e, img, window, cx| {
@@ -66,6 +67,7 @@ impl Editor {
     pub(super) fn action_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.mode.clone() {
             EditorMode::File(p) => {
+                self.apply_crop(cx);
                 self.finish_text(cx);
                 self.save_to(p, true, window, cx);
             }
@@ -123,6 +125,7 @@ impl Editor {
     }
 
     pub(super) fn action_save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_crop(cx);
         self.finish_text(cx);
         let name = match &self.mode {
             EditorMode::File(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -145,6 +148,7 @@ impl Editor {
     }
 
     pub(super) fn action_copy(&mut self, cx: &mut Context<Self>) {
+        self.apply_crop(cx);
         self.finish_text(cx);
         let revision = self.revision;
         self.copied = Some(self.doc.clone());
@@ -164,6 +168,7 @@ impl Editor {
         if crate::pipeline::uploads_off(cx) || crate::pipeline::uploader_off(&AppState::config(cx).task, captare_upload::DataKind::Image, cx) {
             return;
         }
+        self.apply_crop(cx);
         self.finish_text(cx);
         let revision = self.revision;
         self.with_output(window, cx, move |e, img, window, cx| {
@@ -185,12 +190,14 @@ impl Editor {
     }
 
     pub(super) fn action_pin(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.apply_crop(cx);
         self.finish_text(cx);
         self.with_output(window, cx, |_, img, _, cx| crate::ui::pin::open(img, None, cx));
     }
 
     /// Print through CUPS (`lp`), like ShareX's "Print image".
     pub(super) fn action_print(&mut self, cx: &mut Context<Self>) {
+        self.apply_crop(cx);
         self.finish_text(cx);
         let doc = self.doc.clone();
         let how = AppState::config(cx).print.clone();

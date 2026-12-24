@@ -347,7 +347,9 @@ impl Uploader for Bitly {
         let token = ctx.secret("bitly", "access_token").or(ctx.secret("bitly", "token")).ok_or_else(|| anyhow!("sign in to Bitly or enter a token"))?;
         let id = r.need("id")?;
         // "bit.ly/abc": the slash is part of the path.
-        if !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '/' | '-' | '_')) {
+        if !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '/' | '-' | '_'))
+            || id.split('/').any(|s| s.is_empty() || s == "." || s == "..")
+        {
             bail!("invalid Bitlink {id:?}");
         }
         let link = format!("{}/v4/bitlinks/{id}", ctx.api("https://api-ssl.bitly.com"));

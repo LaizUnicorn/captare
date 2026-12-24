@@ -3,8 +3,8 @@
 use anyhow::{Context, Result, bail};
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFMediaSource, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
-    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_ENDOFSTREAM,
-    MF_SOURCE_READERF_ERROR, MFMediaType_Video, MFVideoFormat_RGB32,
+    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+    MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MFMediaType_Video, MFVideoFormat_RGB32,
 };
 use windows::core::{GUID, PWSTR};
 
@@ -80,20 +80,29 @@ pub fn run(id: &str, width: u32, sink: &mut Sink) -> Result<()> {
         t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
         reader.SetCurrentMediaType(VIDEO, None, &t).context("the camera's pictures can't be converted")?;
         let now = reader.GetCurrentMediaType(VIDEO)?;
-        let (w, h) = pair(now.GetUINT64(&MF_MT_FRAME_SIZE)?);
+        let (mut w, mut h) = pair(now.GetUINT64(&MF_MT_FRAME_SIZE)?);
         // Negative: the rows go from the bottom up.
-        let stride = now.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or(w as i32 * 4);
+        let mut stride = now.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or(w as i32 * 4);
         loop {
             let (mut flags, mut sample) = (0u32, None);
             reader.ReadSample(VIDEO, 0, None, Some(&mut flags), None, Some(&mut sample)).context("reading the camera")?;
             if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 {
                 bail!("the camera went away");
             }
+            if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0
+                && let Ok(now) = reader.GetCurrentMediaType(VIDEO)
+            {
+                if let Ok(size) = now.GetUINT64(&MF_MT_FRAME_SIZE) {
+                    (w, h) = pair(size);
+                }
+                stride = now.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or(w as i32 * 4);
+            }
             let Some(sample) = sample else { continue };
             let buffer = sample.ConvertToContiguousBuffer()?;
             let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
             buffer.Lock(&mut p, None, Some(&mut n))?;
-            let picture = packed(std::slice::from_raw_parts(p, n as usize), w, h, stride);
+            let bytes = if p.is_null() || n == 0 { &[] } else { std::slice::from_raw_parts(p, n as usize) };
+            let picture = packed(bytes, w, h, stride);
             buffer.Unlock()?;
             if let Some(px) = picture
                 && !sink(w, h, &px)?

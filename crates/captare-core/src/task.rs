@@ -149,7 +149,7 @@ impl HotkeyAction {
     /// (off while "Disable Uploads" is on). Stopping uploads is not one.
     pub fn uploads(&self) -> bool {
         use HotkeyAction as A;
-        matches!(self, A::UploadFile | A::UploadFolder | A::UploadClipboardWithViewer | A::UploadClipboard | A::UploadText | A::UploadUrl | A::DragDropUpload | A::ShortenUrl)
+        matches!(self, A::UploadFile | A::UploadFolder | A::UploadClipboardWithViewer | A::UploadClipboard | A::UploadText | A::UploadUrl | A::DragDropUpload | A::ShortenUrl | A::AnalyzeImage)
     }
 
     /// Stable command-line / D-Bus name for the action.
@@ -471,7 +471,7 @@ pub enum AfterCaptureTask {
 impl AfterCaptureTask {
     /// Whether the task is part of uploading (off while "Disable Uploads" is on).
     pub fn uploads(self) -> bool {
-        matches!(self, AfterCaptureTask::ShowBeforeUploadWindow | AfterCaptureTask::UploadImage | AfterCaptureTask::DeleteFileAfterUpload)
+        matches!(self, AfterCaptureTask::ShowBeforeUploadWindow | AfterCaptureTask::UploadImage | AfterCaptureTask::DeleteFileAfterUpload | AfterCaptureTask::AnalyzeImage)
     }
 
     /// `tasks` without the upload tasks. A capture that was only going to be uploaded is

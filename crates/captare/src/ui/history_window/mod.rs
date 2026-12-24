@@ -1002,26 +1002,34 @@ impl HistoryWindow {
             return;
         };
         self.close_player(cx);
-        match rename(&old, &name) {
-            Ok(new) => {
-                log::info!("history: renamed {} to {}", old.display(), new.display());
-                let p = new.clone();
-                self.with_history(cx, move |h| h.set_file_path(id, &p).map_err(Into::into));
-                if let Some(x) = self.entries.iter_mut().find(|x| x.id == id) {
-                    x.file_name = name;
-                    x.file_path = Some(new.clone());
+        let old2 = old.clone();
+        let name2 = name.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { rename(&old2, &name2) }).await;
+            let _ = this.update(cx, |hw, cx| {
+                match res {
+                    Ok(new) => {
+                        log::info!("history: renamed {} to {}", old.display(), new.display());
+                        let p = new.clone();
+                        hw.with_history(cx, move |h| h.set_file_path(id, &p).map_err(Into::into));
+                        if let Some(x) = hw.entries.iter_mut().find(|x| x.id == id) {
+                            x.file_name = name;
+                            x.file_path = Some(new.clone());
+                        }
+                        // A grid card showing the file itself (no thumbnail) follows the new name.
+                        if let Some(img) = hw.grid_images.get_mut(&id).filter(|p| **p == old) {
+                            *img = new;
+                        }
+                    }
+                    Err(e) => {
+                        crate::pipeline::error(tr("Cannot rename the file"), &e, cx);
+                        hw.notice = Some(trf!("Cannot rename the file: {error}", error = e));
+                    }
                 }
-                // A grid card showing the file itself (no thumbnail) follows the new name.
-                if let Some(img) = self.grid_images.get_mut(&id).filter(|p| **p == old) {
-                    *img = new;
-                }
-            }
-            Err(e) => {
-                crate::pipeline::error(tr("Cannot rename the file"), &e, cx);
-                self.notice = Some(trf!("Cannot rename the file: {error}", error = e));
-            }
-        }
-        cx.notify();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn save_tags(&mut self, cx: &mut Context<Self>) {

@@ -434,11 +434,15 @@ pub struct Toast {
 
 impl Toast {
     fn new(spec: Spec, image_h: Option<f32>, picture_px: Option<(u32, u32)>, lines: usize, s: &NotificationSettings, handle: gpui::AnyWindowHandle, cx: &mut Context<Self>) -> Self {
-        let fade = Duration::from_secs_f32(s.fade.clamp(0.0, 10.0));
+        let finite_clamp = |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        let fade = Duration::from_secs_f32(finite_clamp(s.fade, 0.0, 10.0, 0.3));
         // Errors stay longer: they have more to read.
         let (stay, auto_hide) = match spec.progress {
-            Some(_) => (s.progress_duration.clamp(0.0, 600.0), s.auto_hide && s.progress_duration > 0.0),
-            None => (s.duration.clamp(0.5, 120.0) * if spec.error { 2.5 } else { 1.0 }, s.auto_hide && !must_be_answered(&spec)),
+            Some(_) => {
+                let d = finite_clamp(s.progress_duration, 0.0, 600.0, 3.0);
+                (d, s.auto_hide && d > 0.0)
+            }
+            None => (finite_clamp(s.duration, 0.5, 120.0, 5.0) * if spec.error { 2.5 } else { 1.0 }, s.auto_hide && !must_be_answered(&spec)),
         };
         // Animated GIFs keep playing from the file itself.
         if let (Some(p), Some((w, h))) = (spec.image.clone().filter(|p| !is_gif(p)), picture_px) {

@@ -455,7 +455,7 @@ pub(super) fn paint_vector(pm: &mut Pixmap, s: &Shape, tf: Transform, ctx: &Ctx)
             if at_start && !open {
                 shaft = trim_polyline(&shaft, hl * 0.7, true);
             }
-            if s.style.arrow_style == ArrowStyle::Tapered && !(at_start && at_end) {
+            if s.style.arrow_style == ArrowStyle::Tapered && !(at_start && at_end) && sw > 0.0 {
                 let ends = if at_start { (0.5, 0.1) } else { (0.1, 0.5) };
                 if let Some(p) = tapered(&shaft, sw * ends.0, sw * ends.1) {
                     pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
@@ -497,7 +497,9 @@ pub(super) fn paint_vector(pm: &mut Pixmap, s: &Shape, tf: Transform, ctx: &Ctx)
         ShapeKind::Highlight => {
             let mut c = s.style.stroke;
             c.0[3] = 255;
-            if let Some(p) = rounded_rect(r.x0, r.y0, r.w(), r.h(), s.style.corner_radius) {
+            if r.w() > 0.0 && r.h() > 0.0
+                && let Some(p) = rounded_rect(r.x0, r.y0, r.w(), r.h(), s.style.corner_radius)
+            {
                 pm.fill_path(&p, &paint_of(c), FillRule::Winding, tf, None);
             }
         }

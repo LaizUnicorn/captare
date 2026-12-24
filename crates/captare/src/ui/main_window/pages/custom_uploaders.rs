@@ -99,11 +99,9 @@ pub(in crate::ui::main_window) fn reload_registry(renamed: Option<(String, Optio
         AppState::update_config(cx, |c| {
             c.task.fallbacks.lists_mut().into_iter().for_each(fix_list);
             fix_list(&mut c.archive.destinations);
-            // Backups follow a rename (and a removed account goes to the service's first one).
-            if let Some(n) = &new
-                && c.backup.destination.as_deref() == Some(old.as_str())
-            {
-                c.backup.destination = Some(n.clone());
+            // Backups follow a rename, and a deleted uploader clears the backup destination.
+            if c.backup.destination.as_deref() == Some(old.as_str()) {
+                c.backup.destination = new.clone();
             }
             for w in c.workflows.iter_mut() {
                 if let Some(t) = &mut w.task {
@@ -135,7 +133,9 @@ fn test_data(u: &CustomUploader) -> anyhow::Result<UploadData> {
     let kinds = u.destination_kinds();
     if kinds.contains(&DataKind::Image) || kinds.contains(&DataKind::File) {
         let png = captare_image::encode::encode_png(&crate::icon::draw(64, false))?;
-        let path = captare_core::paths::runtime_dir().join("captare-uploader-test.png");
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = captare_core::paths::runtime_dir().join(format!("captare-uploader-test-{}-{n}.png", std::process::id()));
         captare_core::fsutil::ensure_private_dir(path.parent().unwrap_or(std::path::Path::new("/tmp")))?;
         captare_core::fsutil::atomic_write(&path, &png, 0o600)?;
         Ok(UploadData::File { path, name: "captare-test.png".into(), mime: "image/png".into() })
@@ -657,18 +657,27 @@ impl MainWindow {
             let init = ed.initial.clone();
             let state = EditableTextState::use_keyed_init(key, window, cx, move |_, _| StringStorage::from(init));
             let s_insert = ed.draft.is_none().then(|| state.clone());
-            // What is in the editor now.
+            // What is in the editor now (read live from `mw.custom.editing` so recent form
+            // edits made after render aren't lost).
             let now = {
-                let (draft, state) = (ed.draft.clone(), state.clone());
-                move |cx: &App| draft.as_ref().map_or_else(|| state.read(cx).as_str().to_string(), |d| sxcu::export(&d.uploader()))
+                let state = state.clone();
+                move |mw: &MainWindow, cx: &App| {
+                    mw.custom
+                        .editing
+                        .as_ref()
+                        .and_then(|e| e.draft.as_ref())
+                        .map_or_else(|| state.read(cx).as_str().to_string(), |d| sxcu::export(&d.uploader()))
+                }
             };
             let (now_save, now_test) = (now.clone(), now.clone());
             let syntax_open = self.custom.syntax_open;
             let syntax_fold = motion::fold("cu-syntax-fold", syntax_open, window, cx);
             let me = cx.entity();
             let modes = segmented("cu-mode", &[(true, tr("Form")), (false, tr("JSON"))], &ed.draft.is_some(), move |form, cx| {
-                let json = now(cx);
-                me.update(cx, |mw, cx| mw.switch_editor(form, &json, cx));
+                me.update(cx, |mw, cx| {
+                    let json = now(mw, cx);
+                    mw.switch_editor(form, &json, cx);
+                });
             }, t);
             let fields = if ed.draft.is_some() {
                 self.uploader_form(ed.generation, t, window, cx)
@@ -711,10 +720,10 @@ impl MainWindow {
                         .pt_2()
                         .flex_wrap()
                         .child(button("cu-save", tr("Save"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
-                            let json = now_save(cx);
+                            let json = now_save(mw, cx);
                             mw.save_custom(json, cx);
                         })))
-                        .child(button("cu-test-draft", tr("Test"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| match sxcu::parse(&now_test(cx)) {
+                        .child(button("cu-test-draft", tr("Test"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| match sxcu::parse(&now_test(mw, cx)) {
                             Ok(u) => mw.test_custom(u, cx),
                             Err(e) => {
                                 crate::trail::error("custom uploader not tested", &sxcu::without_quotes(&e));

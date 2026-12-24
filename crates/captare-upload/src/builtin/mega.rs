@@ -117,7 +117,10 @@ fn session_id(encrypted: &str, private_key: &str, master: &Key) -> Result<String
     if n == BigUint::ZERO {
         bail!("MEGA sent a key that can't be used");
     }
-    let id = number(&mut unb64(encrypted)?.as_slice())?.modpow(&d, &n).to_bytes_be();
+    let bytes = number(&mut unb64(encrypted)?.as_slice())?.modpow(&d, &n).to_bytes_be();
+    let width = (n.bits() as usize).div_ceil(8);
+    let mut id = vec![0u8; width.saturating_sub(bytes.len())];
+    id.extend_from_slice(&bytes);
     Ok(b64(id.get(..43).context("MEGA sent a session that can't be read")?))
 }
 
@@ -444,7 +447,8 @@ fn sign_in<'a>(ctx: &'a UploadContext<'a>, updated: &mut Vec<(String, String)>) 
         _ => anyhow!(Refused(format!("{e:#}"))),
     };
     let about = a.call(json!({"a": "us0", "user": email})).map_err(refused)?;
-    let (k, proof) = password_keys(&email, password, about["v"].as_i64().unwrap_or(1), about["s"].as_str().unwrap_or_default())?;
+    let version = about["v"].as_i64().context("MEGA's sign-in answer has no version")?;
+    let (k, proof) = password_keys(&email, password, version, about["s"].as_str().unwrap_or_default())?;
     let mut ask = json!({"a": "us", "user": email, "uh": proof});
     if !ctx.opt("code").trim().is_empty() {
         ask["mfa"] = ctx.opt("code").split_whitespace().collect::<String>().into();
@@ -537,7 +541,7 @@ impl Uploader for Mega {
 
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let mut updated = vec![];
-        let mut r = signed_in(ctx, &mut updated, |a, updated| {
+        let r = signed_in(ctx, &mut updated, |a, updated| {
             // Before the file is sent: a session that has ended is noticed here.
             let mut at = places(a, updated, false)?;
             let (token, k) = a.send(data)?;
@@ -561,9 +565,19 @@ impl Uploader for Mega {
                 }
             }
             Ok(res)
-        })?;
-        r.updated_secrets = updated;
-        Ok(r)
+        });
+        match r {
+            Ok(mut r) => {
+                r.updated_secrets = updated;
+                Ok(r)
+            }
+            Err(e) => {
+                if !updated.is_empty() {
+                    crate::browse::queue_updated_secrets(updated);
+                }
+                Err(e)
+            }
+        }
     }
 
     fn remote_actions(&self, r: &Remote) -> Vec<RemoteAction> {
@@ -582,7 +596,8 @@ impl Uploader for Mega {
             }
             r => r.map(|_| ()),
         };
-        signed_in(ctx, &mut vec![], |a, updated| {
+        let mut updated = vec![];
+        let r = signed_in(ctx, &mut updated, |a, updated| {
             gone(a.call(json!({"a": "l", "n": node, "d": 1})))?;
             if action == RemoteAction::Delete {
                 // To the Rubbish Bin, where it can be brought back from.
@@ -593,7 +608,11 @@ impl Uploader for Mega {
                 gone(a.call(json!({"a": "m", "n": node, "t": bin})))?;
             }
             Ok(Done::Done)
-        })
+        });
+        if !updated.is_empty() {
+            crate::browse::queue_updated_secrets(updated);
+        }
+        r
     }
 }
 
@@ -654,13 +673,20 @@ mod tests {
         let (p, q) = (two.pow(521) - 1u32, two.pow(607) - 1u32);
         let e = BigUint::from(65537u32);
         let d = e.modinv(&((&p - 1u32) * (&q - 1u32))).unwrap();
-        let id: Vec<u8> = (1..=100).collect();
-        let sent = BigUint::from_bytes_be(&id).modpow(&e, &(&p * &q));
+        let n = &p * &q;
+        let width = (n.bits() as usize).div_ceil(8);
+        let id: Vec<u8> = (1..=width as u8).collect();
+        let sent = BigUint::from_bytes_be(&id).modpow(&e, &n);
         let master: Key = [7; 16];
         let mut k = [mpi(&p), mpi(&q), mpi(&d), mpi(&BigUint::from(1u32))].concat();
         k.resize(k.len().next_multiple_of(16), 0);
         let k = b64(&ecb(&master, &k, false).unwrap());
         assert_eq!(session_id(&b64(&mpi(&sent)), &k, &master).unwrap(), b64(&id[..43]));
+        // Leading zero bytes in the modulus-sized decrypted block must be preserved.
+        let mut id_zero = id.clone();
+        id_zero[0] = 0;
+        let sent_zero = BigUint::from_bytes_be(&id_zero).modpow(&e, &n);
+        assert_eq!(session_id(&b64(&mpi(&sent_zero)), &k, &master).unwrap(), b64(&id_zero[..43]));
         assert!(session_id(&b64(&mpi(&sent)), &k, &[8; 16]).is_err() || session_id(&b64(&mpi(&sent)), &k, &[8; 16]).unwrap() != b64(&id[..43]));
         assert!(session_id("AA", &k, &master).is_err());
     }

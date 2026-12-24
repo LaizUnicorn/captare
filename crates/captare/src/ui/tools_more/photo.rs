@@ -497,6 +497,10 @@ impl PhotoEditor {
     /// Run IO for a finished image on the background executor and report in the status line
     /// (`None`: cancelled, nothing was written).
     fn io(&mut self, img: RgbaImage, cx: &mut Context<Self>, work: impl FnOnce(RgbaImage) -> anyhow::Result<Option<String>> + Send + 'static) {
+        self.io_then(img, cx, work, |_, _| {});
+    }
+
+    fn io_then(&mut self, img: RgbaImage, cx: &mut Context<Self>, work: impl FnOnce(RgbaImage) -> anyhow::Result<Option<String>> + Send + 'static, ok: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
         self.busy = true;
         let (edits, source) = (self.writing.clone(), self.source.clone());
         cx.spawn(async move |this, cx| {
@@ -509,6 +513,7 @@ impl PhotoEditor {
                         if v.source.as_ref().map(Arc::as_ptr) == source.as_ref().map(Arc::as_ptr) {
                             v.kept = edits;
                         }
+                        ok(v, cx);
                         s
                     }
                     Ok(None) => String::new(),
@@ -551,8 +556,12 @@ impl PhotoEditor {
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         self.full_res(cx, tr("Rendering…"), |v, img, cx| {
-            v.copied = v.done.is_some().then(|| img.clone());
-            v.io(img, cx, |img| copy_png(&img).map(|_| Some(tr("Copied to clipboard").to_string())));
+            let copied = v.done.is_some().then(|| img.clone());
+            v.io_then(img, cx, |img| copy_png(&img).map(|_| Some(tr("Copied to clipboard").to_string())), move |v, _| {
+                if copied.is_some() {
+                    v.copied = copied;
+                }
+            });
             Ok(())
         });
     }

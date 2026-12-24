@@ -70,7 +70,7 @@ impl AnimEncoder {
     /// `quality` is the `-q:v` value (0-100; FFmpeg's lambda round trip is applied, so 75 stays
     /// 75); `lossless` is `-lossless`; `loop_count` is the muxer's `-loop` (0 = forever).
     pub fn new(width: u32, height: u32, quality: f32, lossless: bool, loop_count: u16) -> Result<AnimEncoder> {
-        if width == 0 || height == 0 {
+        if width == 0 || height == 0 || width > 16_383 || height > 16_383 {
             bail!("libwebp: bad picture size {width}x{height}");
         }
         let q = ffmpeg_quality(quality as f64);
@@ -102,15 +102,24 @@ impl AnimEncoder {
         if stride < row || !stride.is_multiple_of(4) {
             bail!("libwebp: bad stride {stride} for width {}", self.width);
         }
-        if bgra.len() < stride * (self.height as usize - 1) + row {
-            bail!("libwebp: frame buffer too small ({} bytes for {}x{})", bgra.len(), self.width, self.height);
-        }
         if stride > i32::MAX as usize {
             bail!("libwebp: stride too large");
         }
-        // SAFETY: the buffer covers height rows of `stride` bytes; libwebp only reads it and
-        // copies the picture before returning.
-        let code = unsafe { cwebp_anim_add(self.raw, bgra.as_ptr(), stride as c_int, timestamp_ms) };
+        let needed = stride.checked_mul(self.height as usize - 1).and_then(|v| v.checked_add(row)).ok_or_else(|| anyhow::anyhow!("libwebp: frame buffer size overflow"))?;
+        if bgra.len() < needed {
+            bail!("libwebp: frame buffer too small ({} bytes for {}x{})", bgra.len(), self.width, self.height);
+        }
+        // `shim/webp.c` casts `bgra` to `uint32_t *`; ensure 4-byte alignment.
+        let aligned: Vec<u32>;
+        let ptr = if (bgra.as_ptr() as usize).is_multiple_of(4) {
+            bgra.as_ptr()
+        } else {
+            aligned = bgra[..needed].as_chunks::<4>().0.iter().map(|&c| u32::from_ne_bytes(c)).collect();
+            aligned.as_ptr().cast()
+        };
+        // SAFETY: the buffer covers height rows of `stride` bytes and is 4-byte aligned;
+        // libwebp only reads it and copies the picture before returning.
+        let code = unsafe { cwebp_anim_add(self.raw, ptr, stride as c_int, timestamp_ms) };
         if code != 0 {
             bail!("Encoding WebP frame failed with error: {code} ({})", self.error());
         }

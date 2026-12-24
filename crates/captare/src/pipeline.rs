@@ -2408,6 +2408,10 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
     if svc.is_empty() {
         return Err(anyhow!("no URL sharing service is turned on: choose one under Destinations"));
     }
+    if settings.off() {
+        let how = if captare_core::policy::get().no_uploads { tr("The administrator of this computer turned it off.") } else { tr("Turn it back on in Settings, under Uploads & Privacy.") };
+        return Err(anyhow!("{} {how}", tr("Uploads are turned off.")));
+    }
     log::info!("{}sharing the link with {svc}", trail::current());
     if svc.starts_with("custom:") {
         // A custom uploader's URL sharing service: the request is the share.
@@ -2611,7 +2615,12 @@ async fn settle_batch(files: &[crate::import::Prepared], task: &TaskSettings, cx
     }
     let mut by_dest = std::collections::BTreeMap::<String, Vec<usize>>::new();
     for (i, f) in files.iter().enumerate() {
-        let dest = headless::destination_of(task, headless::data_kind(&f.path), &names[i]);
+        // Match `headless::plan_file`: text files > 512 KiB go to the file destination.
+        let mut kind = headless::data_kind(&f.path);
+        if kind == DataKind::Text && std::fs::metadata(&f.path).is_ok_and(|m| m.len() > 512 * 1024) {
+            kind = DataKind::File;
+        }
+        let dest = headless::destination_of(task, kind, &names[i]);
         if !dest.is_empty() {
             by_dest.entry(dest).or_default().push(i);
         }
@@ -2688,7 +2697,11 @@ fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>
                 }
             };
             let then = Afterwards { task: task.clone(), entry: plan.entry.clone(), temporary: f.path != f.original };
-            let result = crate::unsent::upload_settled(plan.data.renamed(name), plan.kind, &task, then, cx).await;
+            // `after_capture` didn't run on this branch, so don't let a default copy task
+            // block `upload.clear_clipboard`.
+            let mut upload_task = task.clone();
+            upload_task.after_capture.clear();
+            let result = crate::unsent::upload_settled(plan.data.renamed(name), plan.kind, &upload_task, then, cx).await;
             f.cleanup();
             if let Ok(r) = result {
                 after_upload(r, &task, plan.entry, cx).await;
@@ -2709,7 +2722,9 @@ pub fn upload_text(text: String, workflow: Option<String>, cx: &mut App) {
     t.spawn(cx, async move |cx| {
         let (entry, data) = headless::text_upload(text, &cx.update(|cx| AppState::config(cx).upload.clone()));
         let then = Afterwards { task: task.clone(), entry: entry.clone(), temporary: false };
-        if let Ok(r) = upload_or_keep(data, DataKind::Text, &task, then, cx).await {
+        let mut upload_task = task.clone();
+        upload_task.after_capture.clear();
+        if let Ok(r) = upload_or_keep(data, DataKind::Text, &upload_task, then, cx).await {
             after_upload(r, &task, entry, cx).await;
         }
     })
@@ -2748,7 +2763,7 @@ pub fn from_browser(ask: crate::browser::Ask, cx: &mut App) {
             let settings = AppState::config(cx).upload.clone();
             task_no
                 .spawn(cx, async move |cx| {
-                    let r = cx.background_spawn(task_no.follow(async move { crate::ui::tools::download(&url, &settings, &Default::default()) })).await;
+                    let r = cx.background_spawn(task_no.follow(async move { crate::ui::tools::download(&url, &settings, &Default::default(), true) })).await;
                     cx.update(|cx| match r {
                         Ok(path) => upload_files(vec![path], None, cx),
                         Err(e) => error(tr("Download failed"), &e, cx),
@@ -2875,7 +2890,7 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
                 let trimmed = t.trim().to_string();
                 let is_url = url_like(&trimmed);
                 if is_url && links_as_files && trimmed.starts_with("http") && file_link(&trimmed) {
-                    let r = cx.background_spawn(task_no.follow(async move { crate::ui::tools::download(&trimmed, &us, &Default::default()) })).await;
+                    let r = cx.background_spawn(task_no.follow(async move { crate::ui::tools::download(&trimmed, &us, &Default::default(), true) })).await;
                     cx.update(|cx| match r {
                         Ok(path) => upload_files(vec![path], workflow.clone(), cx),
                         Err(e) => error(tr("Download failed"), &e, cx),
@@ -2897,7 +2912,9 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
                     // "Upload clipboard text as a file": to the file destination, as a .txt.
                     let (entry, data) = headless::text_file_upload(t, &us);
                     let then = Afterwards { task: task.clone(), entry: entry.clone(), temporary: false };
-                    if let Ok(r) = upload_or_keep(data, DataKind::File, &task, then, cx).await {
+                    let mut upload_task = task.clone();
+                    upload_task.after_capture.clear();
+                    if let Ok(r) = upload_or_keep(data, DataKind::File, &upload_task, then, cx).await {
                         after_upload(r, &task, entry, cx).await;
                     }
                 } else if !trimmed.is_empty() {

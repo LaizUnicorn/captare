@@ -619,9 +619,18 @@ impl History {
         let favorites: i64 = self.conn.query_row("SELECT COUNT(*) FROM history WHERE favorite = 1", [], |r| r.get(0))?;
         let extra = self.count()? as i64 - found - favorites - i64::from(max);
         if extra > 0 {
-            let mut stmt = self.conn.prepare(&format!("DELETE FROM history WHERE id IN (SELECT id FROM history WHERE favorite = 0 AND NOT ({}) ORDER BY created, id LIMIT ?1) RETURNING id", found::ONLY_FOUND))?;
-            for id in stmt.query_map(params![extra], |r| r.get::<_, i64>(0))? {
-                ids.push(id?);
+            let mut stmt = self.conn.prepare(&format!("DELETE FROM history WHERE id IN (SELECT id FROM history WHERE favorite = 0 AND NOT ({}) ORDER BY created, id LIMIT ?1) RETURNING id, file_path", found::ONLY_FOUND))?;
+            let mut files = Vec::new();
+            for row in stmt.query_map(params![extra], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))? {
+                let (id, path) = row?;
+                ids.push(id);
+                if let Some(p) = path {
+                    files.push(p);
+                }
+            }
+            if !files.is_empty() {
+                let mut del_hash = self.conn.prepare("DELETE FROM file_hashes WHERE path=?1")?;
+                files.iter().try_for_each(|p| del_hash.execute(params![p]).map(drop))?;
             }
         }
         if !ids.is_empty() {
@@ -818,7 +827,7 @@ impl History {
     /// Ids of the entries whose local file is `path`.
     pub fn ids_for_file(&self, path: &Path) -> Result<Vec<i64>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id FROM history WHERE file_path=?1 COLLATE {0} AND file_path=?1 UNION ALL SELECT id FROM history WHERE found_path=?1 COLLATE {0} AND found_path=?1",
+            "SELECT id FROM history WHERE file_path=?1 COLLATE {0} UNION ALL SELECT id FROM history WHERE found_path=?1 COLLATE {0}",
             text_index::PATHS
         ))?;
         let rows = stmt.query_map(params![path.to_string_lossy()], |r| r.get(0))?;

@@ -446,6 +446,11 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
             r.with_context(|| format!("shortening {u} with {dest}"))
         })
         .collect();
+    // Refreshed sign-ins (e.g. Bitly OAuth) are kept whether or not shortening worked.
+    if let Err(e) = persist_secrets(None) {
+        log::info!("the refreshed sign-in was not saved: {e:#}");
+        out.info(format!("captare: {e:#}"));
+    }
     // In History as the app's Shorten URL keeps them.
     for (u, r) in a.urls.iter().zip(&results) {
         if let Ok(s) = r {

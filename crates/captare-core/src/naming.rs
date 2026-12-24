@@ -137,7 +137,7 @@ fn with_arg(tok: &str, arg: &str, ctx: &NameContext, now: &DateTime<FixedOffset>
     if tok == "%t" {
         let title = value(tok, ctx, now, rng);
         return match arg.parse::<usize>() {
-            Ok(n) if n > 0 => title.chars().take(n).collect::<String>().trim_end().to_string(),
+            Ok(n) if n > 0 => one_segment(title.chars().take(n).collect::<String>().trim_end()),
             _ => title,
         };
     }

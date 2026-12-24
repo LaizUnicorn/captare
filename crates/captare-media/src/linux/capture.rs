@@ -271,7 +271,8 @@ impl Pipe {
                 (g.gst_mini_object_unref)(sample);
                 bail!("an unreadable buffer");
             }
-            let r = read(std::slice::from_raw_parts(map.data, map.size), (g.gst_sample_get_caps)(sample));
+            let data = if map.data.is_null() || map.size == 0 { &[] } else { std::slice::from_raw_parts(map.data, map.size) };
+            let r = read(data, (g.gst_sample_get_caps)(sample));
             (g.gst_buffer_unmap)(buf, &mut map);
             (g.gst_mini_object_unref)(sample);
             r.map(Some)

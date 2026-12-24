@@ -40,7 +40,6 @@ impl MainWindow {
             let title: gpui::AnyElement = match renaming {
                 Some(err) => {
                     let (state, field) = text_field(ElementId::Name(format!("fx-rename-{name}").into()), name.clone(), tr("Preset name"), window, cx);
-                    let typed = state.read(cx).as_str().to_string();
                     let (old, old2) = (name.clone(), name.clone());
                     div()
                         .flex()
@@ -54,7 +53,7 @@ impl MainWindow {
                                 .child(div().flex_1().min_w_0().child(field))
                                 .child(button(ElementId::Name(format!("fx-rename-ok-{i}").into()), tr("Save"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
                                     let mut res = Ok(());
-                                    let new = typed.trim().to_string();
+                                    let new = state.read(cx).as_str().trim().to_string();
                                     AppState::update_config(cx, |c| res = rename_preset(c, &old, &new));
                                     match res {
                                         Ok(()) => {

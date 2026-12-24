@@ -237,6 +237,8 @@ impl Options {
     /// Keep what a tool was used with. `set` changes only that tool's part: another tool's
     /// window may have saved its own meanwhile.
     pub fn keep(set: impl FnOnce(&mut Options)) {
+        static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lock = GUARD.lock().unwrap_or_else(|e| e.into_inner());
         let old = Self::load();
         let mut new = old.clone();
         set(&mut new);

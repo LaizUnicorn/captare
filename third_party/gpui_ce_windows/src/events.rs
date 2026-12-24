@@ -207,16 +207,21 @@ impl WindowsWindowInner {
     }
 
     fn handle_get_min_max_info_msg(&self, lparam: LPARAM) -> Option<isize> {
-        let min_size = self.state.min_size?;
+        let min_size = self.state.min_size;
+        if min_size.is_none() && self.is_resizable {
+            return None;
+        }
         let scale_factor = self.state.scale_factor.get();
         let boarder_offset = &self.state.border_offset;
 
         unsafe {
             let minmax_info = &mut *(lparam.0 as *mut MINMAXINFO);
-            minmax_info.ptMinTrackSize.x = min_size.width.scale(scale_factor).as_f32() as i32
-                + boarder_offset.width_offset.get();
-            minmax_info.ptMinTrackSize.y = min_size.height.scale(scale_factor).as_f32() as i32
-                + boarder_offset.height_offset.get();
+            if let Some(min_size) = min_size {
+                minmax_info.ptMinTrackSize.x = min_size.width.scale(scale_factor).as_f32() as i32
+                    + boarder_offset.width_offset.get();
+                minmax_info.ptMinTrackSize.y = min_size.height.scale(scale_factor).as_f32() as i32
+                    + boarder_offset.height_offset.get();
+            }
             // Captare: Windows' own limit is about the size of the desktop. A window only
             // the program resizes (a pinned picture, zoomed in) gets the size it asks for.
             if !self.is_resizable {

@@ -138,7 +138,9 @@ fn s3_error(resp: &Response) -> anyhow::Error {
     let code = crate::syntax::xml_path(&resp.body, "//Message").unwrap_or_else(|_| snippet(&resp.body));
     // Answered with 400 (or 200, at the end of an upload in parts), but only for now: too
     // slow, or damaged on the way.
-    let again = resp.is_success() || resp.status == 400 && ["RequestTimeout", "BadDigest", "XAmzContentSHA256Mismatch", "IncompleteBody"].iter().any(|c| resp.body.contains(&format!("<Code>{c}<")));
+    let transient = |codes: &[&str]| codes.iter().any(|c| resp.body.contains(&format!("<Code>{c}<")));
+    let again = (resp.is_success() && transient(&["InternalError", "SlowDown", "RequestTimeout", "ServiceUnavailable"]))
+        || (resp.status == 400 && transient(&["RequestTimeout", "BadDigest", "XAmzContentSHA256Mismatch", "IncompleteBody"]));
     failed(if again { 503 } else { resp.status }, format!("S3 upload failed (HTTP {}): {code}", resp.status))
 }
 
@@ -185,7 +187,12 @@ impl Uploader for S3 {
         let access = need(ctx.secret("s3", "access_key"), "S3 access key")?;
         let secret = need(ctx.secret("s3", "secret_key"), "S3 secret key")?;
         let bucket = ctx.opt("bucket");
-        if bucket.is_empty() || !bucket.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_')) {
+        if bucket.is_empty()
+            || bucket.contains("..")
+            || bucket.starts_with('.')
+            || bucket.ends_with('.')
+            || !bucket.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+        {
             bail!("invalid S3 bucket name");
         }
         let region = ctx.opt_or("region", "us-east-1");
@@ -375,7 +382,12 @@ impl Uploader for WebDav {
                 Ok(link) => link,
                 Err(e) => {
                     // The file is stored; only the link is missing.
-                    let mut r = UploadResult { host: "WebDAV".into(), response: crate::truncate(&resp.body, 4096), ..Default::default() };
+                    let mut r = UploadResult {
+                        host: "WebDAV".into(),
+                        response: crate::truncate(&resp.body, 4096),
+                        handle: crate::remote::handle([("path", Some(rel))]),
+                        ..Default::default()
+                    };
                     r.warn("creating the share link failed", &e);
                     return Ok(r);
                 }

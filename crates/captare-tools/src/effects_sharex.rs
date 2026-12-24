@@ -32,7 +32,7 @@ pub fn import(path: &Path, pictures: &Path) -> Result<Imported> {
     let mut zip = zip::ZipArchive::new(BufReader::new(File::open(path)?)).context("not a ShareX effect package")?;
     let mut config = String::new();
     let mut files = Vec::new();
-    let mut total = 0;
+    let mut total = 0u64;
     for i in 0..zip.len() {
         let f = zip.by_index(i)?;
         if f.is_dir() {
@@ -41,7 +41,7 @@ pub fn import(path: &Path, pictures: &Path) -> Result<Imported> {
         if f.name()?.eq_ignore_ascii_case("Config.json") {
             f.take(MAX_CONFIG).read_to_string(&mut config).context("the preset in the package can't be read")?;
         } else if let Some(p) = f.enclosed_name().filter(|p| is_picture(p)) {
-            total += f.size();
+            total = total.saturating_add(f.size());
             files.push((i, p));
         }
     }

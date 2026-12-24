@@ -91,7 +91,7 @@ fn summary<'a>(samples: impl Iterator<Item = &'a Sample>) -> Option<(Option<f32>
             sum += ms;
         }
     }
-    (all > 0).then(|| ((answered > 0).then(|| sum / answered as f32), answered as f32 * 100.0 / all as f32))
+    (all > 0).then_some(((answered > 0).then_some(sum / answered as f32), answered as f32 * 100.0 / all as f32))
 }
 
 /// The slowest answer in each of `columns` equal parts of `span`, and whether one is missing

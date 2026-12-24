@@ -13,8 +13,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Input::{GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEMOUSE, RegisterRawInputDevices};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, HWND_MESSAGE, KillTimer, MSG, PostThreadMessageW, SM_SWAPBUTTON, SetTimer, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_INPUT, WM_QUIT, WM_TIMER,
+    WINDOW_STYLE, WM_INPUT, WM_QUIT, WM_TIMER, WM_USER,
 };
+
+const WAKE_MSG: u32 = WM_USER + 1;
 
 use crate::MouseMarks;
 
@@ -39,6 +41,10 @@ pub fn mark_mouse(marks: Option<MouseMarks>) -> Result<()> {
     match (marks, running.take()) {
         (Some(m), Some(r)) => {
             *lock(&r.marks) = m;
+            // SAFETY: wakes the message loop of our own thread to redraw at once.
+            unsafe {
+                let _ = PostThreadMessageW(r.thread, WAKE_MSG, Default::default(), Default::default());
+            }
             *running = Some(r);
         }
         (Some(m), None) => {
@@ -125,6 +131,9 @@ fn run(marks: &Mutex<MouseMarks>, started: &std::sync::mpsc::Sender<Result<u32>>
                 }
             }
             wake |= m.spot.is_some() || !shown.is_empty();
+        } else if msg.message == WAKE_MSG {
+            wake = true;
+            continue;
         } else if msg.message == WM_TIMER && msg.hwnd.0.is_null() {
             let m = lock(marks).clone();
             let mut p = POINT::default();
@@ -187,8 +196,13 @@ fn step(m: &MouseMarks, pointer: (i32, i32), shown: &mut Vec<Mark>, spot: &mut O
         x as f32 / 96.0
     };
     let around = |at: (i32, i32), side: i32| Rect::new(at.0 - side / 2, at.1 - side / 2, side, side);
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
     shown.retain_mut(|k| {
-        let held = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON][k.button];
+        let held = match (k.button, swapped) {
+            (0, true) => VK_RBUTTON,
+            (1, true) => VK_LBUTTON,
+            (b, _) => [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON][b],
+        };
         // A release that never came (the click opened a window of an administrator, say).
         // SAFETY: plain query.
         if k.released.is_none() && unsafe { GetAsyncKeyState(held.0 as i32) } as u16 & 0x8000 == 0 {

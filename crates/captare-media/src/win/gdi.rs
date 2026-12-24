@@ -55,6 +55,10 @@ impl Gdi {
                 bail!("no screen device context");
             }
             let mem = CreateCompatibleDC(Some(screen));
+            if mem.is_invalid() {
+                ReleaseDC(None, screen);
+                bail!("no device context for the screen picture");
+            }
             let bi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,

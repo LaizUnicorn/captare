@@ -269,13 +269,24 @@ fn unreadable_text(u: &captare_core::config::Unreadable) -> String {
 
 /// Tell the user when the settings or secrets can't be saved: once, until saving works again.
 pub(crate) fn report_save(saved: &captare_core::Result<()>, cx: &App) {
+    report_save_for(saved, false, cx);
+}
+
+/// Same as [`report_save`], with a separate "already told" flag for `secrets.toml`.
+pub(crate) fn report_save_secrets(saved: &captare_core::Result<()>, cx: &App) {
+    report_save_for(saved, true, cx);
+}
+
+fn report_save_for(saved: &captare_core::Result<()>, secrets: bool, cx: &App) {
     use std::sync::atomic::{AtomicBool, Ordering};
-    static TOLD: AtomicBool = AtomicBool::new(false);
+    static TOLD_CONFIG: AtomicBool = AtomicBool::new(false);
+    static TOLD_SECRETS: AtomicBool = AtomicBool::new(false);
+    let told = if secrets { &TOLD_SECRETS } else { &TOLD_CONFIG };
     match saved {
-        Ok(()) => TOLD.store(false, Ordering::Relaxed),
+        Ok(()) => told.store(false, Ordering::Relaxed),
         Err(e) => {
-            log::error!("saving settings: {e}");
-            if !TOLD.swap(true, Ordering::Relaxed) {
+            log::error!("saving {}: {e}", if secrets { "secrets" } else { "settings" });
+            if !told.swap(true, Ordering::Relaxed) {
                 AppState::get(cx).commands.send(Command::ShowMessage { heading: tr("Settings Not Saved").into(), message: e.to_string() });
             }
         }
@@ -710,6 +721,16 @@ pub fn apply_config(before: &Config, cx: &mut App) {
         t.set_mono((g.tray_icon_style == captare_core::config::TrayIconStyle::Monochrome).then(crate::tray::mono_color));
     }
     sync_tray(cx);
+    REPEAT_MS.store(g.hotkey_repeat_ms, std::sync::atomic::Ordering::Relaxed);
+    crate::updater::apply_badge(cx);
+    #[cfg(windows)]
+    crate::ui::main_window::apply_on_top(cx);
+    crate::unsent::plan(cx);
+    crate::menu_model::refresh(cx);
+    let (ib, ia) = (before.integrity.clone(), AppState::config(cx).integrity.clone());
+    if ib != ia {
+        crate::integrity::settings_changed(&ib, &ia, cx);
+    }
     if before.general.hotkey_backend != g.hotkey_backend {
         // Running shortcuts keep the backend they were started with.
         stop_hotkeys(cx);
@@ -1410,7 +1431,7 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
             // Where the system doesn't tell the pointer's place: the middle of the first screen.
             let middle = cx.primary_display().map(|d| d.bounds().center()).map_or((0, 0), |p| (f32::from(p.x) as i32, f32::from(p.y) as i32));
             cx.background_spawn(async move {
-                let at = cap.lock().ok().and_then(|c| c.as_ref()?.cursor_position());
+                let at = cap.lock().ok().and_then(|c| c.as_ref()?.cursor_position_physical());
                 #[cfg(windows)]
                 let at = at.map(|(x, y)| crate::tray::to_logical(f64::from(x), f64::from(y)));
                 let (x, y) = at.unwrap_or(middle);
@@ -1459,6 +1480,10 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::RunWorkflow(name) => {
             let wf = AppState::config(cx).workflows.iter().find(|w| w.name == name).cloned();
             match wf {
+                Some(w) if !w.enabled => {
+                    log::info!("workflow {name} is turned off");
+                    crate::pipeline::notify_text(trf!("Workflow \"{name}\" is turned off", name), tr("Turn it back on in Workflows."), cx);
+                }
                 Some(w) if !matches!(w.action, A::RunWorkflow(_)) => run_action(w.action, Some(w.name), cx),
                 Some(_) => {
                     log::error!("workflow {name} can't run: it runs another workflow");

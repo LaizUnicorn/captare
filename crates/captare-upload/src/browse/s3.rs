@@ -17,7 +17,12 @@ impl S3 {
         let access = need(ctx.secret("s3", "access_key"), "S3 access key")?.to_string();
         let secret = need(ctx.secret("s3", "secret_key"), "S3 secret key")?.to_string();
         let bucket = ctx.opt("bucket");
-        if bucket.is_empty() || !bucket.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_')) {
+        if bucket.is_empty()
+            || bucket.contains("..")
+            || bucket.starts_with('.')
+            || bucket.ends_with('.')
+            || !bucket.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+        {
             bail!("invalid S3 bucket name");
         }
         let endpoint = ctx.opt_or("endpoint", "s3.amazonaws.com");

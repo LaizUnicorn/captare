@@ -28,8 +28,8 @@ impl HistoryWindow {
             img(p).size_full().object_fit(gpui::ObjectFit::Contain).into_any_element()
         } else if let Some(thumb) = on_disk.thumb {
             img(thumb).max_w_full().max_h(px(200.0)).into_any_element()
-        } else if e.kind == EntryKind::Image && on_disk.small {
-            img(file.clone().unwrap()).max_w_full().max_h(px(200.0)).into_any_element()
+        } else if let (EntryKind::Image, true, Some(p)) = (e.kind, on_disk.small, file.clone()) {
+            img(p).max_w_full().max_h(px(200.0)).into_any_element()
         } else if video && player.is_none() {
             // Only the play button over it.
             div().into_any_element()
