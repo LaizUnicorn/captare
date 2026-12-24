@@ -368,7 +368,9 @@ impl Client<'_> {
     /// OpenAI's own list and the ones made after it.
     fn openai_models(&self) -> Result<Vec<Model>> {
         let provider = self.settings.provider.as_str();
-        if key_is_optional(self.settings) && let Some(found) = self.local_models() {
+        let probe_local = providers::find(provider).is_some_and(|p| p.local)
+            || Url::parse(self.base.trim()).is_ok_and(|u| may_be_local(&u));
+        if key_is_optional(self.settings) && probe_local && let Some(found) = self.local_models() {
             return Ok(found);
         }
         let v = self.ask(self.bearer(Request::get(format!("{}/models", self.openai_base()))))?;
@@ -393,8 +395,8 @@ impl Client<'_> {
         let lm_studio = || {
             let v = get("/api/v1/models")?;
             let list = v["models"].as_array()?;
-            // Another server's list wouldn't have both.
-            list.iter().all(|m| m["key"].is_string() && m["type"].is_string()).then(|| {
+            // Empty or another server's list doesn't prove LM Studio; fall through.
+            (!list.is_empty() && list.iter().all(|m| m["key"].is_string() && m["type"].is_string())).then(|| {
                 list.iter().filter(|m| m["capabilities"]["vision"] == true).filter_map(|m| Some(Model::new(m["key"].as_str()?, m["display_name"].as_str().unwrap_or_default()))).collect()
             })
         };
@@ -412,17 +414,16 @@ impl Client<'_> {
 
     fn anthropic_models(&self) -> Result<Vec<Model>> {
         let v = self.ask(self.anthropic(Request::get(format!("{}/v1/models?limit=1000", self.anthropic_base()))))?;
-        let list = v["data"].as_array().into_iter().flatten();
-        Ok(list.filter(|m| m["capabilities"]["image_input"]["supported"] != false).filter_map(|m| Some(Model::new(m["id"].as_str()?, m["display_name"].as_str().unwrap_or_default()))).collect())
+        let list = v["data"].as_array().ok_or_else(|| anyhow!("{} has no list of its models at this address", self.name))?;
+        Ok(list.iter().filter(|m| m["capabilities"]["image_input"]["supported"] != false).filter_map(|m| Some(Model::new(m["id"].as_str()?, m["display_name"].as_str().unwrap_or_default()))).collect())
     }
 
     fn google_models(&self) -> Result<Vec<Model>> {
         let v = self.ask(self.google(Request::get(format!("{}/v1beta/models?pageSize=1000", self.base))))?;
         let answers = |m: &Value| m["supportedGenerationMethods"].as_array().is_some_and(|a| a.iter().any(|x| x == "generateContent"));
-        Ok(v["models"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let list = v["models"].as_array().ok_or_else(|| anyhow!("{} has no list of its models at this address", self.name))?;
+        Ok(list
+            .iter()
             .filter(|m| answers(m))
             .filter_map(|m| {
                 let id = m["name"].as_str()?;
@@ -435,14 +436,15 @@ impl Client<'_> {
     fn xai_models(&self) -> Result<Vec<Model>> {
         let v = self.ask(self.bearer(Request::get(format!("{}/language-models", self.base))))?;
         let has = |list: &Value, what: &str| list.as_array().is_some_and(|a| a.iter().any(|x| x == what));
-        let list = v["models"].as_array().into_iter().flatten();
-        Ok(list.filter(|m| has(&m["input_modalities"], "image") && has(&m["output_modalities"], "text")).filter_map(|m| Some(Model::new(m["id"].as_str()?, ""))).collect())
+        let list = v["models"].as_array().ok_or_else(|| anyhow!("{} has no list of its models at this address", self.name))?;
+        Ok(list.iter().filter(|m| has(&m["input_modalities"], "image") && has(&m["output_modalities"], "text")).filter_map(|m| Some(Model::new(m["id"].as_str()?, ""))).collect())
     }
 
     /// Many of Amazon's models are only reached through an "inference profile", whose id
     /// is the model's with the area in front (`global.`, `us.`, …).
     fn bedrock_models(&self) -> Result<Vec<Model>> {
         let v = self.ask(self.bedrock("bedrock", &["foundation-models"], &[("byOutputModality", "TEXT")], None)?)?;
+        let summaries = v["modelSummaries"].as_array().ok_or_else(|| anyhow!("{} has no list of its models at this address", self.name))?;
         let profiles = self.bedrock("bedrock", &["inference-profiles"], &[("maxResults", "1000")], None).and_then(|r| self.ask(r)).unwrap_or_else(|e| {
             log::warn!("no list of inference profiles: {e:#}");
             Value::Null
@@ -459,7 +461,7 @@ impl Client<'_> {
         }
         let has = |list: &Value, what: &str| list.as_array().is_some_and(|a| a.iter().any(|x| x == what));
         let mut out = Vec::new();
-        for m in v["modelSummaries"].as_array().into_iter().flatten().filter(|m| has(&m["inputModalities"], "IMAGE") && has(&m["outputModalities"], "TEXT")) {
+        for m in summaries.iter().filter(|m| has(&m["inputModalities"], "IMAGE") && has(&m["outputModalities"], "TEXT")) {
             let Some(id) = m["modelId"].as_str() else { continue };
             let name = format!("{} {}", m["providerName"].as_str().unwrap_or_default(), m["modelName"].as_str().unwrap_or_default());
             let ids = through.get(id).map(Vec::as_slice).unwrap_or_default();
@@ -488,10 +490,10 @@ fn read_cache(file: &Path) -> BTreeMap<String, Kept> {
     std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// The list belongs to the provider at that address, not to what it was asked with.
+/// The list belongs to the provider at that address and API format, not to what it was asked with.
 fn cache_key(settings: &AiSettings) -> String {
     let place = if settings.format() == Format::Converse { settings.aws_region.trim() } else { settings.base_url.trim().trim_end_matches('/') };
-    format!("{} {place}", settings.provider)
+    format!("{} {:?} {place}", settings.provider, settings.format())
 }
 
 fn now() -> u64 {
@@ -517,6 +519,8 @@ pub fn keep(settings: &AiSettings, models: &[Model]) {
 }
 
 fn keep_in(file: &Path, settings: &AiSettings, models: &[Model]) -> Result<()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut all = read_cache(file);
     // Lists of servers that aren't used any more go after a while.
     let limit = now().saturating_sub(90 * 24 * 3600);

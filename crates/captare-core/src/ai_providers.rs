@@ -100,9 +100,12 @@ pub fn secret(id: &str, field: &str) -> String {
     format!("ai.{id}.{field}")
 }
 
-fn host(url: &str) -> &str {
+fn host(url: &str) -> String {
     let rest = url.trim().split_once("://").map_or("", |(_, r)| r);
-    rest.split(['/', '?', '#']).next().unwrap_or_default()
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or(authority).to_ascii_lowercase();
+    let stripped = host_port.strip_suffix(":443").or_else(|| host_port.strip_suffix(":80")).unwrap_or(&host_port);
+    stripped.trim_end_matches('.').to_string()
 }
 
 impl AiSettings {

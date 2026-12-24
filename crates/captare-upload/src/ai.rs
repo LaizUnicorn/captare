@@ -242,8 +242,18 @@ impl<'a> Client<'a> {
 
     fn anthropic_base(&self) -> String {
         if self.settings.provider == providers::MICROSOFT {
-            // Claude is only at the resource's newer address.
-            return format!("{}/anthropic", self.azure_resource().replace(".openai.azure.com", ".services.ai.azure.com"));
+            // Claude is only at the resource's newer address (rewrite only the host suffix).
+            let res = self.azure_resource();
+            if let Some(prefix) = res.strip_suffix(".openai.azure.com") {
+                return format!("{prefix}.services.ai.azure.com/anthropic");
+            }
+            if let Ok(mut u) = Url::parse(res)
+                && let Some(h) = u.host_str().and_then(|h| h.strip_suffix(".openai.azure.com")).map(|p| format!("{p}.services.ai.azure.com"))
+                && u.set_host(Some(&h)).is_ok()
+            {
+                return format!("{}/anthropic", u.as_str().trim_end_matches('/'));
+            }
+            return format!("{res}/anthropic");
         }
         self.base.strip_suffix("/v1").unwrap_or(&self.base).to_string()
     }
@@ -464,7 +474,6 @@ pub fn describe_image(settings: &AiSettings, keys: &Credentials, http_settings: 
     let microsoft = settings.provider == providers::MICROSOFT;
     let mut format = if microsoft && model.to_ascii_lowercase().contains("claude") { Format::Messages } else { settings.format() };
     let mut renamed = false;
-    let mut refused: Option<anyhow::Error> = None;
     loop {
         let resp = client.send(client.question(format, model, prompt, &img, limit)?)?;
         if !resp.is_success() {
@@ -481,10 +490,9 @@ pub fn describe_image(settings: &AiSettings, keys: &Credentials, http_settings: 
             if microsoft && format == Format::Chat && matches!(resp.status, 400 | 404 | 405) {
                 log::info!("no answer from Chat Completions (HTTP {}), trying the Responses API", resp.status);
                 format = Format::Responses;
-                refused = Some(e);
                 continue;
             }
-            return Err(refused.unwrap_or(e));
+            return Err(e);
         }
         let Ok(v) = serde_json::from_str::<Value>(&resp.body) else { bail!("invalid JSON response: {}", snippet(&resp.body)) };
         let a = Answer::read(format, &v);
@@ -536,8 +544,18 @@ impl Answer {
         let mut a = match format {
             Format::Chat => {
                 let content = &v["choices"][0]["message"]["content"];
+                let text = content.as_str().map(str::to_string).unwrap_or_else(|| {
+                    content
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|p| p["thought"] != true && !matches!(p["type"].as_str(), Some("thinking" | "reasoning")))
+                        .filter_map(|p| p["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                });
                 Answer {
-                    text: content.as_str().map(str::to_string).unwrap_or_else(|| parts(content, "").join("\n")),
+                    text,
                     end: str("/choices/0/finish_reason"),
                     why: str("/choices/0/message/refusal"),
                     tokens: (num("/usage/prompt_tokens"), num("/usage/completion_tokens")),

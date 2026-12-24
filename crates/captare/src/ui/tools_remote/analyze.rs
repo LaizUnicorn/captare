@@ -12,6 +12,10 @@ pub async fn analyze_image(png: Vec<u8>, cx: &mut gpui::AsyncApp) -> anyhow::Res
         let st = AppState::get(cx);
         (st.config.ai.clone(), Credentials::saved(&st.config.ai, &st.secrets), st.config.upload.clone())
     });
+    if http.off() {
+        let how = if captare_core::policy::get().no_uploads { tr("The administrator of this computer turned it off.") } else { tr("Turn it back on in Settings, under Uploads & Privacy.") };
+        anyhow::bail!("{} {how}", tr("Uploads are turned off."));
+    }
     if !keys.complete(&settings) && !ai::key_is_optional(&settings) {
         anyhow::bail!("{}", tr("AI image analysis is not configured: set an API key in Tools → Analyze Image…"));
     }
@@ -304,8 +308,9 @@ impl Analyze {
     fn clear_key(&mut self, cx: &mut Context<Self>) {
         let names: &[&str] = if self.by_access_key() { &["access_key", "secret_key", "session_token"] } else { &["api_key"] };
         let id = self.ai.provider.clone();
-        let old = !self.by_access_key() && self.ai.owns_old_key(&id);
         let st = AppState::get_mut(cx);
+        let has_own = st.secrets.get(&ai_providers::secret(&id, "api_key")).is_some();
+        let old = !self.by_access_key() && !has_own && self.ai.owns_old_key(&id);
         for name in names {
             st.secrets.set(ai_providers::secret(&id, name), "");
         }
@@ -384,6 +389,12 @@ impl Analyze {
             return;
         }
         let http = AppState::config(cx).upload.clone();
+        if http.off() {
+            let how = if captare_core::policy::get().no_uploads { tr("The administrator of this computer turned it off.") } else { tr("Turn it back on in Settings, under Uploads & Privacy.") };
+            self.models_error = Some(format!("{} {how}", tr("Uploads are turned off.")));
+            cx.notify();
+            return;
+        }
         self.models_busy = true;
         self.models_error = None;
         cx.spawn(async move |this, cx| {
@@ -398,7 +409,9 @@ impl Analyze {
             let _ = this.update(cx, |v, cx| {
                 v.models_busy = false;
                 let now = v.current_settings(cx);
-                if (&now.provider, &now.base_url, &now.aws_region) == (&asked.provider, &asked.base_url, &asked.aws_region) {
+                if (&now.provider, &now.base_url, &now.aws_region, now.format(), now.aws_access_key)
+                    == (&asked.provider, &asked.base_url, &asked.aws_region, asked.format(), asked.aws_access_key)
+                {
                     match r {
                         Ok(found) => v.models = Some(found),
                         Err(e) => {
@@ -452,6 +465,13 @@ impl Analyze {
             return;
         }
         let http = AppState::config(cx).upload.clone();
+        if http.off() {
+            let how = if captare_core::policy::get().no_uploads { tr("The administrator of this computer turned it off.") } else { tr("Turn it back on in Settings, under Uploads & Privacy.") };
+            self.error = true;
+            self.status = format!("{} {how}", tr("Uploads are turned off."));
+            cx.notify();
+            return;
+        }
         let prompt = settings.prompt.clone();
         let host = destination(&settings);
         self.busy = true;
@@ -615,7 +635,12 @@ impl Analyze {
 
 /// The provider's name; the entry from before the others had their own is described.
 fn provider_label(ai: &AiSettings, id: &str) -> String {
-    if id == AiSettings::OPENAI { tr("OpenAI-compatible").to_string() } else { ai.provider_name(id) }
+    if id == AiSettings::OPENAI {
+        tr("OpenAI-compatible").to_string()
+    } else {
+        let n = ai.provider_name(id);
+        if n.trim().is_empty() { tr("Custom Provider").to_string() } else { n }
+    }
 }
 
 /// Where the image goes, for display. Empty when that isn't known yet.
@@ -623,7 +648,14 @@ fn destination(ai: &AiSettings) -> String {
     if ai.provider == AWS && ai.base_url.is_empty() {
         return format!("bedrock-runtime.{}.amazonaws.com", ai.aws_region);
     }
-    host_of(if ai.base_url.is_empty() { AiSettings::default_base_url(&ai.provider) } else { &ai.base_url })
+    let raw = if ai.base_url.is_empty() { AiSettings::default_base_url(&ai.provider) } else { &ai.base_url };
+    let h = host_of(raw);
+    if ai.provider == MICROSOFT && ai.model.to_ascii_lowercase().contains("claude")
+        && let Some(p) = h.strip_suffix(".openai.azure.com")
+    {
+        return format!("{p}.services.ai.azure.com");
+    }
+    h
 }
 
 /// Which of `all` fit what is typed. All of them do while that is one of them.
@@ -789,6 +821,8 @@ impl Analyze {
                         if let Some(c) = v.ai.custom.iter_mut().find(|c| c.id == id) {
                             c.anthropic = anthropic;
                         }
+                        v.models = None;
+                        v.models_error = None;
                         cx.notify();
                     })
                 },
@@ -805,6 +839,10 @@ impl Analyze {
                 move |access_key, cx| {
                     ent.update(cx, |v, cx| {
                         v.ai.aws_access_key = access_key;
+                        v.api_key.update(cx, |t, cx| t.emplace("", cx));
+                        for k in &v.aws_keys {
+                            k.update(cx, |t, cx| t.emplace("", cx));
+                        }
                         v.has_key = Credentials::saved(&v.ai, &AppState::get(cx).secrets).complete(&v.ai);
                         cx.notify();
                     })
