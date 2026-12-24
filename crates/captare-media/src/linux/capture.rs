@@ -50,13 +50,15 @@ pub enum Source {
     /// A PipeWire stream through the remote `fd` (inherited from Captare), scaled to `frame`
     /// and cut to `crop` (x, y, w, h inside the frame), or the whole frame.
     PipeWire { fd: i32, node: u32, frame: (u32, u32), crop: Option<(u32, u32, u32, u32)> },
+    /// Black pictures: only the sound is recorded.
+    Blank { w: u32, h: u32 },
 }
 
 impl Source {
     /// The size of the recorded pictures (always even).
     pub fn size(&self) -> (u32, u32) {
         match *self {
-            Source::X11 { w, h, .. } => (w & !1, h & !1),
+            Source::X11 { w, h, .. } | Source::Blank { w, h } => (w & !1, h & !1),
             Source::PipeWire { crop: Some((_, _, w, h)), .. } => (w & !1, h & !1),
             Source::PipeWire { frame: (w, h), .. } => (w & !1, h & !1),
         }
@@ -65,7 +67,7 @@ impl Source {
     /// The size of the pictures GStreamer gives.
     fn frame(&self) -> (u32, u32) {
         match *self {
-            Source::X11 { w, h, .. } => (w, h),
+            Source::X11 { w, h, .. } | Source::Blank { w, h } => (w, h),
             Source::PipeWire { frame, .. } => frame,
         }
     }
@@ -102,6 +104,7 @@ impl Source {
     pub fn launch(&self, cursor: bool, fps: u32) -> String {
         let tail = "videoconvert ! video/x-raw,format=BGRx ! appsink name=sink sync=false max-buffers=1 drop=true";
         match self {
+            Source::Blank { w, h } => format!("videotestsrc is-live=true pattern=black ! video/x-raw,width={w},height={h},framerate={fps}/1 ! {tail}"),
             Source::X11 { display, x, y, w, h } => {
                 let display = display.as_ref().map(|d| format!("display-name=\"{d}\" ")).unwrap_or_default();
                 format!(
@@ -204,7 +207,7 @@ pub fn copy_frame(src: &[u8], frame: (u32, u32), stride: usize, crop: (u32, u32,
 }
 
 /// A pipeline ending in an appsink named `sink`.
-struct Pipe {
+pub(super) struct Pipe {
     g: &'static Gst,
     pipeline: Ptr,
     sink: Ptr,
@@ -212,7 +215,7 @@ struct Pipe {
 
 impl Pipe {
     /// Make and start `desc`.
-    fn start(desc: &str) -> Result<Pipe> {
+    pub(super) fn start(desc: &str) -> Result<Pipe> {
         let g = gst()?;
         let mut err = std::ptr::null_mut();
         // SAFETY: a NUL-terminated description; the error is freed by error_text.
@@ -248,7 +251,7 @@ impl Pipe {
     /// The next sample, waiting at most `timeout` ns, given to `read` with its mapped bytes.
     /// `Ok(None)`: nothing in time. Errors on the bus and the end of the stream are errors
     /// ([`Pipe::ended`] tells them apart).
-    fn pull<T>(&self, timeout: u64, read: impl FnOnce(&[u8], Ptr) -> Result<T>) -> Result<Option<T>> {
+    pub(super) fn pull<T>(&self, timeout: u64, read: impl FnOnce(&[u8], Ptr) -> Result<T>) -> Result<Option<T>> {
         let g = self.g;
         // SAFETY: valid appsink; the sample is unmapped and unreffed after `read`.
         unsafe {
@@ -321,7 +324,11 @@ impl Grabber {
     fn open(s: &Source, cursor: bool, fps: u32) -> Result<Grabber> {
         s.check()?;
         let g = gst()?;
-        for e in ["videoconvert", "appsink", if matches!(s, Source::X11 { .. }) { "ximagesrc" } else { "pipewiresrc" }] {
+        for e in ["videoconvert", "appsink", match s {
+            Source::X11 { .. } => "ximagesrc",
+            Source::PipeWire { .. } => "pipewiresrc",
+            Source::Blank { .. } => "videotestsrc",
+        }] {
             if !has_element(g, e) {
                 bail!("the GStreamer element {e} is missing (install {})", if e == "pipewiresrc" { "GStreamer's PipeWire plugin" } else { "gst-plugins-base / gst-plugins-good" });
             }
@@ -381,19 +388,21 @@ impl Sound {
         }
     }
 
-    /// The source element (pulsesrc reaches PipeWire's pulse server too).
-    pub fn source(self) -> &'static str {
-        match self {
-            Sound::System => "pulsesrc device=\"@DEFAULT_MONITOR@\" client-name=Captare do-timestamp=true",
-            Sound::Microphone => "pulsesrc client-name=Captare do-timestamp=true",
-        }
+    /// The source element (pulsesrc reaches PipeWire's pulse server too), of `device` or the
+    /// default one.
+    pub fn source(self, device: Option<&str>) -> String {
+        let device = device.or((self == Sound::System).then_some("@DEFAULT_MONITOR@"));
+        let device = device.map(|d| format!("device=\"{d}\" ")).unwrap_or_default();
+        format!("pulsesrc {device}client-name=Captare do-timestamp=true")
     }
 }
 
-/// The pipeline writing a source's sound in the raw format.
-pub fn sound_launch(source: &str) -> String {
+/// The pipeline writing a source's sound in the raw format, `volume` times as loud.
+pub fn sound_launch(source: &str, volume: f64) -> String {
+    // (Without it at 1, so nothing changes there and one element less is needed.)
+    let volume = if volume == 1.0 { String::new() } else { format!("volume volume={volume} ! ") };
     format!(
-        "{source} ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,rate={SOUND_RATE},channels={SOUND_CHANNELS},layout=interleaved ! appsink name=sink sync=false max-buffers=100"
+        "{source} ! audioconvert ! {volume}audioresample ! audio/x-raw,format=F32LE,rate={SOUND_RATE},channels={SOUND_CHANNELS},layout=interleaved ! appsink name=sink sync=false max-buffers=100"
     )
 }
 
@@ -600,6 +609,17 @@ fn write_sound(mut pipe: Option<Pipe>, sound: Sound, launch: &str, file: std::fs
     Ok(())
 }
 
+/// A sound source of the recording.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoundOf {
+    pub sound: Sound,
+    /// Its raw file.
+    pub path: PathBuf,
+    /// The pulse source, or the default one.
+    pub device: Option<String>,
+    pub volume: f64,
+}
+
 /// `captare-media record` on Linux.
 pub struct Cli {
     pub source: Source,
@@ -609,7 +629,7 @@ pub struct Cli {
     /// None for [`Format::Lossless`].
     pub encoder: Option<Settings>,
     pub hevc: bool,
-    pub sound: Vec<(Sound, PathBuf)>,
+    pub sound: Vec<SoundOf>,
     /// The sound begins switched off.
     pub sound_off: bool,
     /// How the pictures are enlarged (`--scale`, `--scale-filter`).
@@ -663,6 +683,7 @@ impl Cli {
                 };
                 Source::PipeWire { fd: fd as i32, node: node as u32, frame: (fw as u32, fh as u32), crop }
             }
+            "blank" => Source::Blank { w: 32, h: 32 },
             other => bail!("unknown source {other}"),
         };
         source.check()?;
@@ -716,7 +737,12 @@ impl Cli {
                 if format == Format::Lossless {
                     bail!("an animation has no sound");
                 }
-                sound.push((s, PathBuf::from(p)));
+                let device = get(&format!("{opt}-device")).filter(|d| !d.is_empty());
+                if device.as_ref().is_some_and(|d| d.contains(['"', '\\']) || d.chars().any(char::is_control)) {
+                    bail!("--{opt}-device: unexpected name");
+                }
+                let volume = num(&format!("{opt}-volume"), 1.0)?.clamp(0.0, 4.0);
+                sound.push(SoundOf { sound: s, path: PathBuf::from(p), device, volume });
             }
         }
         Ok(Cli { source, cursor: get("cursor").as_deref() != Some("0"), fps, format, encoder, hevc, sound, sound_off: get("sound-off").as_deref() == Some("1"), upscale })
@@ -742,7 +768,11 @@ pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static At
     let (mut tracks, mut silent) = (Vec::new(), Vec::new());
     let stdout = std::io::stdout();
     // The sources start together, each given at most SOUND_START.
-    let pending: Vec<_> = cli.sound.iter().map(|(s, path)| (s, path, SoundTrack::begin(*s, sound_launch(s.source()), path, start.clone(), sound_on))).collect();
+    let pending: Vec<_> = cli
+        .sound
+        .iter()
+        .map(|s| (s.sound, &s.path, SoundTrack::begin(s.sound, sound_launch(&s.sound.source(s.device.as_deref()), s.volume), &s.path, start.clone(), sound_on)))
+        .collect();
     let deadline = Instant::now() + SOUND_START;
     for (s, path, p) in pending {
         match p.and_then(|p| p.ready(deadline)) {
@@ -771,8 +801,8 @@ pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static At
         Ok(x) => x,
         Err(e) => {
             drop(tracks);
-            for (_, p) in &cli.sound {
-                let _ = std::fs::remove_file(p);
+            for s in &cli.sound {
+                let _ = std::fs::remove_file(&s.path);
             }
             let _ = std::fs::remove_file(output);
             return Err(e);
@@ -850,6 +880,8 @@ mod tests {
             ("format", "mkv"),
             ("sound-system", "/run/a.raw"),
             ("sound-mic", "/run/b.raw"),
+            ("sound-mic-device", "usb mic"),
+            ("sound-mic-volume", "1.5"),
         ])
         .unwrap();
         assert_eq!(c.source, Source::PipeWire { fd: 7, node: 42, frame: (2560, 1440), crop: Some((160, 200, 202, 102)) });
@@ -857,7 +889,12 @@ mod tests {
         assert!(c.cursor && c.hevc);
         assert_eq!(c.encoder.as_ref().unwrap().kind, Kind::X265);
         assert_eq!(c.encoder.as_ref().unwrap().container, Container::Matroska);
-        assert_eq!(c.sound, vec![(Sound::System, PathBuf::from("/run/a.raw")), (Sound::Microphone, PathBuf::from("/run/b.raw"))]);
+        let of = |sound, path: &str, device: Option<&str>, volume| SoundOf { sound, path: path.into(), device: device.map(Into::into), volume };
+        assert_eq!(c.sound, [of(Sound::System, "/run/a.raw", None, 1.0), of(Sound::Microphone, "/run/b.raw", Some("usb mic"), 1.5)]);
+        assert_eq!(Sound::System.source(None), "pulsesrc device=\"@DEFAULT_MONITOR@\" client-name=Captare do-timestamp=true");
+        assert_eq!(Sound::Microphone.source(None), "pulsesrc client-name=Captare do-timestamp=true");
+        assert_eq!(Sound::Microphone.source(Some("usb mic")), "pulsesrc device=\"usb mic\" client-name=Captare do-timestamp=true");
+        assert!(!sound_launch("x", 1.0).contains("volume") && sound_launch("x", 1.5).contains("! volume volume=1.5 !"));
         let l = c.source.launch(true, 30);
         assert!(l.starts_with("pipewiresrc fd=7 path=42 do-timestamp=true keepalive-time=1000 always-copy=true ! videoconvert ! videoscale ! video/x-raw,width=2560,height=1440"), "{l}");
         // The whole frame, evened.
@@ -885,6 +922,7 @@ mod tests {
             vec![("source", "pipewire"), ("pipewire-fd", "3"), ("pipewire-node", "1")],
             vec![("source", "pipewire"), ("pipewire-fd", "3"), ("pipewire-node", "1"), ("frame", "64x64"), ("rect", "32,0,40,64")],
             vec![("source", "wayland"), ("rect", "0,0,64,64")],
+            vec![("source", "blank"), ("sound-mic", "a.raw"), ("sound-mic-device", "a\" ! filesink")],
         ] {
             assert!(cli(&bad).is_err(), "{bad:?}");
         }
@@ -1004,7 +1042,7 @@ mod tests {
         let path = dir.path().join("tone.raw");
         static ON: AtomicBool = AtomicBool::new(true);
         let start = Arc::new(OnceLock::new());
-        let t = SoundTrack::start(Sound::System, sound_launch("audiotestsrc is-live=true freq=440 volume=0.5"), &path, start.clone(), &ON).unwrap();
+        let t = SoundTrack::start(Sound::System, sound_launch("audiotestsrc is-live=true freq=440 volume=0.5", 1.0), &path, start.clone(), &ON).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 0, "sound before the first picture");
         start.set(Instant::now()).unwrap();
@@ -1021,7 +1059,7 @@ mod tests {
         assert!(samples.as_chunks::<2>().0.iter().take(48000).all(|f| f[0] == f[1]));
         // A source that can't start is an error, and leaves no file.
         let bad = dir.path().join("bad.raw");
-        assert!(SoundTrack::start(Sound::Microphone, sound_launch("nosuchsrc"), &bad, start, &ON).is_err());
+        assert!(SoundTrack::start(Sound::Microphone, sound_launch("nosuchsrc", 1.0), &bad, start, &ON).is_err());
         assert!(!bad.exists());
     }
 
@@ -1040,7 +1078,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tone.raw");
         let start = Arc::new(OnceLock::new());
-        let t = SoundTrack::start(Sound::System, sound_launch("audiotestsrc is-live=true freq=440 volume=0.5"), &path, start.clone(), &ON).unwrap();
+        let t = SoundTrack::start(Sound::System, sound_launch("audiotestsrc is-live=true freq=440 volume=0.5", 1.0), &path, start.clone(), &ON).unwrap();
         start.set(Instant::now()).unwrap();
         for on in [true, false, true, false] {
             std::thread::sleep(Duration::from_secs(1));

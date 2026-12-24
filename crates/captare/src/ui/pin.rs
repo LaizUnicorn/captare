@@ -15,6 +15,8 @@ use gpui::{
 };
 use image::RgbaImage;
 
+use captare_core::config::{Corner, PinSettings};
+
 use crate::i18n::tr;
 use crate::theme::{Theme, with_alpha};
 use crate::ui::widgets::icon_button;
@@ -30,14 +32,43 @@ pub struct Pin {
     menu: bool,
     path: Option<PathBuf>,
     focus: FocusHandle,
+    look: PinSettings,
+}
+
+/// Room around the border for the shadow, in points.
+const SHADOW: f32 = 16.0;
+
+/// What is around the picture on each side, in points: the shadow's room and the border.
+/// Whole pixels, so the picture stays sharp.
+fn frame(look: &PinSettings, scale: f32) -> (f32, f32) {
+    let scale = scale.max(0.5);
+    let whole = |v: f32| (v * scale).round() / scale;
+    (if look.shadow { whole(SHADOW) } else { 0.0 }, whole(look.border.min(20) as f32))
+}
+
+/// The top left of a pin of `size` in the area `b`: in `corner`, else the middle.
+fn place(b: Bounds<gpui::Pixels>, size: gpui::Size<gpui::Pixels>, corner: Option<Corner>, shadow: bool) -> gpui::Point<gpui::Pixels> {
+    let gap = px(if shadow { 0.0 } else { 10.0 });
+    let (left, top) = (b.origin.x + gap, b.origin.y + gap);
+    let (right, bottom) = (b.right() - size.width - gap, b.bottom() - size.height - gap);
+    match corner {
+        None => Bounds::centered_at(b.center(), size).origin,
+        Some(Corner::TopLeft) => point(left, top),
+        Some(Corner::TopRight) => point(right, top),
+        Some(Corner::BottomLeft) => point(left, bottom),
+        Some(Corner::BottomRight) => point(right, bottom),
+    }
 }
 
 impl Pin {
     fn set_zoom(&mut self, z: f32, window: &mut Window) {
         self.zoom = z.clamp(self.zooms.0, self.zooms.1);
         // By the scale of the monitor it is on now.
-        let k = self.zoom / window.scale_factor().max(0.5);
-        window.resize(size(px(self.pixels.0 * k), px(self.pixels.1 * k)));
+        let scale = window.scale_factor();
+        let k = self.zoom / scale.max(0.5);
+        let (room, border) = frame(&self.look, scale);
+        let more = 2.0 * (room + border);
+        window.resize(size(px(self.pixels.0 * k + more), px(self.pixels.1 * k + more)));
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -116,19 +147,19 @@ impl Pin {
 }
 
 impl Render for Pin {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx).clone();
         let img = self.render.clone();
         let opacity = self.opacity;
         let accent = theme.accent;
+        let (room, border) = frame(&self.look, window.scale_factor());
         let mut root = div()
             .id("pin")
             .track_focus(&self.focus)
             .size_full()
             .relative()
             .opacity(opacity)
-            .border_1()
-            .border_color(with_alpha(accent, 0.8))
+            .p(px(room))
             .on_key_down(cx.listener(|p, ev: &KeyDownEvent, w, cx| p.on_key(ev, w, cx)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -161,20 +192,28 @@ impl Render for Pin {
                 cx.notify();
             }))
             .child(
-                canvas(
-                    |_, _, _| {},
-                    move |b, _, window, _| {
-                        let _ = window.paint_image(b, b, Default::default(), 0.0, img.clone(), 0, false);
-                    },
-                )
-                .size_full(),
+                div()
+                    .size_full()
+                    .when(border > 0.0, |d| d.border(px(border)).border_color(with_alpha(accent, 0.8)))
+                    .when(room > 0.0, |d| {
+                        d.shadow(vec![gpui::BoxShadow { color: gpui::hsla(0.0, 0.0, 0.0, 0.5).into(), offset: point(px(0.0), px(2.0)), blur_radius: px(10.0), spread_radius: px(0.0), inset: false }])
+                    })
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |b, _, window, _| {
+                                let _ = window.paint_image(b, b, Default::default(), 0.0, img.clone(), 0, false);
+                            },
+                        )
+                        .size_full(),
+                    ),
             );
         if self.menu {
             root = root.child(
                 div()
                     .absolute()
-                    .top(px(6.0))
-                    .right(px(6.0))
+                    .top(px(6.0 + room))
+                    .right(px(6.0 + room))
                     .flex()
                     .gap_0p5()
                     .p_1()
@@ -223,7 +262,8 @@ pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
     let (iw, ih) = (image.width() as f32, image.height() as f32);
     let display = crate::ui::window::primary_area(cx);
     let (maxw, maxh) = display.map(|b| (f32::from(b.size.width) * 0.8, f32::from(b.size.height) * 0.8)).unwrap_or((1200.0, 800.0));
-    let origin = display.map(|b| b.center()).unwrap_or(point(px(400.0), px(300.0)));
+    let look = crate::state::AppState::config(cx).pin.clone();
+    let wanted = look.scale.clamp(10, 800) as f32 / 100.0;
     // Sized for the primary monitor's scale before it opens: a window can only be resized
     // from its top-left corner, which left pins off-centre above 100 %.
     let guess = crate::ui::window::known_layout()
@@ -231,7 +271,17 @@ pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
         .filter(|s| s.is_finite() && *s > 0.0)
         .unwrap_or(1.0);
     let (base0, fit0) = pin_size((iw, ih), guess, (maxw, maxh));
-    let bounds = Bounds::centered_at(origin, size(px(base0.0 * fit0), px(base0.1 * fit0)));
+    let shape = look.clone();
+    let outer = move |base: (f32, f32), zoom: f32, scale: f32| {
+        let (room, border) = frame(&shape, scale);
+        size(px(base.0 * zoom + 2.0 * (room + border)), px(base.1 * zoom + 2.0 * (room + border)))
+    };
+    let start = |fit: f32, base: (f32, f32)| wanted.min((maxw / base.0).min(maxh / base.1).max(fit));
+    let whole = outer(base0, start(fit0, base0), guess);
+    let bounds = match display {
+        Some(b) => Bounds::new(place(b, whole, look.corner, look.shadow), whole),
+        None => Bounds::centered_at(point(px(400.0), px(300.0)), whole),
+    };
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
@@ -262,11 +312,13 @@ pub fn open(image: RgbaImage, path: Option<PathBuf>, cx: &mut App) {
         // when the window's scale isn't the one guessed.
         let scale = window.scale_factor();
         let (base, fit) = pin_size((iw, ih), scale, (maxw, maxh));
+        let zoom = start(fit, base);
         if (scale.max(0.5) - guess.max(0.5)).abs() > 0.01 {
             log::debug!("pin opened at scale {scale}, not {guess}: resized");
-            window.resize(size(px(base.0 * fit), px(base.1 * fit)));
+            window.resize(outer(base, zoom, scale));
         }
-        cx.new(|_| Pin { image: Arc::new(image), render, zoom: fit, opacity: 1.0, pixels: (iw, ih), zooms: zoom_limits((iw, ih), fit), menu: false, path, focus })
+        let opacity = look.opacity.clamp(15, 100) as f32 / 100.0;
+        cx.new(|_| Pin { image: Arc::new(image), render, zoom, opacity, pixels: (iw, ih), zooms: zoom_limits((iw, ih), fit), menu: false, path, focus, look })
     });
     match res {
         Ok(h) => {
@@ -306,6 +358,22 @@ mod tests {
         // Too big: shrunk to fit.
         let ((w, h), fit) = pin_size((4000.0, 1000.0), 1.0, (2000.0, 800.0));
         assert_eq!((w, h, fit), (4000.0, 1000.0, 0.5));
+    }
+
+    #[test]
+    fn pins_open_in_a_corner() {
+        let b = Bounds::new(point(px(100.0), px(0.0)), size(px(1000.0), px(600.0)));
+        let s = size(px(200.0), px(100.0));
+        assert_eq!(place(b, s, None, false), point(px(500.0), px(250.0)));
+        assert_eq!(place(b, s, Some(Corner::TopLeft), false), point(px(110.0), px(10.0)));
+        assert_eq!(place(b, s, Some(Corner::BottomRight), true), point(px(900.0), px(500.0)));
+        // The frame is whole pixels at any scale.
+        let look = PinSettings { border: 1, shadow: true, ..Default::default() };
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let (room, border) = frame(&look, scale);
+            assert!(((room * scale).fract()).abs() < 1e-3 && ((border * scale).fract()).abs() < 1e-3 && border > 0.0, "{scale}");
+        }
+        assert_eq!(frame(&PinSettings { border: 0, ..Default::default() }, 1.25), (0.0, 0.0));
     }
 
     #[test]

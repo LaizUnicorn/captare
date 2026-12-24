@@ -3,8 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 mod catalog;
+mod more;
 mod params;
 
+pub use more::{MoreEffect, MoreValue};
 pub use params::{ParamInfo, ParamKind, ANCHORS};
 
 /// RGBA color, serialized as `"#rrggbbaa"`.
@@ -580,6 +582,12 @@ pub enum ImageEffect {
         to: Rgba,
         angle: f32,
     },
+    /// One of ShareX's newer effects, by its name in [`MoreEffect`].
+    More {
+        effect: String,
+        #[serde(flatten)]
+        values: std::collections::BTreeMap<String, MoreValue>,
+    },
 }
 
 /// Title bar look of [`ImageEffect::WindowFrame`].
@@ -591,12 +599,43 @@ pub enum FrameStyle {
     Windows,
 }
 
+/// An effect of a preset, and whether it is used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EffectStep {
+    /// Off: it keeps its place and settings, but does nothing.
+    #[serde(default = "yes", skip_serializing_if = "is_on")]
+    pub enabled: bool,
+    #[serde(flatten)]
+    pub effect: ImageEffect,
+}
+
+fn is_on(on: &bool) -> bool {
+    *on
+}
+
+impl From<ImageEffect> for EffectStep {
+    fn from(effect: ImageEffect) -> EffectStep {
+        EffectStep { enabled: true, effect }
+    }
+}
+
 /// A named, ordered list of effects.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EffectPreset {
     pub name: String,
     #[serde(default)]
-    pub effects: Vec<ImageEffect>,
+    pub effects: Vec<EffectStep>,
+}
+
+impl EffectPreset {
+    pub fn new(name: impl Into<String>, effects: impl IntoIterator<Item = ImageEffect>) -> EffectPreset {
+        EffectPreset { name: name.into(), effects: effects.into_iter().map(Into::into).collect() }
+    }
+
+    /// The effects that are on, in order.
+    pub fn active(&self) -> Vec<ImageEffect> {
+        self.effects.iter().filter(|e| e.enabled).map(|e| e.effect.clone()).collect()
+    }
 }
 
 #[cfg(test)]
@@ -614,7 +653,11 @@ mod tests {
 
     #[test]
     fn effects_serde() {
-        let p = EffectPreset { name: "x".into(), effects: ImageEffect::catalog() };
+        let mut p = EffectPreset::new("x", ImageEffect::catalog());
+        assert_eq!(p.active().len(), p.effects.len());
+        assert!(!toml::to_string(&p).unwrap().contains("enabled"));
+        p.effects[3].enabled = false;
+        assert_eq!(p.active().len() + 1, p.effects.len());
         let s = toml::to_string(&p).unwrap();
         let back: EffectPreset = toml::from_str(&s).unwrap();
         assert_eq!(p, back);
@@ -683,16 +726,16 @@ keep_aspect = true
         let c: C = toml::from_str(old).unwrap();
         let e = &c.effect_presets[0].effects;
         assert_eq!(e.len(), 9);
-        assert!(matches!(e[3], ImageEffect::TornEdge { top: true, curved_edges: true, .. }));
-        assert!(matches!(e[5], ImageEffect::Rotate { upsize: true, clip: false, .. }));
-        assert!(matches!(e[6], ImageEffect::Pixelate { border_size: 0, .. }));
+        assert!(matches!(e[3].effect, ImageEffect::TornEdge { top: true, curved_edges: true, .. }));
+        assert!(matches!(e[5].effect, ImageEffect::Rotate { upsize: true, clip: false, .. }));
+        assert!(matches!(e[6].effect, ImageEffect::Pixelate { border_size: 0, .. }));
     }
 
     #[test]
     fn params_cover_fields_and_round_trip() {
         for mut e in ImageEffect::catalog() {
             let v = serde_json::to_value(&e).unwrap();
-            let fields: Vec<String> = v.as_object().unwrap().keys().filter(|k| *k != "type").cloned().collect();
+            let fields: Vec<String> = v.as_object().unwrap().keys().filter(|k| *k != "type" && !(*k == "effect" && matches!(e, ImageEffect::More { .. }))).cloned().collect();
             let params = e.params();
             for f in &fields {
                 assert!(params.iter().any(|p| p.key == f), "{}: field {f} has no ParamInfo", e.name());

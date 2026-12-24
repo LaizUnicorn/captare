@@ -177,10 +177,12 @@ impl MainWindow {
                         let cur = opts_of(&id).get(key).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| f.default.to_string());
                         let id2 = id.clone();
                         let id3 = id.clone();
+                        // A shared or local web folder is one; the rest are key files.
+                        let folder = key == "directory";
                         let field = self.bound_text(
                             &format!("uf-{cfg_key}"),
                             cur,
-                            "/path/to/file",
+                            if folder { "/path/to/folder" } else { "/path/to/file" },
                             move |c, v| {
                                 c.uploaders.entry(id2).or_default().insert(key.to_string(), toml::Value::String(v));
                             },
@@ -195,7 +197,8 @@ impl MainWindow {
                             .child(icon_button("folder", tr("Browse…"), t).id(ElementId::Name(format!("browse-{cfg_key}").into())).on_click(move |_, _, cx| {
                                 let id = id3.clone();
                                 cx.spawn(async move |cx| {
-                                    let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Choose File"), false, false, &[]) }).await;
+                                    let title = if folder { tr("Choose Folder") } else { tr("Choose File") };
+                                    let r = cx.background_spawn(async move { crate::ui::dialogs::open_file_dialog(title, false, folder, &[]) }).await;
                                     if let Err(e) = &r {
                                         cx.update(|cx| crate::pipeline::error(tr("File dialog failed"), e, cx));
                                     }
@@ -216,7 +219,8 @@ impl MainWindow {
                         let cur = opts_of(&id).get(key).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_else(|| f.default.to_string());
                         let id2 = id.clone();
                         let number = matches!(f.kind, FieldKind::Number);
-                        self.bound_text(
+                        let pick = captare_upload::browse::folder_key(&id) == Some(key) && u.is_configured(&opts_of(&id), &AppState::get(cx).secrets);
+                        let field = self.bound_text(
                             &format!("uf-{cfg_key}"),
                             cur,
                             "",
@@ -226,8 +230,17 @@ impl MainWindow {
                             },
                             window,
                             cx,
-                        )
-                        .into_any_element()
+                        );
+                        let id3 = id.clone();
+                        div()
+                            .flex()
+                            .gap_1()
+                            .items_center()
+                            .child(div().flex_1().min_w_0().child(field))
+                            .when(pick, |d| {
+                                d.child(icon_button("folder", tr("Browse…"), t).id(ElementId::Name(format!("browse-{cfg_key}").into())).on_click(move |_, _, cx| crate::ui::tools_remote::pick_folder(id3.clone(), cx)))
+                            })
+                            .into_any_element()
                     }
                 };
                 // Help texts carry long console URLs: give them break points.

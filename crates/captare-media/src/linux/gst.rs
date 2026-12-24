@@ -116,6 +116,13 @@ api! {
     g_value_unset: fn(*mut GValue) -> ();
     g_object_set_property: fn(Ptr, *const c_char, *const GValue) -> ();
     g_object_unref: fn(Ptr) -> ();
+    gst_device_provider_factory_get_by_name: fn(*const c_char) -> Ptr;
+    gst_device_provider_get_devices: fn(Ptr) -> Ptr;
+    gst_device_get_display_name: fn(Ptr) -> *mut c_char;
+    gst_device_has_classes: fn(Ptr, *const c_char) -> c_int;
+    g_value_get_string: fn(*const GValue) -> *const c_char;
+    g_object_get_property: fn(Ptr, *const c_char, *mut GValue) -> ();
+    g_list_free: fn(Ptr) -> ();
     g_error_free: fn(Ptr) -> ();
     g_free: fn(Ptr) -> ();
 }
@@ -131,6 +138,8 @@ pub struct GValue {
 
 /// GLib's type number of booleans.
 const G_TYPE_BOOLEAN: usize = 5 << 2;
+/// And of strings.
+pub const G_TYPE_STRING: usize = 16 << 2;
 
 /// What a pipeline's FFmpeg H.264 decoder is to do with damaged pictures.
 struct Damaged {

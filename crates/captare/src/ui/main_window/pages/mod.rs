@@ -3,6 +3,7 @@
 mod about;
 mod archive;
 mod backup;
+mod custom_uploader_form;
 pub(super) mod custom_uploaders;
 mod destinations;
 mod effects;

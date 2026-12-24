@@ -51,6 +51,8 @@ use shapes::*;
 pub enum OverlayMode {
     Region,
     Freehand,
+    /// Like Region, with the ellipse inside the area as the shape.
+    Ellipse,
     Window,
     ColorPicker,
     Ruler,
@@ -304,7 +306,9 @@ enum Handle {
 
 #[derive(Clone, Copy, Debug)]
 enum Drag {
-    New { anchor: (f32, f32) },
+    /// `held`: Ctrl has been down since the press (it adds a region), so it doesn't move the
+    /// area until it was let go.
+    New { anchor: (f32, f32), held: bool },
     Move { grab: (f32, f32), orig: RectF },
     Resize { handle: Handle, orig: RectF, grab: (f32, f32) },
     Freehand,
@@ -350,7 +354,18 @@ pub struct Session {
     extra: Vec<RectF>,
     freehand: Vec<(f32, f32)>,
     hovered_window: Option<usize>,
+    /// The windows whose parts were looked for.
+    looked_into: std::collections::HashSet<String>,
+    /// The area is taken whole, whatever the shape (a mouse button chose it).
+    whole: bool,
+    /// For the mouse button that captures it.
+    last_region: Option<Rect>,
     ruler: Option<((f32, f32), (f32, f32))>,
+    /// Measure: how far the color under the mouse reaches, and whether a click holds it.
+    edges: Option<Edges>,
+    edges_held: bool,
+    /// How different (0-255) a color may be before it counts as an edge.
+    tolerance: u8,
     magnifier_zoom: u32,
     done: Option<oneshot::Sender<Option<OverlayResult>>>,
     handles: Vec<AnyWindowHandle>,
@@ -472,13 +487,13 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
         .collect();
     // Only Windows tells where the mouse is at once.
     let toolbar_monitor = if cfg!(windows) { shots.iter().position(|s| s.monitor.logical.contains(cursor.0 as i32, cursor.1 as i32)) } else { None };
-    let annotate = settings.annotation_toolbar && matches!(mode, OverlayMode::Region | OverlayMode::Freehand);
+    let annotate = settings.annotation_toolbar && matches!(mode, OverlayMode::Region | OverlayMode::Freehand | OverlayMode::Ellipse);
     let style = Style { stroke: crgba(0xef4444, 255), shadow: true, ..Default::default() };
     let cursor_layer = mouse.layer.map(|l| {
         let r = crate::images::to_render(&l.image);
         (l, r)
     });
-    let session = cx.new(|_| Session {
+    let session = cx.new(|cx| Session {
         cursor_layer,
         cursor_on: mouse.on,
         mode,
@@ -493,7 +508,13 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
         extra: vec![],
         freehand: vec![],
         hovered_window: None,
+        looked_into: Default::default(),
+        whole: false,
+        last_region: crate::state::AppState::config(cx).capture.last_region_in(captare_capture::logical_unit()).map(Rect::from_array),
         ruler: None,
+        edges: None,
+        edges_held: false,
+        tolerance: 8,
         done: Some(tx),
         handles: vec![],
         closing: false,
@@ -523,7 +544,7 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
     });
     // The window under the starting point is highlighted (and taken by Enter) before the
     // mouse first moves.
-    session.update(cx, |s, _| s.refresh_hover());
+    session.update(cx, |s, cx| s.refresh_hover(cx));
     #[cfg(target_os = "linux")]
     {
         let weak = session.downgrade();
@@ -542,7 +563,7 @@ pub fn open(mode: OverlayMode, shots: Arc<Vec<MonitorShot>>, windows: Vec<Window
                     }
                     None => s.cursor = centre,
                 }
-                s.refresh_hover();
+                s.refresh_hover(cx);
                 cx.notify();
             });
         })
@@ -889,6 +910,18 @@ pub(crate) fn open_overlay_window<V: 'static + Render>(
         }
         r => r,
     }
+}
+
+/// What Measure found around the mouse, in the overlay's coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Edges {
+    at: (f32, f32),
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    /// In screen pixels.
+    size: (u32, u32),
 }
 
 #[cfg(test)]

@@ -28,6 +28,7 @@ pub struct Config {
     pub actions: Vec<CustomAction>,
     pub history: HistorySettings,
     pub ocr: OcrSettings,
+    pub pin: PinSettings,
     pub upload: UploadSettings,
     pub auto_capture: AutoCaptureSettings,
     pub watch_folders: Vec<WatchFolder>,
@@ -51,12 +52,47 @@ pub struct Config {
     /// The debug log.
     pub logging: crate::logs::Logging,
     pub integrity: crate::integrity::Integrity,
+    /// Captare's own mouse highlighter (Windows).
+    pub mouse_highlighter: MouseHighlighter,
     /// The bar of actions that stays on the screen.
     pub actions_toolbar: ActionsToolbar,
     /// Set when the settings file couldn't be read and these are the defaults: saving
     /// them never replaces that file.
     #[serde(skip)]
     pub load_error: Option<Unreadable>,
+}
+
+/// The marks where the mouse is pressed. Whether it is on is not kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MouseHighlighter {
+    /// Growing rings, not dots.
+    pub rings: bool,
+    /// Left, right and middle button.
+    pub buttons: [bool; 3],
+    pub colors: [[u8; 3]; 3],
+    /// Always a spot under the pointer.
+    pub spot: bool,
+    pub spot_color: [u8; 3],
+    pub size: u32,
+    pub millis: u32,
+    /// On while something is recorded.
+    pub while_recording: bool,
+}
+
+impl Default for MouseHighlighter {
+    fn default() -> Self {
+        Self {
+            rings: true,
+            buttons: [true; 3],
+            colors: [[54, 169, 225], [89, 184, 106], [242, 193, 78]],
+            spot: false,
+            spot_color: [242, 193, 78],
+            size: 60,
+            millis: 500,
+            while_recording: false,
+        }
+    }
 }
 
 /// Put `group` of `c` into a workflow's own settings.
@@ -73,13 +109,15 @@ fn store(t: &mut TaskSettings, c: &Config, group: TaskGroup) {
             (t.image_destination, t.text_destination) = (d.image_destination.clone(), d.text_destination.clone());
             (t.file_destination, t.url_shortener) = (d.file_destination.clone(), d.url_shortener.clone());
             t.fallbacks = d.fallbacks.clone();
+            t.by_type = d.by_type.clone();
         }
         G::Files => {
             (t.subfolder_template, t.filename_template) = (c.task.subfolder_template.clone(), c.task.filename_template.clone());
             t.screenshots_dir = Some(c.output.screenshots_dir.clone());
+            t.if_exists = c.task.if_exists;
         }
         G::Notifications => {
-            t.general = Some(GeneralOverride { show_notifications: c.general.show_notifications, play_sounds: c.general.play_sounds });
+            t.general = Some(GeneralOverride { show_notifications: c.general.show_notifications, play_sounds: c.general.play_sounds, sounds: c.general.sounds.clone() });
             t.notifications = Some(c.notifications.clone());
         }
         G::Image => t.image = Some(ImageOverride::from(&c.output)),
@@ -245,12 +283,14 @@ pub enum ToastClickAction {
     Annotate,
     Upload,
     PinToScreen,
+    /// Delete the file, after a question.
+    DeleteFile,
     /// Do nothing (the pop-up stays).
     Nothing,
 }
 
 impl ToastClickAction {
-    pub const ALL: [ToastClickAction; 12] = [
+    pub const ALL: [ToastClickAction; 13] = [
         ToastClickAction::Close,
         ToastClickAction::OpenUrl,
         ToastClickAction::OpenFile,
@@ -262,6 +302,7 @@ impl ToastClickAction {
         ToastClickAction::Annotate,
         ToastClickAction::Upload,
         ToastClickAction::PinToScreen,
+        ToastClickAction::DeleteFile,
         ToastClickAction::Nothing,
     ];
 
@@ -278,6 +319,7 @@ impl ToastClickAction {
             ToastClickAction::Annotate => "Annotate",
             ToastClickAction::Upload => "Upload",
             ToastClickAction::PinToScreen => "Pin to Screen",
+            ToastClickAction::DeleteFile => "Delete File",
             ToastClickAction::Nothing => "Nothing",
         }
     }
@@ -320,6 +362,36 @@ pub struct NotificationSettings {
     pub left_click: ToastClickAction,
     pub right_click: ToastClickAction,
     pub middle_click: ToastClickAction,
+    /// The buttons of a pop-up about a capture or an upload; none chosen: those that fit it.
+    #[serde(deserialize_with = "crate::task::lenient_list", skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<ToastClickAction>,
+}
+
+/// Which sounds play while [`General::play_sounds`] is on, and the user's own ones (a file;
+/// empty: Captare's). The shutter has its switch in the capture settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundSettings {
+    pub finished: bool,
+    /// After what isn't a capture or an upload: a color copied, a text or QR code read, a
+    /// custom action done.
+    pub action: bool,
+    pub error: bool,
+    #[serde(skip_serializing_if = "is_empty_path")]
+    pub capture_file: PathBuf,
+    #[serde(skip_serializing_if = "is_empty_path")]
+    pub finished_file: PathBuf,
+    #[serde(skip_serializing_if = "is_empty_path")]
+    pub action_file: PathBuf,
+    #[serde(skip_serializing_if = "is_empty_path")]
+    pub error_file: PathBuf,
+}
+
+impl Default for SoundSettings {
+    fn default() -> Self {
+        let none = PathBuf::new;
+        Self { finished: true, action: false, error: true, capture_file: none(), finished_file: none(), action_file: none(), error_file: none() }
+    }
 }
 
 impl Default for NotificationSettings {
@@ -339,6 +411,7 @@ impl Default for NotificationSettings {
             left_click: ToastClickAction::OpenUrl,
             right_click: ToastClickAction::Close,
             middle_click: ToastClickAction::Annotate,
+            buttons: Vec::new(),
         }
     }
 }
@@ -398,6 +471,8 @@ pub struct General {
     /// opens the window). Named `start_in_tray` so the `start_minimized = true` that builds
     /// with it on by default wrote is ignored.
     pub start_in_tray: bool,
+    /// The browser extension may start Captare and hand it links, text and pictures.
+    pub browser_extension: bool,
     /// Closing the main window keeps Captare running in the tray; off, it quits.
     pub close_to_tray: bool,
     /// Look for a new release once a day (the app offers to install it).
@@ -406,9 +481,12 @@ pub struct General {
     pub update_check_time: String,
     /// Show a "!" on the tray icon while an update is available.
     pub update_badge: bool,
+    /// Captare never opens a webcam, nor looks which ones there are.
+    pub block_webcam: bool,
     pub autostart: bool,
     pub show_notifications: bool,
     pub play_sounds: bool,
+    pub sounds: SoundSettings,
     pub hotkey_backend: HotkeyBackend,
     pub hotkeys_enabled: bool,
     /// Action triggered by left-clicking the tray icon.
@@ -454,6 +532,13 @@ pub struct General {
     pub pause_hotkeys_in_fullscreen: bool,
     /// Less room between settings, menu entries and pages.
     pub compact: bool,
+    /// How many entries Recent Items in the tray menu has (0: no Recent Items).
+    pub recent_items: u32,
+    pub recent_oldest_first: bool,
+    /// A shortcut pressed again within this many milliseconds does nothing (0: it does).
+    pub hotkey_repeat_ms: u32,
+    /// The main window stays above other windows (Windows).
+    pub main_window_on_top: bool,
 }
 
 impl General {
@@ -572,6 +657,7 @@ impl Default for General {
             show_tray_icon: true,
             sidebar_logo: false,
             start_in_tray: false,
+            browser_extension: false,
             delete_to_trash: true,
             remember_window_size: true,
             remember_window_position: true,
@@ -579,13 +665,19 @@ impl Default for General {
             tray_progress: true,
             pause_hotkeys_in_fullscreen: false,
             compact: false,
+            recent_items: 10,
+            recent_oldest_first: false,
+            hotkey_repeat_ms: 0,
+            main_window_on_top: false,
             close_to_tray: true,
             check_updates: true,
             update_check_time: "00:00".into(),
             update_badge: true,
+            block_webcam: false,
             autostart: false,
             show_notifications: true,
             play_sounds: true,
+            sounds: SoundSettings::default(),
             hotkey_backend: HotkeyBackend::Auto,
             hotkeys_enabled: true,
             tray_click_action: HotkeyAction::Capture(CaptureKind::Region),
@@ -613,8 +705,12 @@ pub struct CaptureSettings {
     /// Include window decorations/shadow when capturing a window.
     pub window_decorations: bool,
     pub window_shadow: bool,
+    /// Window captures keep the window's own transparency (Windows).
+    pub window_transparent: bool,
     /// Fixed region for `CaptureKind::CustomRegion` (x, y, w, h in global logical px).
     pub custom_region: Option<[i32; 4]>,
+    /// `CaptureKind::CustomWindow` takes the topmost window whose title or program contains this.
+    pub custom_window: String,
     /// Last region selected, stored for `CaptureKind::LastRegion`.
     pub last_region: Option<[i32; 4]>,
     /// Pixels per unit of `last_region` when it was stored (0: not known). On Windows the
@@ -683,7 +779,9 @@ impl Default for CaptureSettings {
             delay_once: false,
             window_decorations: true,
             window_shadow: false,
+            window_transparent: false,
             custom_region: None,
+            custom_window: String::new(),
             last_region: None,
             last_region_unit: 0.0,
             play_shutter_sound: true,
@@ -731,6 +829,15 @@ pub struct RegionSettings {
     pub show_info: bool,
     pub show_fps: bool,
     pub snap_to_windows: bool,
+    /// What inside a window the selection snaps to as well (Windows).
+    pub snap_inside: SnapInside,
+    /// The overlay covers only the monitor the mouse is on; the others stay as they are.
+    pub one_monitor: bool,
+    /// What the other mouse buttons do in the overlay.
+    pub right_click: RegionClick,
+    pub middle_click: RegionClick,
+    pub back_click: RegionClick,
+    pub forward_click: RegionClick,
     /// Allow multiple rectangles in one capture (combined into one image).
     pub multi_region: bool,
     /// Show the quick annotation toolbar inside the region overlay.
@@ -759,6 +866,12 @@ impl Default for RegionSettings {
             show_info: true,
             show_fps: false,
             snap_to_windows: true,
+            snap_inside: SnapInside::Panels,
+            one_monitor: false,
+            right_click: RegionClick::Back,
+            middle_click: RegionClick::Nothing,
+            back_click: RegionClick::Nothing,
+            forward_click: RegionClick::Nothing,
             multi_region: false,
             quick_annotate: true,
             annotation_toolbar: true,
@@ -768,6 +881,35 @@ impl Default for RegionSettings {
             color_format: "$hex".into(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapInside {
+    /// Only whole windows and their content.
+    Nothing,
+    /// The parts Windows itself knows: child windows.
+    #[default]
+    Panels,
+    /// Buttons, lists and pictures too: the program is asked for them (UI Automation).
+    Controls,
+}
+
+/// What a mouse button does while a region is selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegionClick {
+    Nothing,
+    /// Take back the last thing: the drag, the selected shape, the area, then the capture.
+    Back,
+    Cancel,
+    CaptureFullscreen,
+    CaptureMonitor,
+    CaptureLastRegion,
+}
+
+impl RegionClick {
+    pub const ALL: [RegionClick; 6] = [RegionClick::Nothing, RegionClick::Back, RegionClick::Cancel, RegionClick::CaptureFullscreen, RegionClick::CaptureMonitor, RegionClick::CaptureLastRegion];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -829,6 +971,18 @@ pub enum VideoCodec {
     Hevc,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollWith {
+    #[default]
+    Wheel,
+    /// The scroll bar's own messages, for old programs that ignore the wheel.
+    ScrollBar,
+    /// Keys, which go to the window that has the focus.
+    ArrowDown,
+    PageDown,
+}
+
 /// Scrolling capture (ShareX's "Scrolling capture" options).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -847,13 +1001,15 @@ pub struct ScrollingSettings {
     /// Scroll with the real mouse wheel: the pointer moves over the area while it runs.
     /// Off: wheel messages go to the window, which most programs accept.
     pub real_wheel: bool,
+    /// What scrolls the content.
+    pub scroll_with: ScrollWith,
     /// Show the result before it goes through the after-capture tasks.
     pub show_result: bool,
 }
 
 impl Default for ScrollingSettings {
     fn default() -> Self {
-        Self { auto_scroll: true, scroll_to_top: true, scroll_amount: 2, scroll_delay_ms: 450, max_frames: 60, real_wheel: false, show_result: true }
+        Self { auto_scroll: true, scroll_to_top: true, scroll_amount: 2, scroll_delay_ms: 450, max_frames: 60, real_wheel: false, scroll_with: ScrollWith::Wheel, show_result: true }
     }
 }
 
@@ -888,6 +1044,57 @@ pub struct RecordingSettings {
     pub resolution: CaptureResolution,
     /// How enlarged videos and animations are filled in.
     pub resolution_filter: ResolutionFilter,
+    /// The output whose sound is recorded, and the microphone (empty: the default ones).
+    pub speaker_device: Device,
+    pub microphone_device: Device,
+    /// How loud they are recorded, in percent (0-200).
+    pub system_volume: u32,
+    pub microphone_volume: u32,
+    /// Windows: a recorded window is followed when it is moved.
+    pub follow_window: bool,
+    /// Discarding or restarting a recording from its bar or a shortcut asks first.
+    pub confirm_discard: bool,
+    /// The webcam in a small window while recording (never while
+    /// [`General::block_webcam`] is on).
+    pub webcam: Webcam,
+}
+
+/// A device chosen by the user: what the system knows it by, and its name to show while it
+/// isn't connected. No ID: the default one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+
+/// How the webcam is shown while recording.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Webcam {
+    pub show: bool,
+    pub device: Device,
+    /// The width of its window.
+    pub size: u32,
+    pub corner: Corner,
+    /// Round, not rectangular.
+    pub round: bool,
+}
+
+impl Default for Webcam {
+    fn default() -> Self {
+        Webcam { show: false, device: Device::default(), size: 220, corner: Corner::default(), round: true }
+    }
 }
 
 impl Default for RecordingSettings {
@@ -911,6 +1118,13 @@ impl Default for RecordingSettings {
             output_dir: paths::default_recordings_dir(),
             resolution: CaptureResolution::Native,
             resolution_filter: ResolutionFilter::Sharp,
+            speaker_device: Device::default(),
+            microphone_device: Device::default(),
+            system_volume: 100,
+            microphone_volume: 100,
+            follow_window: false,
+            confirm_discard: true,
+            webcam: Webcam::default(),
         }
     }
 }
@@ -997,6 +1211,13 @@ pub struct OutputSettings {
     pub png_compression: PngCompression,
     pub thumbnail_width: u32,
     pub thumbnail_height: u32,
+    /// What a saved thumbnail's name has after the picture's.
+    pub thumbnail_suffix: String,
+    /// No thumbnail of a picture that is no bigger than one.
+    pub thumbnail_skip_small: bool,
+    /// Names say the time this many minutes from UTC (unset: the computer's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_utc_offset: Option<i32>,
     /// Keep auto-increment counter for `%i`.
     pub auto_increment: u64,
     pub strip_metadata: bool,
@@ -1023,6 +1244,9 @@ impl Default for OutputSettings {
             png_compression: PngCompression::Default,
             thumbnail_width: 256,
             thumbnail_height: 0,
+            thumbnail_suffix: "-thumbnail".into(),
+            thumbnail_skip_small: false,
+            name_utc_offset: None,
             auto_increment: 0,
             strip_metadata: true,
         }
@@ -1115,6 +1339,35 @@ pub struct HistorySettings {
     pub preview_zoom_pixels: ResolutionFilter,
     /// Read the text in every capture in the background, so a search finds it.
     pub read_text: bool,
+    /// Note the program and title of the captured window with each capture.
+    pub note_windows: bool,
+    /// The History window opens with the last search.
+    pub remember_search: bool,
+    /// What a click on an entry of the Home page does.
+    pub home_click: HomeClick,
+    /// Where the icon views of the Home page have the names.
+    pub home_names: HomeNames,
+}
+
+/// What a click on an entry of the Home page does (where it can't, it opens the preview).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeClick {
+    #[default]
+    Preview,
+    OpenFile,
+    OpenFolder,
+    OpenLink,
+    Edit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeNames {
+    #[default]
+    Below,
+    Above,
+    Hidden,
 }
 
 /// How the History preview draws a picture shrunk to fit the screen.
@@ -1143,6 +1396,10 @@ impl Default for HistorySettings {
             preview_quality: PreviewQuality::High,
             preview_zoom_pixels: ResolutionFilter::Sharp,
             read_text: false,
+            note_windows: true,
+            remember_search: false,
+            home_click: HomeClick::default(),
+            home_names: HomeNames::default(),
         }
     }
 }
@@ -1219,6 +1476,14 @@ pub struct HistoryViewPrefs {
     /// Grid thumbnail size in pixels (0 = default).
     #[serde(skip_serializing_if = "is_zero")]
     pub thumb: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// Leave out entries whose file is gone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_missing: bool,
+    /// The last search (only with [`HistorySettings::remember_search`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub search: String,
     /// List columns switched off (`"host"`, `"size"`, `"url"`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden_columns: Vec<String>,
@@ -1257,6 +1522,27 @@ impl Default for OcrSettings {
     }
 }
 
+/// How "Pin to Screen" shows a picture.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PinSettings {
+    /// Size it opens at, in percent (less when it doesn't fit the screen).
+    pub scale: u32,
+    /// In percent.
+    pub opacity: u32,
+    /// The corner of the screen it opens in; none: the middle.
+    pub corner: Option<Corner>,
+    /// Width of the border in pixels; 0: none.
+    pub border: u32,
+    pub shadow: bool,
+}
+
+impl Default for PinSettings {
+    fn default() -> Self {
+        Self { scale: 100, opacity: 100, corner: None, border: 1, shadow: false }
+    }
+}
+
 /// The text recognizer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -1289,6 +1575,11 @@ pub struct UploadSettings {
     pub clipboard_text_as_file: bool,
     /// Upload URLs found in clipboard to the URL shortener.
     pub shorten_clipboard_urls: bool,
+    /// Pictures uploaded as files (chosen, dropped, from a watch folder or the browser) go
+    /// through the after-capture tasks first.
+    pub tasks_for_files: bool,
+    /// The same for a picture uploaded from the clipboard.
+    pub tasks_for_clipboard: bool,
     /// HTTP(S) proxy, e.g. `http://127.0.0.1:8080`.
     pub proxy: Option<String>,
     /// Custom Uploaders page: whether the "How to Add a Custom Uploader" guide is
@@ -1306,6 +1597,33 @@ pub struct UploadSettings {
     pub confirm_file_count: u32,
     /// Ask before uploading a file larger than this many MB (0 = never ask).
     pub confirm_file_size_mb: u32,
+    /// Ask before Ctrl+V on Home uploads what is on the clipboard.
+    pub confirm_paste: bool,
+    /// Uploading a link to a file from the clipboard downloads the file and uploads it.
+    pub clipboard_links_as_files: bool,
+    /// Uploading a link from the clipboard shares it with the sharing service.
+    pub clipboard_share_links: bool,
+    /// Uploading the path of a folder from the clipboard uploads a list of what is in it.
+    pub clipboard_index_folders: bool,
+    /// Uploaded files are named by the file name pattern (without `random_file_name`).
+    pub name_files_by_pattern: bool,
+    /// The type of uploaded text, `txt` when empty.
+    pub text_extension: String,
+    /// What goes around an uploaded text, with `%input` for the text; empty: nothing.
+    pub text_wrapper: String,
+    /// `<`, `>`, `&` and quotes of the text are written for HTML inside the wrapper.
+    pub text_wrapper_html: bool,
+    /// Empty the clipboard when an upload starts, so an old link isn't pasted by mistake.
+    pub clear_clipboard: bool,
+    /// Seconds after which the After Upload window closes by itself (0: it stays).
+    pub close_window_after: u32,
+}
+
+impl UploadSettings {
+    /// Whether nothing may be uploaded: turned off by the user or by the administrator.
+    pub fn off(&self) -> bool {
+        self.disabled || crate::policy::get().no_uploads
+    }
 }
 
 impl Default for UploadSettings {
@@ -1322,6 +1640,8 @@ impl Default for UploadSettings {
             strip_metadata: true,
             clipboard_text_as_file: false,
             shorten_clipboard_urls: false,
+            tasks_for_files: false,
+            tasks_for_clipboard: false,
             proxy: None,
             custom_uploader_guide: None,
             copy_formats: Vec::new(),
@@ -1329,6 +1649,16 @@ impl Default for UploadSettings {
             send_later: true,
             confirm_file_count: 10,
             confirm_file_size_mb: 0,
+            confirm_paste: true,
+            clipboard_links_as_files: false,
+            clipboard_share_links: false,
+            clipboard_index_folders: false,
+            name_files_by_pattern: false,
+            text_extension: "txt".into(),
+            text_wrapper: String::new(),
+            text_wrapper_html: false,
+            clear_clipboard: false,
+            close_window_after: 0,
         }
     }
 }
@@ -1385,12 +1715,24 @@ pub struct WatchFolder {
     pub recursive: bool,
     #[serde(default)]
     pub move_to_screenshots_dir: bool,
+    /// The workflow whose settings its files are uploaded with (`None`: the defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+}
+
+impl WatchFolder {
+    /// Whether new files in `dir` are seen.
+    pub fn sees(&self, dir: &Path) -> bool {
+        dir == self.path || (self.recursive && dir.starts_with(&self.path))
+    }
 }
 
 impl Default for Config {
     fn default() -> Self {
         use HotkeyAction as A;
         Self {
+            pin: PinSettings::default(),
+            mouse_highlighter: MouseHighlighter::default(),
             general: General::default(),
             capture: CaptureSettings::default(),
             region: RegionSettings::default(),
@@ -1408,9 +1750,9 @@ impl Default for Config {
                 Workflow::new(A::Ocr, Some("Meta+Shift+T")),
                 Workflow::new(A::ScreenColorPicker, Some("Meta+Shift+C")),
             ],
-            effect_presets: vec![EffectPreset {
-                name: "Showcase".into(),
-                effects: vec![
+            effect_presets: vec![EffectPreset::new(
+                "Showcase",
+                [
                     ImageEffect::RoundedCorners { radius: 10 },
                     ImageEffect::Shadow { radius: 24.0, offset_x: 0, offset_y: 12, color: Rgba([0, 0, 0, 110]) },
                     ImageEffect::BackgroundGradient {
@@ -1421,7 +1763,7 @@ impl Default for Config {
                         radius: 0,
                     },
                 ],
-            }],
+            )],
             actions: vec![CustomAction {
                 name: "Optimize PNG (Oxipng)".into(),
                 program: "oxipng".into(),
@@ -1782,6 +2124,7 @@ impl Config {
         match read_existing(path).map_err(|e| e.to_string())? {
             Some(bytes) => {
                 let c = Self::from_bytes(&bytes)?;
+                crate::naming::set_zone(c.output.name_utc_offset);
                 log::debug!(
                     "{} loaded ({} bytes): {} workflows, {} actions, {} watch folders, {} effect presets",
                     path.display(),
@@ -1852,6 +2195,7 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<()> {
+        crate::naming::set_zone(self.output.name_utc_offset);
         let dir = paths::config_dir();
         fsutil::ensure_private_dir(&dir)?;
         let s = toml::to_string_pretty(self).map_err(|e| Error::Config(e.to_string()))?;
@@ -1882,6 +2226,7 @@ impl Config {
             let s = &mut c.capture;
             s.window_decorations = k.window_decorations;
             s.window_shadow = k.window_shadow;
+            s.window_transparent = k.window_transparent;
             s.play_shutter_sound = k.play_shutter_sound;
             s.capture_animation = k.capture_animation;
             s.resolution = k.resolution;
@@ -1891,10 +2236,13 @@ impl Config {
             c.upload.random_file_name = u.random_file_name;
             c.upload.clipboard_text_as_file = u.clipboard_text_as_file;
             c.upload.shorten_clipboard_urls = u.shorten_clipboard_urls;
+            c.upload.tasks_for_files = u.tasks_for_files;
+            c.upload.tasks_for_clipboard = u.tasks_for_clipboard;
         }
         if let Some(g) = &task.general {
             c.general.show_notifications = g.show_notifications;
             c.general.play_sounds = g.play_sounds;
+            c.general.sounds = g.sounds.clone();
         }
         if let Some(n) = &task.notifications {
             c.notifications = n.clone();
@@ -1915,6 +2263,22 @@ impl Config {
             c.actions = a.clone();
         }
         c
+    }
+
+    /// The watch folder that sees `file`: the innermost one.
+    pub fn watch_folder_of(&self, file: &Path) -> Option<&WatchFolder> {
+        let parent = file.parent()?;
+        self.watch_folders.iter().filter(|w| w.sees(parent)).max_by_key(|w| w.path.components().count())
+    }
+
+    /// The workflow `old` has another name now: what names it follows.
+    pub fn workflow_renamed(&mut self, old: &str, new: &str) {
+        if old == new || self.workflows.iter().any(|w| w.name == old) {
+            return;
+        }
+        for w in self.watch_folders.iter_mut().filter(|w| w.workflow.as_deref() == Some(old)) {
+            w.workflow = Some(new.to_string());
+        }
     }
 
     /// Effective task settings for an action, honouring workflow overrides.
@@ -1964,10 +2328,12 @@ impl Config {
                     (t.image_destination, t.text_destination) = (d.image_destination.clone(), d.text_destination.clone());
                     (t.file_destination, t.url_shortener) = (d.file_destination.clone(), d.url_shortener.clone());
                     t.fallbacks = d.fallbacks.clone();
+                    t.by_type = d.by_type.clone();
                 }
                 G::Files => {
                     (t.subfolder_template, t.filename_template) = (self.task.subfolder_template.clone(), self.task.filename_template.clone());
                     t.screenshots_dir = None;
+                    t.if_exists = self.task.if_exists;
                 }
                 G::Notifications => (t.general, t.notifications) = (None, None),
                 G::Image => t.image = None,
@@ -2055,6 +2421,7 @@ impl Config {
                 file_destination: c.task.file_destination,
                 url_shortener: c.task.url_shortener,
                 fallbacks: c.task.fallbacks,
+                by_type: c.task.by_type,
                 ..d.task
             },
             effect_presets: c.effect_presets,
@@ -2853,5 +3220,24 @@ mod tests {
         assert_eq!(o.resolution, CaptureResolution::X2);
         let old_override: crate::task::CaptureOverride = toml::from_str("window_shadow = true\n").unwrap();
         assert_eq!(old_override.resolution, CaptureResolution::Native);
+    }
+
+    #[test]
+    fn watch_folders_follow_their_workflow() {
+        let mut c = Config::default();
+        let folder = |p: &str, recursive, workflow: Option<&str>| WatchFolder { path: p.into(), filter: String::new(), recursive, move_to_screenshots_dir: false, workflow: workflow.map(Into::into) };
+        c.watch_folders = vec![folder("in", true, None), folder("in/art", false, Some("Art"))];
+        let of = |c: &Config, p: &str| c.watch_folder_of(Path::new(p)).map(|w| w.workflow.clone());
+        assert_eq!(of(&c, "in/a.png"), Some(None));
+        assert_eq!(of(&c, "in/art/a.png"), Some(Some("Art".into())));
+        assert_eq!(of(&c, "in/art/x/a.png"), Some(None));
+        assert_eq!(of(&c, "out/a.png"), None);
+        c.workflows[0].name = "Paintings".into();
+        c.workflow_renamed("Art", "Paintings");
+        assert_eq!(of(&c, "in/art/a.png"), Some(Some("Paintings".into())));
+        // Settings from before have none of this.
+        let old: Config = Config::parse("[[watch_folders]]\npath = \"in\"\n[notifications]\nwidth = 400\n").unwrap();
+        assert_eq!((old.watch_folders[0].workflow.clone(), old.notifications.buttons.len(), old.general.sounds.finished, old.general.sounds.action), (None, 0, true, false));
+        assert_eq!(old.task.if_exists, crate::task::IfExists::KeepBoth);
     }
 }

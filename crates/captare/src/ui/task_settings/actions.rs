@@ -7,6 +7,7 @@ use captare_core::AfterCaptureTask;
 use captare_core::config::{CustomAction, WatchFolder};
 use captare_tools::actions::{join_args, split_args};
 
+use super::menus::Pick;
 use super::*;
 use crate::ui::main_window::setting_rows::block;
 
@@ -145,65 +146,88 @@ fn button_row(b: impl IntoElement) -> gpui::Div {
     div().flex().pt_1().child(b)
 }
 
-/// The folders whose new files are uploaded. They are watched whatever hotkey is used, so
-/// only the defaults have this page.
-pub(super) fn watch_folders(c: &Config, t: &Theme) -> Vec<Rows> {
-    let about = tr("New files appearing in these folders are uploaded automatically.");
-    let mut d = card(Some(tr("Watch Folders")), t).child(block(format!("{about} {}", tr("Add Folder…")), div().pb_1().child(muted(about, t))));
-    let label = |s: &'static str| div().flex_none().text_xs().text_color(t.text_muted).child(s);
-    for (i, f) in c.watch_folders.iter().enumerate() {
-        let path = f.path.display().to_string();
-        let flip = |id: &str, on: bool, f: fn(&mut WatchFolder)| {
-            switch(ElementId::Name(format!("ts-wf-{id}-{i}").into()), on, t).on_click(move |_, _, cx| {
-                watch_edit(cx, |c| {
-                    if let Some(w) = c.watch_folders.get_mut(i) {
-                        f(w);
-                    }
-                })
-            })
-        };
-        let line = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .py_1()
-            .child(icon("folder", t.text_muted, 16.0))
-            .child(div().flex_1().min_w_0().truncate().text_sm().child(path.clone()))
-            .child(label(tr("Include Subfolders")))
-            .child(flip("sub", f.recursive, |w| w.recursive = !w.recursive))
-            // New files are moved there before they are uploaded.
-            .child(label(tr("Move to Screenshots Folder")))
-            .child(flip("move", f.move_to_screenshots_dir, |w| w.move_to_screenshots_dir = !w.move_to_screenshots_dir))
-            .child(icon_button("trash", tr("Stop Watching"), t).id(ElementId::Name(format!("ts-wf-rm-{i}").into())).on_click(move |_, _, cx| {
-                watch_edit(cx, |c| {
-                    if i < c.watch_folders.len() {
-                        c.watch_folders.remove(i);
-                    }
-                });
-            }));
-        d = d.child(block(path, line));
-    }
-    vec![d.child(button_row(icon_text_button("ts-wf-add", "plus", tr("Add Folder…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
-        cx.spawn(async move |cx| {
-            let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Watch Folder"), false, true, &[]) }).await;
-            cx.update(|cx| match r {
-                Ok(dirs) if dirs.is_empty() => {}
-                Ok(dirs) => watch_edit(cx, |c| {
-                    for path in dirs {
-                        if !c.watch_folders.iter().any(|w| w.path == path) {
-                            c.watch_folders.push(WatchFolder { path, filter: String::new(), recursive: false, move_to_screenshots_dir: false });
+impl TaskWindow {
+    /// The folders whose new files are uploaded. They are watched whatever hotkey is used, so
+    /// only the defaults have this page.
+    pub(super) fn watch_folders(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
+        let about = tr("New files appearing in these folders are uploaded automatically.");
+        let mut d = card(Some(tr("Watch Folders")), t).child(block(format!("{about} {}", tr("Add Folder…")), div().pb_1().child(muted(about, t))));
+        let label = |s: &'static str| div().flex_none().text_xs().text_color(t.text_muted).child(s);
+        for (i, f) in c.watch_folders.iter().enumerate() {
+            let path = f.path.display().to_string();
+            let flip = |id: &str, on: bool, f: fn(&mut WatchFolder)| {
+                switch(ElementId::Name(format!("ts-wf-{id}-{i}").into()), on, t).on_click(move |_, _, cx| {
+                    watch_edit(cx, |c| {
+                        if let Some(w) = c.watch_folders.get_mut(i) {
+                            f(w);
                         }
-                    }
-                }),
-                Err(e) => crate::pipeline::error(tr("Cannot open the folder dialog"), &e, cx),
-            });
-        })
-        .detach();
-    })))]
+                    })
+                })
+            };
+            let line = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .py_1()
+                .child(icon("folder", t.text_muted, 16.0))
+                .child(div().flex_1().min_w_0().truncate().text_sm().child(path.clone()))
+                .child(label(tr("Include Subfolders")))
+                .child(flip("sub", f.recursive, |w| w.recursive = !w.recursive))
+                // New files are moved there before they are uploaded.
+                .child(label(tr("Move to Screenshots Folder")))
+                .child(flip("move", f.move_to_screenshots_dir, |w| w.move_to_screenshots_dir = !w.move_to_screenshots_dir))
+                .child(icon_button("trash", tr("Stop Watching"), t).id(ElementId::Name(format!("ts-wf-rm-{i}").into())).on_click(move |_, _, cx| {
+                    watch_edit(cx, |c| {
+                        if i < c.watch_folders.len() {
+                            c.watch_folders.remove(i);
+                        }
+                    });
+                }));
+            let (typed, filter) = edited_text_field(ElementId::Name(format!("ts-wf-filter-{i}").into()), &f.filter, tr("All files, or *.png, *.jpg").into(), window, cx);
+            if let Some(typed) = typed {
+                if let Some(w) = AppState::get_mut(cx).config.watch_folders.get_mut(i) {
+                    w.filter = typed;
+                }
+                crate::ui::main_window::save_soon(cx);
+                crate::app::restart_watchers_soon(cx);
+                notify_after_draw(cx);
+            }
+            let gone = f.workflow.as_ref().is_some_and(|n| !c.workflows.iter().any(|w| w.name == *n));
+            let with = f.workflow.clone().filter(|_| !gone).unwrap_or_else(|| tr("Default Settings").into());
+            let more = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pb_2()
+                .pl(px(24.0))
+                .child(label(tr("Files")))
+                .child(div().flex_1().min_w_0().child(filter))
+                .child(label(tr("Upload With")))
+                .child(self.pick(Pick::Watch(i), with, t, cx));
+            d = d.child(block(path, div().flex().flex_col().child(line).child(more)));
+        }
+        vec![d.child(button_row(icon_text_button("ts-wf-add", "plus", tr("Add Folder…"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+            cx.spawn(async move |cx| {
+                let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Watch Folder"), false, true, &[]) }).await;
+                cx.update(|cx| match r {
+                    Ok(dirs) if dirs.is_empty() => {}
+                    Ok(dirs) => watch_edit(cx, |c| {
+                        for path in dirs {
+                            if !c.watch_folders.iter().any(|w| w.path == path) {
+                                c.watch_folders.push(WatchFolder { path, filter: String::new(), recursive: false, move_to_screenshots_dir: false, workflow: None });
+                            }
+                        }
+                    }),
+                    Err(e) => crate::pipeline::error(tr("Cannot open the folder dialog"), &e, cx),
+                });
+            })
+            .detach();
+        })))]
+    }
 }
 
 /// Change the watched folders and watch the new list.
-fn watch_edit(cx: &mut App, f: impl FnOnce(&mut Config)) {
+pub(super) fn watch_edit(cx: &mut App, f: impl FnOnce(&mut Config)) {
     AppState::update_config(cx, f);
     crate::app::restart_watchers(cx);
     cx.refresh_windows();

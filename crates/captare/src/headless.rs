@@ -273,7 +273,7 @@ pub fn video_frame(p: &Path) -> Option<RgbaImage> {
         log::debug!("{}no thumbnail for {}: Captare's media helper is missing", trail::current(), p.display());
         return None;
     }
-    let opts = captare_tools::video::ThumbnailOptions { count: 1, columns: 1, width: 640, add_timestamps: false, padding: 0 };
+    let opts = captare_tools::video::ThumbnailOptions { count: 1, width: 640, random: false };
     match captare_tools::video::extract_frames(p, &opts) {
         Ok(mut frames) => frames.pop().map(|(_, img)| img),
         Err(e) => {
@@ -293,6 +293,16 @@ pub fn destination(task: &TaskSettings, kind: DataKind) -> String {
     }
 }
 
+/// Where the file `name` goes: the destination set for its type, else the one for `kind`. None
+/// while the uploader for `kind` is turned off.
+pub fn destination_of(task: &TaskSettings, kind: DataKind, name: &str) -> String {
+    let main = destination(task, kind);
+    if main.is_empty() || kind == DataKind::Url {
+        return main;
+    }
+    task.route(name).map_or(main, str::to_string)
+}
+
 /// The fallback list for `kind`.
 pub fn fallbacks(task: &TaskSettings, kind: DataKind) -> &[String] {
     match kind {
@@ -307,6 +317,8 @@ pub fn fallbacks(task: &TaskSettings, kind: DataKind) -> &[String] {
 /// configured one is used alone: the fallbacks belong to the configured one, and the file
 /// must not end up somewhere the user didn't choose.
 pub fn pick_destination(task: &mut TaskSettings, kind: DataKind, dest: String) {
+    // Chosen for this file, whatever its type.
+    task.by_type.clear();
     if dest == destination(task, kind) {
         return;
     }
@@ -342,6 +354,10 @@ pub fn upload_chain(registry: &Registry, config: &Config, secrets: &Secrets, tas
         return Vec::new();
     }
     let mut chain = vec![(dest.to_string(), config.uploader_options(dest))];
+    if dest != destination(task, kind) {
+        // One set for the file's type: the fallbacks belong to the other.
+        return chain;
+    }
     for f in fallbacks(task, kind) {
         if chain.iter().any(|(d, _)| d == f) {
             continue;
@@ -605,21 +621,41 @@ pub fn expand_folders(paths: &[std::path::PathBuf], limit: usize) -> (Vec<std::p
 /// where it is: its watch folder doesn't move files, or the file would land in a watched
 /// folder (it would come back as a new file and be uploaded again).
 pub fn watch_move_target(config: &Config, file: &Path) -> Option<PathBuf> {
-    let parent = file.parent()?;
-    let watched = |dir: &Path, w: &captare_core::config::WatchFolder| dir == w.path || (w.recursive && dir.starts_with(&w.path));
-    // The innermost watch folder that sees the file.
-    let folder = config.watch_folders.iter().filter(|w| watched(parent, w)).max_by_key(|w| w.path.components().count())?;
+    let folder = config.watch_folder_of(file)?;
     if !folder.move_to_screenshots_dir {
         return None;
     }
-    let base = config.task.screenshots_dir.as_ref().filter(|d| !d.as_os_str().is_empty()).unwrap_or(&config.output.screenshots_dir);
-    let sub = naming::expand(&config.task.subfolder_template, &NameContext::default());
-    let dir = if sub.trim().is_empty() { base.clone() } else { fsutil::safe_join(base, &sub).ok()? };
-    if config.watch_folders.iter().any(|w| watched(&dir, w)) {
+    let dir = save_dir(config, &config.task_for(folder.workflow.as_deref()))?;
+    if config.watch_folders.iter().any(|w| w.sees(&dir)) {
         log::warn!("{} is not moved: the screenshots folder {} is a watch folder too", file.display(), dir.display());
         return None;
     }
     Some(dir)
+}
+
+/// The folder `task` saves screenshots in now.
+pub fn save_dir(config: &Config, task: &TaskSettings) -> Option<PathBuf> {
+    let base = task.screenshots_dir.as_ref().filter(|d| !d.as_os_str().is_empty()).unwrap_or(&config.output.screenshots_dir);
+    let sub = naming::expand(&task.subfolder_template, &NameContext::default());
+    if sub.trim().is_empty() { Some(base.clone()) } else { fsutil::safe_join(base, &sub).ok() }
+}
+
+/// Whether a picture uploaded as a file can go through `task`'s after-capture tasks: never
+/// when it would be saved into a watch folder, where it would come back as a new file.
+pub fn tasks_fit_files(config: &Config, task: &TaskSettings) -> bool {
+    use captare_core::task::AfterCaptureTask as T;
+    let saves = crate::pipeline::file_needs(&task.after_capture).0 || task.after_capture.contains(&T::SaveThumbnailToFile);
+    !saves || save_dir(config, task).is_some_and(|d| !config.watch_folders.iter().any(|w| w.sees(&d)))
+}
+
+/// `file` decoded when it is a picture that doesn't move (an animation would lose all but
+/// one of its pictures).
+pub fn still_picture(file: &Path) -> anyhow::Result<Option<RgbaImage>> {
+    let format = file.extension().and_then(|e| format_for_ext(&e.to_string_lossy()));
+    if format.is_none_or(|f| f == ImageFormat::Gif) || captare_tools::playback::animation_size(file, &captare_image::encode::limits())?.is_some() {
+        return Ok(None);
+    }
+    captare_image::encode::open(file).map(Some)
 }
 
 /// Move `file` into `dir` under its own name, or a free one like "name (1).png" when that
@@ -708,20 +744,69 @@ pub fn url_entry(long: &str, short: &captare_upload::ShortLink, shortener_name: 
 }
 
 /// A history entry for uploaded text.
-pub fn text_upload(text: String) -> (HistoryEntry, UploadData) {
+pub fn text_upload(text: String, u: &UploadSettings) -> (HistoryEntry, UploadData) {
     let entry = HistoryEntry::for_text(&text);
-    let data = UploadData::Text { text, name: format!("{}.txt", naming::expand("%y%mo%d_%h%mi%s", &NameContext::default())) };
+    (entry, UploadData::Text { text: wrapped(text, u), name: text_name(u) })
+}
+
+/// Names for uploaded files from the file name pattern, each with its file's own extension.
+/// None of them twice: a pattern without a counter gets " 2", " 3"…
+pub fn names_by_pattern(template: &str, files: &[String], counter: u64) -> Vec<String> {
+    let mut used = std::collections::HashSet::new();
+    files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let ctx = NameContext { auto_increment: counter + 1 + i as u64, read_files: true, ..NameContext::default() };
+            let base = naming::file_name(template, &ctx);
+            let ext = Path::new(f).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+            let mut name = format!("{base}{ext}");
+            let mut n = 2;
+            while !used.insert(name.to_lowercase()) {
+                name = format!("{base} {n}{ext}");
+                n += 1;
+            }
+            name
+        })
+        .collect()
+}
+
+/// Text uploaded as a file to the file destination (`upload.clipboard_text_as_file`).
+pub fn text_file_upload(text: String, u: &UploadSettings) -> (HistoryEntry, UploadData) {
+    let name = text_name(u);
+    let kept = captare_core::history::kept_text(&text);
+    let text = wrapped(text, u);
+    let mut entry = HistoryEntry::new(EntryKind::File, name.clone());
+    entry.size = Some(text.len() as u64);
+    entry.text = kept;
+    let mime = if matches!(text_extension(u).as_str(), "html" | "htm") { "text/html" } else { "text/plain" };
+    let data = UploadData::Bytes { data: std::sync::Arc::new(text.into_bytes()), name, mime: mime.into() };
     (entry, data)
 }
 
-/// Text uploaded as a `.txt` file to the file destination (`upload.clipboard_text_as_file`).
-pub fn text_file_upload(text: String) -> (HistoryEntry, UploadData) {
-    let name = format!("{}.txt", naming::expand("%y%mo%d_%h%mi%s", &NameContext::default()));
-    let mut entry = HistoryEntry::new(EntryKind::File, name.clone());
-    entry.size = Some(text.len() as u64);
-    entry.text = captare_core::history::kept_text(&text);
-    let data = UploadData::Bytes { data: std::sync::Arc::new(text.into_bytes()), name, mime: "text/plain".into() };
-    (entry, data)
+/// The type of uploaded text: what was typed, without a dot, if a file can have it.
+fn text_extension(u: &UploadSettings) -> String {
+    let e = u.text_extension.trim().trim_start_matches('.').to_lowercase();
+    if e.is_empty() || e.len() > 16 || !e.bytes().all(|b| b.is_ascii_alphanumeric()) { "txt".into() } else { e }
+}
+
+fn text_name(u: &UploadSettings) -> String {
+    format!("{}.{}", naming::expand("%y%mo%d_%h%mi%s", &NameContext::default()), text_extension(u))
+}
+
+/// `text` inside the user's wrapper. A wrapper without a place for the text is left out:
+/// the text would be lost.
+fn wrapped(text: String, u: &UploadSettings) -> String {
+    const INPUT: &str = "%input";
+    if !u.text_wrapper.contains(INPUT) {
+        return text;
+    }
+    let text = if u.text_wrapper_html {
+        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
+    } else {
+        text
+    };
+    u.text_wrapper.replace(INPUT, &text)
 }
 
 /// Copy an upload's links into its history entry.
@@ -755,7 +840,7 @@ impl Uploads<'_> {
 
     /// Upload to the task's destination for `kind`, then to its fallbacks.
     pub fn upload_for(&self, task: &TaskSettings, kind: DataKind, data: &UploadData) -> anyhow::Result<UploadResult> {
-        let chain = upload_chain(self.registry, self.config, self.secrets, task, kind, &destination(task, kind));
+        let chain = upload_chain(self.registry, self.config, self.secrets, task, kind, &destination_of(task, kind, data.name()));
         upload_through(&chain, &|| self.cancel.load(std::sync::atomic::Ordering::Relaxed), &mut |d, _| self.upload(d, data))
     }
 
@@ -796,6 +881,23 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_goes_into_its_wrapper() {
+        let mut u = UploadSettings::default();
+        assert_eq!(wrapped("a < b".into(), &u), "a < b");
+        u.text_wrapper = "<pre>%input</pre>".into();
+        assert_eq!(wrapped("a < b".into(), &u), "<pre>a < b</pre>");
+        u.text_wrapper_html = true;
+        assert_eq!(wrapped("a < \"b\" %input".into(), &u), "<pre>a &lt; &quot;b&quot; %input</pre>");
+        // Without a place for it the text isn't lost.
+        u.text_wrapper = "<pre></pre>".into();
+        assert_eq!(wrapped("a".into(), &u), "a");
+        for (typed, used) in [("", "txt"), (".MD", "md"), ("../x", "txt"), ("html", "html")] {
+            u.text_extension = typed.into();
+            assert_eq!(text_extension(&u), used);
+        }
+    }
 
     #[test]
     fn a_file_on_the_destination_is_never_replaced_unasked() {
@@ -856,6 +958,13 @@ mod tests {
     /// A name typed for one upload turns random names off for it alone, keeping the
     /// workflow's other upload settings.
     #[test]
+    fn a_pattern_names_uploaded_files_without_repeats() {
+        let files = ["Holiday.JPG", "b.jpg", "notes", "c.png"].map(String::from);
+        assert_eq!(names_by_pattern("shot-%i{3}", &files, 7), ["shot-008.JPG", "shot-009.jpg", "shot-010", "shot-011.png"]);
+        assert_eq!(names_by_pattern("shot", &files, 7), ["shot.JPG", "shot 2.jpg", "shot", "shot.png"]);
+    }
+
+    #[test]
     fn a_typed_name_turns_random_names_off() {
         let global = UploadSettings { random_file_name: true, clipboard_text_as_file: true, ..Default::default() };
         let mut task = TaskSettings::default();
@@ -863,9 +972,9 @@ mod tests {
         let o = task.upload.clone().unwrap();
         assert!(!o.random_file_name && o.clipboard_text_as_file);
         // A workflow's own settings stay its own.
-        let mut task = TaskSettings { upload: Some(captare_core::task::UploadOverride { random_file_name: true, clipboard_text_as_file: false, shorten_clipboard_urls: true }), ..Default::default() };
+        let mut task = TaskSettings { upload: Some(captare_core::task::UploadOverride { random_file_name: true, clipboard_text_as_file: false, shorten_clipboard_urls: true, ..Default::default() }), ..Default::default() };
         keep_typed_name(&mut task, &global);
-        assert_eq!(task.upload, Some(captare_core::task::UploadOverride { random_file_name: false, clipboard_text_as_file: false, shorten_clipboard_urls: true }));
+        assert_eq!(task.upload, Some(captare_core::task::UploadOverride { random_file_name: false, clipboard_text_as_file: false, shorten_clipboard_urls: true, ..Default::default() }));
         assert!(!Config::default().with_task(&task).upload.random_file_name);
     }
 
@@ -1008,7 +1117,7 @@ mod tests {
         let mut config = Config::default();
         config.output.screenshots_dir = shots.clone();
         config.task.subfolder_template = String::new();
-        let folder = |path: &Path, recursive: bool, mv: bool| WatchFolder { path: path.to_path_buf(), filter: String::new(), recursive, move_to_screenshots_dir: mv };
+        let folder = |path: &Path, recursive: bool, mv: bool| WatchFolder { path: path.to_path_buf(), filter: String::new(), recursive, move_to_screenshots_dir: mv, workflow: None };
         config.watch_folders = vec![folder(&watched, true, true), folder(&watched.join("keep"), false, false)];
         assert_eq!(watch_move_target(&config, &watched.join("a.png")), Some(shots.clone()));
         assert_eq!(watch_move_target(&config, &watched.join("deep/a.png")), Some(shots.clone()), "recursive");
@@ -1124,6 +1233,19 @@ mod tests {
     }
 
     #[test]
+    fn a_file_type_can_have_its_own_destination() {
+        let route = |types: &str, d: &str| captare_core::task::TypeRoute { types: types.into(), destination: d.into() };
+        let mut task = TaskSettings { image_destination: "a".into(), file_destination: "b".into(), by_type: vec![route("", "x"), route("mp4, *.MOV;.gif", "v"), route("zip", "")], ..TaskSettings::default() };
+        let to = |t: &TaskSettings, k, n: &str| destination_of(t, k, n);
+        assert_eq!([to(&task, DataKind::File, "a.mov"), to(&task, DataKind::Image, "b.GIF"), to(&task, DataKind::Image, "c.png"), to(&task, DataKind::File, "d.zip"), to(&task, DataKind::File, "mp4")], ["v", "v", "a", "b", "b"]);
+        // Turned off stays off, and one chosen for this upload counts.
+        task.image_destination.clear();
+        assert_eq!(to(&task, DataKind::Image, "b.gif"), "");
+        pick_destination(&mut task, DataKind::File, "b".into());
+        assert_eq!(to(&task, DataKind::File, "a.mov"), "b");
+    }
+
+    #[test]
     fn upload_chain_skips_unknown_and_duplicates() {
         let registry = Registry::new(vec![]);
         let mut task = TaskSettings::default();
@@ -1194,5 +1316,41 @@ mod tests {
         }
         assert_eq!(format_for_ext("JPEG"), Some(ImageFormat::Jpeg));
         assert_eq!(format_for_ext("exe"), None);
+    }
+
+    #[test]
+    fn after_capture_tasks_never_feed_a_watch_folder() {
+        use captare_core::config::WatchFolder;
+        use captare_core::task::AfterCaptureTask as T;
+        let t = tempfile::tempdir().unwrap();
+        let mut c = Config::default();
+        c.output.screenshots_dir = t.path().join("shots");
+        let task = |tasks: Vec<T>| TaskSettings { after_capture: tasks, ..Default::default() };
+        let folder = |path: PathBuf, recursive| WatchFolder { path, filter: String::new(), recursive, move_to_screenshots_dir: false, workflow: None };
+        c.watch_folders = vec![folder(t.path().join("in"), true)];
+        assert!(tasks_fit_files(&c, &task(vec![T::SaveImageToFile])));
+        // Screenshots are saved in a folder per month below it.
+        c.watch_folders = vec![folder(t.path().to_path_buf(), true)];
+        assert!(!tasks_fit_files(&c, &task(vec![T::SaveImageToFile])));
+        assert!(!tasks_fit_files(&c, &task(vec![T::SaveThumbnailToFile])));
+        assert!(tasks_fit_files(&c, &task(vec![T::AddImageEffects, T::UploadImage])));
+        c.watch_folders = vec![folder(t.path().join("shots"), false)];
+        assert!(tasks_fit_files(&c, &task(vec![T::SaveImageToFile])));
+        assert!(!tasks_fit_files(&c, &TaskSettings { subfolder_template: String::new(), ..task(vec![T::SaveImageToFile]) }));
+    }
+
+    #[test]
+    fn only_still_pictures_go_through_the_tasks() {
+        let t = tempfile::tempdir().unwrap();
+        let png = t.path().join("a.png");
+        std::fs::write(&png, captare_image::encode::encode_png(&RgbaImage::new(3, 2)).unwrap()).unwrap();
+        assert_eq!(still_picture(&png).unwrap().unwrap().dimensions(), (3, 2));
+        for (name, data) in [("b.gif", &b"GIF89a"[..]), ("c.txt", b"x"), ("d", b"x")] {
+            let p = t.path().join(name);
+            std::fs::write(&p, data).unwrap();
+            assert!(still_picture(&p).unwrap().is_none(), "{name}");
+        }
+        std::fs::write(&png, b"not a picture").unwrap();
+        assert!(still_picture(&png).is_err());
     }
 }

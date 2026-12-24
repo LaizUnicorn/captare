@@ -44,6 +44,7 @@ tempfile.workspace = true
 windows = { version = "0.61", features = [
     "Win32_Media",
     "Win32_Media_Audio",
+    "Win32_NetworkManagement_IpHelper",
     "Win32_Foundation",
     "Win32_System_WinRT",
     "Foundation",
@@ -53,3 +54,6 @@ windows = { version = "0.61", features = [
     "Media_Ocr",
     "Storage_Streams",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true

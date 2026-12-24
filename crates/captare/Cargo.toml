@@ -31,12 +31,13 @@ serde_json.workspace = true
 toml.workspace = true
 chrono.workspace = true
 smol.workspace = true
-uuid = { workspace = true, features = ["v5"] }
+uuid = { workspace = true, features = ["v4", "v5"] }
 interprocess = "2"
 rand.workspace = true
 subtle = "2"
 ureq.workspace = true
 sha2.workspace = true
+base64.workspace = true
 # Verifying release signatures (already built for SFTP via ssh-key).
 ed25519-dalek = { version = "3", default-features = false }
 # ML-DSA-65 (post-quantum) check of update signatures; the same aws-lc that rustls uses.
@@ -59,6 +60,7 @@ captare-upload = { workspace = true, features = ["test-util"] }
 gpui_ce_wgpu = "0.3.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gpui_ce_linux = { version = "0.3.0", default-features = false }
 ksni = { workspace = true, features = ["blocking"] }
 # XEmbed tray icon for X11 panels without StatusNotifierItem (already used by captare-capture).
 x11rb.workspace = true

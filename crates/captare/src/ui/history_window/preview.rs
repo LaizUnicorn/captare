@@ -75,7 +75,7 @@ impl HistoryWindow {
                 actions = actions.child(act("edit", tr("Open in Editor"), Action::Edit, cx)).child(act("pin", tr("Pin to Screen"), Action::Pin, cx));
             }
             // Greyed out while "Disable Uploads" is on (a click says why).
-            let off = AppState::config(cx).upload.disabled;
+            let off = AppState::config(cx).upload.off();
             actions = actions.child(act("upload", tr("Upload Again"), Action::Reupload, cx).when(off, |b| b.opacity(0.4)));
         } else if crate::ui::archive_window::is_archived(id, cx) {
             actions = actions.child(act("archive", tr("Open from Archive"), Action::OpenFile, cx));
@@ -198,11 +198,14 @@ impl HistoryWindow {
             );
         }
         let _ = window;
+        panel = panel.children(self.links_form(t, cx));
         panel = panel
             .child(meta_row(n_("Date"), e.created.format("%Y-%m-%d %H:%M:%S").to_string()))
             .child(meta_row(n_("Type"), kind_label(e.kind).into()))
             .children(e.width.zip(e.height).map(|(w, h)| meta_row(n_("Size"), format!("{w} × {h}"))))
             .children(e.size.map(|s| meta_row(n_("File Size"), human_size(s))))
+            .children(e.program.clone().map(|p| meta_row(n_("Program"), p)))
+            .children(e.window_title.clone().map(|w| meta_row(n_("Window"), w)))
             .children(e.host.clone().map(|h| meta_row(n_("Host"), h)))
             .children(e.tags.clone().map(|tg| meta_row(n_("Tags"), tg)))
             .children(e.file_path.as_ref().map(|p| meta_row(n_("Path"), p.display().to_string())));
@@ -287,7 +290,7 @@ impl HistoryWindow {
             .child(thumbs)
             .when(n > 9, |d| d.child(div().text_xs().text_color(t.text_muted).child(trf!("and {count} more", count = n - 9))));
         let mut actions = div().flex().flex_col().gap_0p5().pt_1();
-        let uploads_off = AppState::config(cx).upload.disabled;
+        let uploads_off = AppState::config(cx).upload.off();
         for (k, it) in self.bulk_items().into_iter().enumerate() {
             match it {
                 None => actions = actions.child(div().h(px(1.0)).my_1().bg(t.border)),
@@ -381,6 +384,7 @@ impl HistoryWindow {
         let mut manage = vec![
             item(if e.favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") }, "star", Action::ToggleFavorite),
             item(tr("Edit Tags…"), "text", Action::EditTags),
+            item(tr("Edit Links…"), "link", Action::EditLinks),
         ];
         if has_file {
             manage.push(item(tr("Rename File…"), "pen", Action::Rename));
@@ -444,6 +448,16 @@ impl HistoryWindow {
                     let sel = self.host == h;
                     let label = h.clone().unwrap_or_else(|| tr("All Hosts").into());
                     menu = menu.child(item(n, label, sel, cx, Box::new(move |hw| hw.host = h.clone())));
+                }
+            }
+            Dropdown::Program => {
+                let mut opts: Vec<Option<String>> = vec![None];
+                opts.extend(self.programs.iter().cloned().map(Some));
+                rows = opts.len();
+                for (n, p) in opts.into_iter().enumerate() {
+                    let sel = self.program == p;
+                    let label = p.clone().unwrap_or_else(|| tr("All Programs").into());
+                    menu = menu.child(item(n, label, sel, cx, Box::new(move |hw| hw.program = p.clone())));
                 }
             }
             Dropdown::Columns => {

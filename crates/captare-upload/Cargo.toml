@@ -29,6 +29,8 @@ sha1.workspace = true
 md-5.workspace = true
 flate2 = "1"
 aes-gcm = "0.10"
+aes = "0.8"
+num-bigint = "0.4"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 bs58 = "0.5"
 suppaftp = { version = "13", features = ["rustls-aws-lc-rs", "deprecated"] }

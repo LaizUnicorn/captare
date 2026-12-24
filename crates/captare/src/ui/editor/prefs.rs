@@ -130,6 +130,10 @@ pub(super) struct Prefs {
     pub last_bounds: Option<(f32, f32, f32, f32)>,
     pub last_maximized: bool,
     pub recent_colors: Vec<CRgba>,
+    /// Drawing, moving or stretching something past the edge makes the canvas larger.
+    pub grow_canvas: bool,
+    /// The user's own tool shortcuts: the tool's usual key to the one it has now.
+    pub keys: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Prefs {
@@ -156,6 +160,8 @@ impl Default for Prefs {
             last_bounds: None,
             last_maximized: false,
             recent_colors: Vec::new(),
+            grow_canvas: true,
+            keys: Default::default(),
         }
     }
 }

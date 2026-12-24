@@ -1,6 +1,7 @@
 //! Application settings page.
 
 use super::setting_rows::{self, Query, Rows, block, card, row, segmented};
+use captare_core::config::{HomeClick, HomeNames};
 use crate::ui::main_window::*;
 use crate::ui::motion::fold;
 use captare_core::config::RenderMode;
@@ -35,6 +36,11 @@ fn installed_icon_themes() -> Vec<(String, String)> {
 fn recognizer_ready(engine: captare_core::config::OcrEngine) -> bool {
     static CACHE: LookupCache<bool> = Mutex::new(None);
     cached(&CACHE, || captare_tools::ocr::engine_available(engine))
+}
+
+/// Under a setting that an administrator decided.
+fn managed(t: &Theme) -> gpui::Div {
+    div().pb_2().text_xs().text_color(t.warning).child(tr("Turned off by the administrator of this computer, whatever is chosen here"))
 }
 
 impl MainWindow {
@@ -120,6 +126,19 @@ impl MainWindow {
                     self.toggle("win-pos", general.remember_window_position, |c| c.general.remember_window_position = !c.general.remember_window_position, t),
                     t,
                 ))
+                .when(cfg!(windows), |d| {
+                    d.child(row(
+                        tr("Main Window on Top"),
+                        Some(tr("Captare's main window stays above the other windows")),
+                        switch("main-top", general.main_window_on_top, t).on_click(|_, _, cx| {
+                            AppState::update_config(cx, |c| c.general.main_window_on_top = !c.general.main_window_on_top);
+                            #[cfg(windows)]
+                            crate::ui::main_window::apply_on_top(cx);
+                            cx.refresh_windows();
+                        }),
+                        t,
+                    ))
+                })
                 .child(row(
                     tr("Progress on the Taskbar"),
                     Some(tr("Show how far uploads are on Captare's taskbar button")),
@@ -163,22 +182,7 @@ impl MainWindow {
                 .child(row(
                     tr("Start with the Desktop"),
                     Some(tr("Runs in the background after you log in")),
-                    switch("autostart", autostart_on, t).on_click(move |_, _, cx| {
-                        let on = !crate::ui::autostart::is_enabled().unwrap_or(AppState::config(cx).general.autostart);
-                        // Off the UI thread: in a Flatpak this asks the desktop, which may
-                        // show a dialog.
-                        cx.spawn(async move |cx| {
-                            let r = cx.background_spawn(async move { crate::ui::autostart::set(on) }).await;
-                            cx.update(|cx| {
-                                match r {
-                                    Ok(()) => AppState::update_config(cx, |c| c.general.autostart = on),
-                                    Err(e) => crate::pipeline::error(tr("Autostart"), &e, cx),
-                                }
-                                cx.refresh_windows();
-                            });
-                        })
-                        .detach();
-                    }),
+                    switch("autostart", autostart_on, t).on_click(|_, _, cx| crate::app::toggle_autostart(cx)),
                     t,
                 ))
                 .when_some(autostart_on.then(crate::ui::autostart::wm_startup_here).flatten(), |d, (desktop, file, line)| {
@@ -215,6 +219,22 @@ impl MainWindow {
                         t,
                     ))
                 })
+                .child(row(
+                    tr("Ignore Repeated Shortcuts"),
+                    Some(tr("The same shortcut pressed again within this time does nothing")),
+                    segmented(
+                        "hk-repeat",
+                        &[(0u32, tr("Off")), (250, "0.25 s"), (500, "0.5 s"), (1000, tr("1 s"))],
+                        &general.hotkey_repeat_ms,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.general.hotkey_repeat_ms = v);
+                            crate::app::REPEAT_MS.store(v, std::sync::atomic::Ordering::Relaxed);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
                 .when(crate::render::SUPPORTED, |d| d.child(row(
                     tr("Rendering"),
                     Some(tr("Automatic uses the graphics card when there is one. CPU Only draws everything on the processor: it looks the same but uses more processor time. Applies after restarting Captare.")),
@@ -254,6 +274,7 @@ impl MainWindow {
                     self.toggle("updates", general.check_updates, |c| c.general.check_updates = !c.general.check_updates, t),
                     t,
                 ))
+                .when(captare_core::policy::get().no_updates, |d| d.child(managed(t)))
                 .group(updates_fold, false, |d| {
                     d.child(row(tr("Check At"), Some(tr("24-hour time, e.g. 00:00 for midnight; if the computer is off then, Captare checks when it next runs")), div().w(px(90.0)).child(update_time), t))
                         .when(!update_time_ok, |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("Not a valid time; checking at 00:00 instead."))))
@@ -437,6 +458,13 @@ impl MainWindow {
                     self.toggle("uploads-off", upload.disabled, |c| c.upload.disabled = !c.upload.disabled, t),
                     t,
                 ))
+                .when(captare_core::policy::get().no_uploads, |d| d.child(managed(t)))
+                .child(row(
+                    tr("Block the Webcam"),
+                    Some(tr("Captare never opens a webcam or looks for one, whatever recordings are set to show. Turning this on also ends a webcam in use.")),
+                    self.toggle("webcam-block", general.block_webcam, |c| c.general.block_webcam = !c.general.block_webcam, t),
+                    t,
+                ))
                 .child(row(
                     tr("Metadata in Outside Images"),
                     Some(tr("GPS location, camera and dates in images you drag in, open or paste. Captures never contain any. Originals are not changed.")),
@@ -514,6 +542,11 @@ impl MainWindow {
                         div()
                             .flex()
                             .gap_2()
+                            .child(button("unsent-errors", tr("Show Errors"), ButtonKind::Normal, t).on_click(|_, _, cx| {
+                                if let Some(text) = crate::unsent::errors(None) {
+                                    crate::ui::tools::open_text_result(tr("Unsent Uploads"), text, cx);
+                                }
+                            }))
                             .child(button("unsent-send", tr("Send Now"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::unsent::send_all(cx)))
                             .child(button("unsent-discard", tr("Discard All"), ButtonKind::Danger, t).on_click(|_, _, cx| crate::unsent::discard_all(cx))),
                         t,
@@ -547,6 +580,12 @@ impl MainWindow {
                         },
                         t,
                     ),
+                    t,
+                ))
+                .child(row(
+                    tr("Ask Before Uploading the Clipboard"),
+                    Some(tr("When you press Ctrl+V on Home")),
+                    self.toggle("confirm-paste", upload.confirm_paste, |c| c.upload.confirm_paste = !c.upload.confirm_paste, t),
                     t,
                 ))
                 .child(row(
@@ -598,6 +637,27 @@ impl MainWindow {
                 ))
                 .when(history.read_text && !ocr_ready, |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("No text recognizer is available. Install Tesseract, or a language with text recognition in Windows."))))
                 .child(row(
+                    tr("Note Program and Window Title"),
+                    Some(tr("Keeps them with each capture, on this computer only, so History can search and filter by them")),
+                    self.toggle("note-windows", history.note_windows, |c| c.history.note_windows = !c.history.note_windows, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Remember Search"),
+                    Some(tr("The History window opens with the last search")),
+                    self.toggle("remember-search", history.remember_search, |c| {
+                        c.history.remember_search = !c.history.remember_search;
+                        c.history.window.search.clear();
+                    }, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Import a Folder"),
+                    Some(tr("Lists its pictures and videos in History. The files stay where they are, and ones already listed are skipped")),
+                    button("import-folder", tr("Choose Folder…"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::found_files::import(cx)),
+                    t,
+                ))
+                .child(row(
                     tr("Show File Type"),
                     Some(tr("Mark thumbnails with their file type, such as PNG or MP4, as a faint watermark")),
                     self.toggle("show-file-type", history.show_file_type, |c| c.history.show_file_type = !c.history.show_file_type, t),
@@ -617,6 +677,36 @@ impl MainWindow {
                                 crate::found_files::look_at_everything(cx);
                             }
                             r10(cx);
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Click on Home"),
+                    Some(tr("What a click on an entry does. Where it can't, such as without a link, it opens the preview")),
+                    segmented(
+                        "home-click",
+                        &[(HomeClick::Preview, tr("Preview")), (HomeClick::OpenFile, tr("File")), (HomeClick::OpenFolder, tr("Folder")), (HomeClick::OpenLink, tr("Link")), (HomeClick::Edit, tr("Edit"))],
+                        &history.home_click,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.history.home_click = v);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .child(row(
+                    tr("Names on Home"),
+                    Some(tr("In the icon views")),
+                    segmented(
+                        "home-names",
+                        &[(HomeNames::Below, tr("Below")), (HomeNames::Above, tr("Above")), (HomeNames::Hidden, tr("Hidden"))],
+                        &history.home_names,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.history.home_names = v);
+                            cx.refresh_windows();
                         },
                         t,
                     ),
@@ -698,6 +788,9 @@ impl MainWindow {
         cards.extend(self.extra_settings(t, cx));
         if captare_capture::shell::supported() {
             cards.push(shell_settings(t));
+        }
+        if crate::browser::supported() {
+            cards.push(browser_settings(AppState::config(cx).general.browser_extension, t));
         }
         cards.push(
             card(Some(tr("Files")), t)
@@ -1040,6 +1133,34 @@ impl MainWindow {
                     let mut g = general.clone();
                     row(label, None, self.choice_picker(ChoiceMenu::TrayClick(n), crate::i18n::action_label(tray_click(&mut g, n)), t, cx), t)
                 }))
+                .child(row(
+                    tr("Recent Items"),
+                    Some(tr("The latest captures and uploads in the tray menu")),
+                    segmented(
+                        "recent",
+                        &[(0u32, tr("None")), (5, "5"), (10, "10"), (20, "20")],
+                        &general.recent_items,
+                        |v, cx| {
+                            AppState::update_config(cx, |c| c.general.recent_items = v);
+                            crate::menu_model::refresh(cx);
+                            cx.refresh_windows();
+                        },
+                        t,
+                    ),
+                    t,
+                ))
+                .when(general.recent_items > 0, |d| {
+                    d.child(row(
+                        tr("Oldest Recent Item First"),
+                        None,
+                        switch("recent-order", general.recent_oldest_first, t).on_click(|_, _, cx| {
+                            AppState::update_config(cx, |c| c.general.recent_oldest_first = !c.general.recent_oldest_first);
+                            crate::menu_model::refresh(cx);
+                            cx.refresh_windows();
+                        }),
+                        t,
+                    ))
+                })
                 .child(block(
                     format!("{} {}", tr("Tray Menu Buttons"), tr("Customize Buttons…")),
                     self.action_list(ActionList::Tray, tr("Tray Menu Buttons"), tr("The big buttons at the top of the tray menu"), t, cx),
@@ -1061,6 +1182,16 @@ impl MainWindow {
                 .child(row(tr("Lock Position"), None, self.toggle("bar-lock", bar.lock_position, |c| c.actions_toolbar.lock_position = !c.actions_toolbar.lock_position, t), t))
                 .child(block(tr("Toolbar Buttons"), self.action_list(ActionList::Toolbar, tr("Toolbar Buttons"), tr("A line separates different kinds of actions"), t, cx))),
         );
+        if let Some(d) = captare_core::paths::portable_dir() {
+            cards.push(card(Some(tr("Portable Copy")), t).child(muted(trf!("This copy keeps everything in {path}. Saved passwords work only on the computer and account they were typed on", path = d.display()), t)));
+        } else if crate::portable::possible() {
+            cards.push(card(Some(tr("Portable Copy")), t).child(row(
+                tr("Make a Portable Copy"),
+                Some(tr("A new folder with Captare that keeps its settings, history and captures in itself, for a USB stick. It starts with the default settings; Export Settings takes yours along")),
+                button("portable", tr("Choose a Folder…"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::portable::ask(cx)),
+                t,
+            )));
+        }
         cards.push(
             card(Some(tr("Export and Import")), t).child(row(
                 tr("Reset Settings"),
@@ -1231,6 +1362,38 @@ fn save_copy(c: &Config, dir: &std::path::Path) -> anyhow::Result<std::path::Pat
     Ok(path)
 }
 
+/// The browser extension: on and off, and how to add it.
+fn browser_settings(on: bool, t: &Theme) -> Rows {
+    card(Some(tr("Browser")), t)
+        .child(row(
+            tr("Browser Extension"),
+            Some(tr("\"Upload with Captare\" in the right-click menu of Chrome, Edge, Brave, Vivaldi, Opera, Chromium and Firefox: for pictures, videos, links and text")),
+            switch("browser-extension", on, t).on_click(move |_, _, cx| {
+                cx.spawn(async move |cx| {
+                    let r = cx.background_spawn(async move { crate::browser::set(!on) }).await;
+                    cx.update(|cx| match r {
+                        Ok(()) => {
+                            AppState::update_config(cx, |c| c.general.browser_extension = !on);
+                            cx.refresh_windows();
+                        }
+                        Err(e) => crate::pipeline::error(tr("Cannot set up the browser extension"), &e, cx),
+                    });
+                })
+                .detach();
+            }),
+            t,
+        ))
+        .when(on, |c| {
+            c.child(row(
+                tr("Add It to the Browser"),
+                Some(tr("On the browser's extensions page, turn on Developer Mode, choose Load Unpacked and pick this folder. Firefox: about:debugging > This Firefox > Load Temporary Add-on, until Firefox is closed")),
+                icon_text_button("browser-folder", "folder", tr("Open Folder"), ButtonKind::Normal, t)
+                    .on_click(|_, _, cx| AppState::get(cx).commands.send(Command::OpenPath { path: crate::browser::folder() })),
+                t,
+            ))
+        })
+}
+
 /// ShareX's Integration settings: Explorer's right-click menu, Send To, `.sxcu` files.
 fn shell_settings(t: &Theme) -> Rows {
     use crate::i18n::n_;
@@ -1317,7 +1480,7 @@ fn file_manager_label(id: &str) -> String {
 
 /// The groups of cards on the Settings page, by their (English) titles.
 const SECTIONS: [(&str, &[&str]); 4] = [
-    (crate::i18n::n_("General"), &[crate::i18n::n_("General"), crate::i18n::n_("Updates"), crate::i18n::n_("Tray Icon"), crate::i18n::n_("Actions Toolbar"), crate::i18n::n_("Windows Integration"), crate::i18n::n_("Files"), crate::i18n::n_("Debug Log")]),
+    (crate::i18n::n_("General"), &[crate::i18n::n_("General"), crate::i18n::n_("Updates"), crate::i18n::n_("Tray Icon"), crate::i18n::n_("Actions Toolbar"), crate::i18n::n_("Windows Integration"), crate::i18n::n_("Browser"), crate::i18n::n_("Files"), crate::i18n::n_("Debug Log")]),
     (crate::i18n::n_("Capture"), &[crate::i18n::n_("Capture")]),
     (crate::i18n::n_("Uploads"), &[crate::i18n::n_("Uploads & Privacy")]),
     (crate::i18n::n_("History & Storage"), &[crate::i18n::n_("History"), crate::i18n::n_("Archive"), crate::i18n::n_("Backup"), crate::i18n::n_("Export and Import")]),

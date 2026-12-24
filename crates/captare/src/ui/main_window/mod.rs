@@ -129,13 +129,23 @@ pub fn open_next_behind() {
 
 /// Bring the main window to the front once it is open, even though no click opened it
 /// (the start after installing or updating, launched by the installer): Windows would
-/// otherwise only flash its taskbar button.
-pub fn bring_to_front_when_open(cx: &mut App) {
-    when_open(cx, |hwnd| {
+/// otherwise only flash its taskbar button. `restarted`: by its own update, so on Wayland
+/// without the token a launcher gives; on KDE Plasma, KWin is then asked for it.
+pub fn bring_to_front_when_open(restarted: bool, cx: &mut App) {
+    #[cfg(target_os = "linux")]
+    let executor = cx.background_executor().clone();
+    when_open(cx, move |hwnd| {
         #[cfg(windows)]
-        captare_capture::force_foreground(hwnd);
+        {
+            let _ = restarted;
+            captare_capture::force_foreground(hwnd);
+        }
         #[cfg(not(windows))]
-        let _ = hwnd;
+        let _ = (hwnd, restarted);
+        #[cfg(target_os = "linux")]
+        if restarted {
+            executor.spawn(async { crate::ui::tools_more::activate_own_window() }).detach();
+        }
     });
 }
 
@@ -179,6 +189,18 @@ fn when_open(cx: &mut App, f: impl FnOnce(isize) + 'static) {
         }
     })
     .detach();
+}
+
+/// Keep the main window above the others, or not, as the setting says.
+#[cfg(windows)]
+pub fn apply_on_top(cx: &mut App) {
+    let on = AppState::config(cx).general.main_window_on_top;
+    let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) else { return };
+    let hwnd = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten();
+    if let Some(hwnd) = hwnd {
+        // Later: Windows tells the window about it at once, which is still in use here.
+        cx.spawn(async move |_| captare_capture::set_topmost(hwnd, on)).detach();
+    }
 }
 
 pub fn show(page: Option<Page>, cx: &mut App) {
@@ -315,6 +337,10 @@ pub fn show(page: Option<Page>, cx: &mut App) {
         Ok(h) => {
             AppState::get_mut(cx).main_window = Some(AnyWindowHandle::from(h));
             cx.set_global(MainHandle(Some(h)));
+            #[cfg(windows)]
+            if AppState::config(cx).general.main_window_on_top {
+                apply_on_top(cx);
+            }
             // Windows only lets the foreground app put a new window in front: started by
             // the installer, at login or from the tray, the window opened behind the
             // others and Captare seemed not to start. gpui's activate gets around that.
@@ -606,6 +632,36 @@ pub(crate) fn category(c: captare_upload::Category) -> (u8, &'static str) {
 /// Drop entries whose files were deleted from History.
 pub(crate) fn forget_entries(ids: Vec<i64>, cx: &mut App) {
     delete_entries(ids.into_iter().map(|id| (id, None)).collect(), cx);
+}
+
+/// Ask, then delete `file` and its entries in History.
+pub(crate) fn ask_delete_file(file: PathBuf, cx: &mut App) {
+    let hist = AppState::get(cx).history.clone();
+    let consequence = crate::deleting::consequence(AppState::config(cx).general.delete_to_trash);
+    cx.spawn(async move |cx| {
+        let question = crate::ui::confirm::Confirm {
+            title: tr("Delete File").into(),
+            heading: trn!("Delete {n} file from disk?", "Delete {n} files from disk?", 1),
+            warning: Vec::new(),
+            message: consequence.into(),
+            details: vec![file.display().to_string()],
+            changes: Vec::new(),
+            confirm: tr("Delete").into(),
+            cancel: tr("Cancel").into(),
+            danger: true,
+            checkbox: None,
+            type_to_confirm: None,
+        };
+        if !crate::ui::confirm::ask(question, cx).await.confirmed {
+            return;
+        }
+        let f = file.clone();
+        let ids = cx.background_spawn(async move { hist.lock().ok().and_then(|h| h.ids_for_file(&f).ok()).unwrap_or_default() }).await;
+        // Without an entry only the file goes (no entry has the number 0).
+        let ids = if ids.is_empty() { vec![0] } else { ids };
+        cx.update(|cx| delete_entries(ids.into_iter().map(|id| (id, Some(file.clone()))).collect(), cx));
+    })
+    .detach();
 }
 
 /// Delete history entries (and their files, where given) off the UI thread. An entry whose
@@ -1003,6 +1059,15 @@ impl Render for MainWindow {
                     cx.notify();
                     return;
                 }
+                // Home: Ctrl+V uploads what is on the clipboard.
+                let m = &ev.keystroke.modifiers;
+                if mw.page == Page::History && mw.preview.is_none() && mw.focus.is_focused(window) && (m.control || m.platform) && !m.shift && !m.alt && ev.keystroke.key == "v" {
+                    if !ev.is_held {
+                        crate::pipeline::paste_to_upload(cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if mw.focus.is_focused(window) && mw.history_key(ev, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -1026,6 +1091,11 @@ impl Render for MainWindow {
                     cx.notify();
                 }
             }))
+            .drag_over::<gpui::ExternalPaths>({
+                let a = t.accent;
+                move |s, _, _, _| s.bg(with_alpha(a, 0.18))
+            })
+            .on_drop(|paths: &gpui::ExternalPaths, _, cx| crate::pipeline::upload_dropped(paths, None, cx))
             .relative()
             .size_full()
             .flex()

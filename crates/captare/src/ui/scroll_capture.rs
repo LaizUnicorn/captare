@@ -98,7 +98,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
             "scrolled by the user (automatic scrolling is off)"
         }
     );
-    log::debug!("{t}scroll amount {}, delay {} ms, at most {} frames, to the top first: {}, real wheel: {}", s.scroll_amount, s.scroll_delay_ms, s.max_frames, s.scroll_to_top, s.real_wheel);
+    log::debug!("{t}scroll amount {}, delay {} ms, at most {} frames, to the top first: {}, with {:?}, real wheel: {}", s.scroll_amount, s.scroll_delay_ms, s.max_frames, s.scroll_to_top, s.scroll_with, s.real_wheel);
     let began = std::time::Instant::now();
     let bar = cx.update(|cx| open_bar(region, cx));
     if !auto {
@@ -107,6 +107,17 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
     // Let the overlay go away before the first frame.
     cx.background_executor().timer(Duration::from_millis(250)).await;
 
+    let with = {
+        use captare_capture::ScrollMethod as M;
+        use captare_core::config::ScrollWith as W;
+        match s.scroll_with {
+            W::Wheel if s.real_wheel => M::RealWheel,
+            W::Wheel => M::Wheel,
+            W::ScrollBar => M::ScrollBar,
+            W::ArrowDown => M::ArrowDown,
+            W::PageDown => M::PageDown,
+        }
+    };
     let delay = Duration::from_millis(s.scroll_delay_ms.clamp(50, 5000) as u64);
     let max_frames = s.max_frames.clamp(2, 500) as usize;
     let mut frames: Vec<RgbaImage> = Vec::new();
@@ -119,7 +130,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
             if CANCEL.load(Ordering::SeqCst) || STOP.load(Ordering::SeqCst) {
                 break;
             }
-            if let Err(e) = captare_capture::scroll_area(region, -25, s.real_wheel) {
+            if let Err(e) = captare_capture::scroll_area(region, -25, with) {
                 log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
                 auto = false;
                 let_the_user_scroll(cx);
@@ -188,7 +199,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
             if auto && notches > 1 && frames.last().is_some_and(|l| !captare_image::tools::frames_overlap(l, &f)) {
                 let smaller = (notches / 2).max(1);
                 log::info!("{t}scrolling capture: a step of {notches} notches left a gap; going back and scrolling {smaller} at a time");
-                let redo = captare_capture::scroll_area(region, -notches, s.real_wheel);
+                let redo = captare_capture::scroll_area(region, -notches, with);
                 notches = smaller;
                 if let Err(e) = redo {
                     log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
@@ -197,7 +208,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
                     continue;
                 }
                 cx.background_executor().timer(delay).await;
-                if let Err(e) = captare_capture::scroll_area(region, notches, s.real_wheel) {
+                if let Err(e) = captare_capture::scroll_area(region, notches, with) {
                     log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
                     auto = false;
                     let_the_user_scroll(cx);
@@ -211,7 +222,7 @@ async fn run(workflow: Option<String>, running: RunningGuard, cx: &mut AsyncApp)
             FRAMES.store(frames.len() as u32, Ordering::SeqCst);
         }
         if auto {
-            if let Err(e) = captare_capture::scroll_area(region, notches, s.real_wheel) {
+            if let Err(e) = captare_capture::scroll_area(region, notches, with) {
                 log::warn!("{t}scrolling capture: cannot scroll ({e:#}); the user scrolls instead");
                 auto = false;
                 let_the_user_scroll(cx);

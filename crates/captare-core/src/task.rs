@@ -11,6 +11,8 @@ pub enum CaptureKind {
     Region,
     /// Interactive freehand / polygon region.
     RegionFreehand,
+    /// Interactive elliptical region.
+    RegionEllipse,
     /// Region selected over the live (not frozen) desktop.
     RegionTransparent,
     /// Re-capture the last selected region.
@@ -27,6 +29,8 @@ pub enum CaptureKind {
     ActiveWindow,
     /// Pick a window interactively.
     WindowPick,
+    /// The window whose title or program contains the text set for it.
+    CustomWindow,
 }
 
 /// Everything a hotkey / tray entry / CLI command can trigger. Mirrors ShareX's
@@ -58,6 +62,10 @@ pub enum HotkeyAction {
     /// Pause the recording, or resume it when paused.
     PauseRecording,
     ScreenRecordGifLastRegion,
+    /// Record only the sound.
+    RecordAudio,
+    /// Throw the recording away and start again with the same area.
+    RestartRecording,
     // ---- Upload
     UploadFile,
     UploadFolder,
@@ -110,6 +118,7 @@ pub enum HotkeyAction {
     HashChecker,
     DirectoryIndexer,
     MonitorTest,
+    NetworkMonitor,
     VideoTrimmer,
     ClipboardViewer,
     // ---- Application
@@ -122,6 +131,14 @@ pub enum HotkeyAction {
     OpenSettings,
     /// Show or close the bar of actions that stays on the screen.
     ActionsToolbar,
+    /// Open the tray icon's menu at the pointer, or close it.
+    ToggleTrayMenu,
+    /// Between the light and the dark theme.
+    ToggleTheme,
+    /// Take the border off the window in front, or put it back.
+    ActiveWindowBorderless,
+    /// Keep the window in front above the others, or stop that.
+    ActiveWindowOnTop,
     ToggleHotkeys,
     RunWorkflow(String),
     Exit,
@@ -142,6 +159,8 @@ impl HotkeyAction {
                 CaptureKind::Region => "region".into(),
                 CaptureKind::RegionFreehand => "region-freehand".into(),
                 CaptureKind::RegionTransparent => "region-transparent".into(),
+                CaptureKind::RegionEllipse => "region-ellipse".into(),
+                CaptureKind::CustomWindow => "custom-window".into(),
                 CaptureKind::LastRegion => "last-region".into(),
                 CaptureKind::CustomRegion => "custom-region".into(),
                 CaptureKind::Fullscreen => "fullscreen".into(),
@@ -169,6 +188,8 @@ impl HotkeyAction {
             "region" => return cap(CaptureKind::Region),
             "region-freehand" => return cap(CaptureKind::RegionFreehand),
             "region-transparent" => return cap(CaptureKind::RegionTransparent),
+            "region-ellipse" => return cap(CaptureKind::RegionEllipse),
+            "custom-window" => return cap(CaptureKind::CustomWindow),
             "last-region" => return cap(CaptureKind::LastRegion),
             "custom-region" => return cap(CaptureKind::CustomRegion),
             "fullscreen" => return cap(CaptureKind::Fullscreen),
@@ -202,6 +223,8 @@ impl HotkeyAction {
                 CaptureKind::Region => "Capture Region",
                 CaptureKind::RegionFreehand => "Capture Freehand Region",
                 CaptureKind::RegionTransparent => "Capture Region (Transparent)",
+                CaptureKind::RegionEllipse => "Capture Ellipse Region",
+                CaptureKind::CustomWindow => "Capture Window by Title",
                 CaptureKind::LastRegion => "Capture Last Region",
                 CaptureKind::CustomRegion => "Capture Custom Region",
                 CaptureKind::Fullscreen => "Capture Entire Screen",
@@ -227,6 +250,8 @@ impl HotkeyAction {
             StartScreenRecordLastRegion => "Record Last Region",
             PauseRecording => "Pause or Resume Recording",
             ScreenRecordGifLastRegion => "Record Last Region (GIF)",
+            RecordAudio => "Record Audio Only",
+            RestartRecording => "Restart Recording",
             UploadFile => "Upload File",
             UploadFolder => "Upload Folder",
             UploadClipboard => "Upload from Clipboard",
@@ -277,6 +302,7 @@ impl HotkeyAction {
             HashChecker => "Hash Checker",
             DirectoryIndexer => "Directory Indexer",
             MonitorTest => "Monitor Test",
+            NetworkMonitor => "Network Monitor",
             ClipboardViewer => "Clipboard Viewer",
             VideoTrimmer => "Video Trimmer",
             OpenMainWindow => "Open Main Window",
@@ -285,6 +311,10 @@ impl HotkeyAction {
             OpenScreenshotsFolder => "Open Screenshots Folder",
             OpenSettings => "Open Settings",
             ActionsToolbar => "Actions Toolbar",
+            ToggleTrayMenu => "Toggle Tray Menu",
+            ToggleTheme => "Toggle Light/Dark Theme",
+            ActiveWindowBorderless => "Active Window: Borderless On/Off",
+            ActiveWindowOnTop => "Active Window: Keep Above On/Off",
             ToggleHotkeys => "Toggle Hotkeys",
             RunWorkflow(_) => "Workflow: {name}",
             Exit => "Quit Captare",
@@ -310,6 +340,8 @@ impl HotkeyAction {
             Capture(C::ActiveMonitor),
             Capture(C::ActiveWindow),
             Capture(C::WindowPick),
+            Capture(C::RegionEllipse),
+            Capture(C::CustomWindow),
             StartAutoCapture,
             StopAutoCapture,
             AutoCapture,
@@ -327,6 +359,8 @@ impl HotkeyAction {
             AbortRecording,
             PauseRecording,
             ScreenRecordGifLastRegion,
+            RecordAudio,
+            RestartRecording,
             UploadFile,
             UploadFolder,
             UploadClipboardWithViewer,
@@ -377,6 +411,7 @@ impl HotkeyAction {
             HashChecker,
             DirectoryIndexer,
             MonitorTest,
+            NetworkMonitor,
             VideoTrimmer,
             ClipboardViewer,
             OpenMainWindow,
@@ -384,6 +419,10 @@ impl HotkeyAction {
             OpenScreenshotsFolder,
             OpenSettings,
             ActionsToolbar,
+            ToggleTrayMenu,
+            ToggleTheme,
+            ActiveWindowBorderless,
+            ActiveWindowOnTop,
             ToggleHotkeys,
             Exit,
         ]
@@ -538,6 +577,18 @@ impl AfterUploadTask {
     }
 }
 
+impl TaskSettings {
+    /// Name files as captures of a window.
+    pub fn named_for_window(&mut self) {
+        if !self.window_filename_template.trim().is_empty() {
+            self.filename_template = self.window_filename_template.clone();
+        }
+        if !self.window_subfolder_template.trim().is_empty() {
+            self.subfolder_template = self.window_subfolder_template.clone();
+        }
+    }
+}
+
 /// Default capture file name: the captured program first, as in ShareX
 /// (`dolphin_2026-11-30_14-05-09`).
 pub const DEFAULT_FILENAME_TEMPLATE: &str = "%pn_%y-%mo-%d_%h-%mi-%s";
@@ -562,6 +613,9 @@ pub struct TaskSettings {
     /// secondary uploaders).
     #[serde(skip_serializing_if = "Fallbacks::is_empty")]
     pub fallbacks: Fallbacks,
+    /// File types that go to a destination of their own (ShareX's uploader filters).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub by_type: Vec<TypeRoute>,
     /// Delay before capturing, seconds.
     pub capture_delay: f32,
     pub show_cursor: bool,
@@ -570,6 +624,23 @@ pub struct TaskSettings {
     /// Subfolder template (relative to the output directory), e.g. `"%y-%mo"`.
     pub subfolder_template: String,
     pub filename_template: String,
+    /// File name of window captures; empty: as the others.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub window_filename_template: String,
+    /// Their subfolder; empty: as the others.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub window_subfolder_template: String,
+    /// `AddImageEffects` picks one of the presets by chance.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub effects_random: bool,
+    /// Only for captures of an area, not of windows and screens.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub effects_region_only: bool,
+    /// Show the effects window first, to change or skip them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub effects_window: bool,
+    /// What happens when a screenshot's name is taken in its folder.
+    pub if_exists: IfExists,
     /// What is copied, opened and shown after an upload, and the link rules.
     pub output: crate::result_format::ResultOutput,
     /// A workflow's own screenshots folder (`None`: the global one).
@@ -612,6 +683,20 @@ pub struct TaskSettings {
     /// above, and switching the group on again brings them back.
     #[serde(deserialize_with = "lenient_list", skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<TaskGroup>,
+}
+
+/// What to do when a file with a screenshot's name is there already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IfExists {
+    /// The new one gets a number.
+    #[default]
+    KeepBoth,
+    Ask,
+    /// The old one goes to the Recycle Bin.
+    Replace,
+    /// The new one isn't saved.
+    Skip,
 }
 
 /// The parts of the task settings a workflow can have for itself, each on its own switch.
@@ -694,12 +779,31 @@ impl From<&crate::config::OutputSettings> for ImageOverride {
     }
 }
 
+/// Files of these types go to `destination`, not to the one for images, text or files.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TypeRoute {
+    /// As typed: `mp4, .mov *.zip`.
+    pub types: String,
+    pub destination: String,
+}
+
+impl TaskSettings {
+    /// The destination set for the type of the file `name`.
+    pub fn route(&self, name: &str) -> Option<&str> {
+        let ext = std::path::Path::new(name).extension()?.to_string_lossy().to_lowercase();
+        let has = |t: &str| t.split([',', ';', ' ']).any(|t| t.trim().trim_start_matches('*').trim_start_matches('.').to_lowercase() == ext);
+        self.by_type.iter().find(|r| !r.destination.is_empty() && has(&r.types)).map(|r| r.destination.as_str())
+    }
+}
+
 /// Capture settings a workflow can set for itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CaptureOverride {
     pub window_decorations: bool,
     pub window_shadow: bool,
+    pub window_transparent: bool,
     pub play_shutter_sound: bool,
     pub capture_animation: bool,
     pub resolution: crate::config::CaptureResolution,
@@ -717,6 +821,7 @@ impl From<&crate::config::CaptureSettings> for CaptureOverride {
         Self {
             window_decorations: c.window_decorations,
             window_shadow: c.window_shadow,
+            window_transparent: c.window_transparent,
             play_shutter_sound: c.play_shutter_sound,
             capture_animation: c.capture_animation,
             resolution: c.resolution,
@@ -733,6 +838,8 @@ pub struct UploadOverride {
     pub random_file_name: bool,
     pub clipboard_text_as_file: bool,
     pub shorten_clipboard_urls: bool,
+    pub tasks_for_files: bool,
+    pub tasks_for_clipboard: bool,
 }
 
 impl Default for UploadOverride {
@@ -743,7 +850,13 @@ impl Default for UploadOverride {
 
 impl From<&crate::config::UploadSettings> for UploadOverride {
     fn from(u: &crate::config::UploadSettings) -> Self {
-        Self { random_file_name: u.random_file_name, clipboard_text_as_file: u.clipboard_text_as_file, shorten_clipboard_urls: u.shorten_clipboard_urls }
+        Self {
+            random_file_name: u.random_file_name,
+            clipboard_text_as_file: u.clipboard_text_as_file,
+            shorten_clipboard_urls: u.shorten_clipboard_urls,
+            tasks_for_files: u.tasks_for_files,
+            tasks_for_clipboard: u.tasks_for_clipboard,
+        }
     }
 }
 
@@ -753,11 +866,12 @@ impl From<&crate::config::UploadSettings> for UploadOverride {
 pub struct GeneralOverride {
     pub show_notifications: bool,
     pub play_sounds: bool,
+    pub sounds: crate::config::SoundSettings,
 }
 
 impl Default for GeneralOverride {
     fn default() -> Self {
-        Self { show_notifications: true, play_sounds: true }
+        Self { show_notifications: true, play_sounds: true, sounds: Default::default() }
     }
 }
 
@@ -769,6 +883,7 @@ impl Default for TaskSettings {
                 AfterCaptureTask::SaveImageToFile,
             ],
             after_upload: vec![AfterUploadTask::CopyUrlToClipboard, AfterUploadTask::ShowNotification],
+            by_type: Vec::new(),
             image_destination: "catbox".into(),
             text_destination: "paste_rs".into(),
             file_destination: "catbox".into(),
@@ -778,6 +893,12 @@ impl Default for TaskSettings {
             effects_preset: None,
             subfolder_template: "%y-%mo".into(),
             filename_template: DEFAULT_FILENAME_TEMPLATE.into(),
+            window_filename_template: String::new(),
+            window_subfolder_template: String::new(),
+            effects_random: false,
+            effects_region_only: false,
+            effects_window: false,
+            if_exists: IfExists::KeepBoth,
             output: Default::default(),
             fallbacks: Default::default(),
             screenshots_dir: None,

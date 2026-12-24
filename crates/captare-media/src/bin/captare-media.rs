@@ -21,13 +21,15 @@ Usage:
   captare-media probe INPUT                                     key=value lines: duration, width, height, fps, codec, audio
   captare-media sound --from SECS INPUT                         48 kHz stereo s16le to stdout
                        Linux: --play 1 plays it on the default output instead
-  captare-media record --source dda|gdi [--output-index N] --rect X,Y,W,H --fps F --cursor 0|1
+  captare-media record --source dda|gdi|window|blank [--output-index N] [--window HANDLE] --rect X,Y,W,H --fps F --cursor 0|1
                        --encoder x264|x265|vp9|nvidia|amd|intel --codec h264|hevc --quality Q
                        --format mp4|mp4-faststart|mkv|webm|lossless [--scale 1-4] [--scale-filter sharp|smooth] OUTPUT
                                                                 stops on q or the end of stdin
                        Linux: --source x11 [--display D] --rect X,Y,W,H, or --source pipewire
                        --pipewire-fd N --pipewire-node N --frame WxH [--rect X,Y,W,H]; encoders
-                       x264|x265|vp9; [--sound-system RAW] [--sound-mic RAW] [--sound-off 1]: f32le 48 kHz stereo
+                       x264|x265|vp9; [--sound-system RAW] [--sound-mic RAW] [--sound-off 1]: f32le 48 kHz stereo;
+                       [--sound-system-device NAME] [--sound-system-volume 0-4], the same for --sound-mic-;
+                       --source blank records the sound with black pictures
   captare-media animate --format gif|apng|webp --fps F [--scale 1-4] [--scale-filter sharp|smooth] --output OUTPUT INPUT
                                                                 a lossless recording to an animation
   captare-media encode --output OUTPUT.mp4 INPUT                  a lossless recording to an H.264 MP4
@@ -36,7 +38,11 @@ Usage:
                                                                 a video or sound converted; progress on stdout
                                                                 as ffmpeg's -progress pipe:1 (out_time_us=, progress=)
   captare-media mux-sound --video V --track PATH:f32le|f64le|s16le|s24le|s32le:RATE:CHANNELS [--track ...]
-                          --sound aac|opus [--faststart 1] --output OUTPUT   a recording with its raw sound tracks added
+                          --sound aac|opus [--faststart 1] [--sound-only 1] --output OUTPUT   a recording with its raw sound tracks added
+  captare-media sounds                                          Linux: a line for each sound device: output or input, ID, name (tabs)
+  captare-media cameras                                         a line for each webcam: ID, a tab, its name
+  captare-media camera [--device ID] --width W                  its pictures to stdout: width, height (4 bytes each), BGRA;
+                                                                stops on q or the end of stdin
   captare-media test-encoder --encoder nvidia|amd|intel --codec h264|hevc
   captare-media version
 ";
@@ -150,6 +156,8 @@ fn record(args: &Args) -> Result<()> {
     let source = match args.get("source").unwrap_or("dda") {
         "dda" => Source::Dda { output: args.num("output-index", 0.0)? as u32, x, y, w, h },
         "gdi" => Source::Gdi { x, y, w, h },
+        "window" => Source::Window { hwnd: args.get("window").and_then(|v| v.parse().ok()).context("--window is needed")?, w, h },
+        "blank" => Source::Blank { w, h },
         other => bail!("unknown source {other}"),
     };
     let fps = args.num("fps", 30.0)?.round() as u32;
@@ -197,7 +205,16 @@ fn record(args: &Args) -> Result<()> {
     let out = Output::scaled(&output, format, w, h, up, fps, encoder)?;
     static STOP: AtomicBool = AtomicBool::new(false);
     on_keys(&STOP, None);
-    match captare_media::capture::record(&source, args.get("cursor") != Some("0"), fps, out, &STOP) {
+    // Captare lines the sound up with the first picture: its time on the clock every program
+    // shares (std's `Instant` can't be passed on).
+    let mut started = || {
+        let mut now = 0i64;
+        // SAFETY: `now` is written.
+        let _ = unsafe { windows::Win32::System::Performance::QueryPerformanceCounter(&mut now) };
+        let mut o = std::io::stdout();
+        let _ = writeln!(o, "recording {now}").and_then(|()| o.flush());
+    };
+    match captare_media::capture::record(&source, args.get("cursor") != Some("0"), fps, out, &STOP, &mut started) {
         Ok(n) => {
             eprintln!("captare-media: {n} pictures recorded");
             Ok(())
@@ -408,7 +425,40 @@ fn run() -> Result<()> {
                 "opus" => Sound::Opus128k,
                 other => bail!("unknown sound codec {other}"),
             };
-            mux_sound(&video, &tracks, &output, sound, args.get("faststart") == Some("1"), &stop)?;
+            mux_sound(&video, &tracks, &output, sound, args.get("faststart") == Some("1"), args.get("sound-only") == Some("1"), &stop)?;
+        }
+        #[cfg(target_os = "linux")]
+        "sounds" => {
+            let mut out = stdout.lock();
+            let line = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+            for d in captare_media::linux::sounds::list()? {
+                writeln!(out, "{}\t{}\t{}", if d.output { "output" } else { "input" }, line(&d.id), line(&d.name))?;
+            }
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        "cameras" => {
+            let mut out = stdout.lock();
+            let line = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+            for c in captare_media::camera::list()? {
+                writeln!(out, "{}\t{}", line(&c.id), line(&c.name))?;
+            }
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        "camera" => {
+            static STOP: AtomicBool = AtomicBool::new(false);
+            on_keys(&STOP, None);
+            let mut out = stdout.lock();
+            let shown = captare_media::camera::run(args.get("device").unwrap_or(""), args.num("width", 640.0)?.clamp(16.0, 4096.0) as u32, &mut |w, h, px| {
+                out.write_all(&w.to_le_bytes())?;
+                out.write_all(&h.to_le_bytes())?;
+                out.write_all(px)?;
+                out.flush()?;
+                Ok(!STOP.load(std::sync::atomic::Ordering::Relaxed))
+            });
+            match shown {
+                Err(e) if !gone(&e) => return Err(e),
+                _ => {}
+            }
         }
         "version" => println!("captare-media {}", env!("CARGO_PKG_VERSION")),
         "" | "help" | "--help" | "-h" => print!("{USAGE}"),

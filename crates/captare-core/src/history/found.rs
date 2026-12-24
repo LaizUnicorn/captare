@@ -30,7 +30,7 @@ pub(super) const TABLES: &str = "
     CREATE TABLE IF NOT EXISTS history_facts (name TEXT PRIMARY KEY, value INTEGER NOT NULL);";
 
 /// A found file the user did nothing with.
-pub(super) const ONLY_FOUND: &str = "found_path IS NOT NULL AND favorite = 0 AND tags IS NULL AND url IS NULL AND text IS NULL";
+pub(super) const ONLY_FOUND: &str = "found_path IS NOT NULL AND favorite = 0 AND tags IS NULL AND url IS NULL AND text IS NULL AND imported IS NULL";
 /// Of those, how many go after one capture once there is a limit again: it mustn't wait long.
 const GO_AT_ONCE: u32 = 5_000;
 
@@ -51,22 +51,38 @@ impl History {
     /// List the files that have no entry yet. Not those the user took out of the list, nor
     /// (after Clear History) older ones. Returns how many were added.
     pub fn add_found(&self, files: &[FoundFile]) -> Result<usize> {
+        self.add_files(files, false)
+    }
+
+    /// List files of a folder the user chose: all that have no entry yet, also ones taken
+    /// out of the list before. They stay like Captare's own, whatever Maximum Entries is
+    /// set to, but as with found files nothing ever moves or archives them.
+    pub fn import(&self, files: &[FoundFile]) -> Result<usize> {
+        self.add_files(files, true)
+    }
+
+    fn add_files(&self, files: &[FoundFile], import: bool) -> Result<usize> {
         let tx = self.conn.unchecked_transaction()?;
         let cleared: i64 = tx.query_row("SELECT value FROM history_facts WHERE name='cleared'", [], |r| r.get(0)).optional()?.unwrap_or(i64::MIN);
+        let cleared = if import { i64::MIN } else { cleared };
         let mut n = 0;
         {
             let paths = text_index::PATHS;
             let mut known = tx.prepare_cached(&format!(
                 "SELECT EXISTS (SELECT 1 FROM history WHERE file_path=?1 COLLATE {paths}) OR EXISTS (SELECT 1 FROM history WHERE found_path=?1 COLLATE {paths})
-                     OR EXISTS (SELECT 1 FROM left_out WHERE mark=?2) OR EXISTS (SELECT 1 FROM archive_files WHERE archive=?1)"
+                     OR (NOT ?3 AND EXISTS (SELECT 1 FROM left_out WHERE mark=?2)) OR EXISTS (SELECT 1 FROM archive_files WHERE archive=?1)"
             ))?;
-            let mut add = tx.prepare_cached("INSERT INTO history (kind, created, found_path, file_name, size) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+            let mut add = tx.prepare_cached("INSERT INTO history (kind, created, found_path, file_name, size, imported) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
+            // Found before: from now on it is there because the user wants it.
+            let mut keep = tx.prepare_cached(&format!("UPDATE history SET imported=1 WHERE found_path=?1 COLLATE {paths}"))?;
             for f in files.iter().filter(|f| f.modified > cleared) {
                 let path = f.path.to_string_lossy();
                 let Some(name) = f.path.file_name() else { continue };
-                if !known.query_row(params![path, mark(&f.path)], |r| r.get::<_, bool>(0))? {
-                    add.execute(params![f.kind.as_str(), f.modified, path, name.to_string_lossy(), f.size as i64])?;
+                if !known.query_row(params![path, mark(&f.path), import], |r| r.get::<_, bool>(0))? {
+                    add.execute(params![f.kind.as_str(), f.modified, path, name.to_string_lossy(), f.size as i64, import.then_some(1)])?;
                     n += 1;
+                } else if import {
+                    keep.execute(params![path])?;
                 }
             }
         }
@@ -186,5 +202,27 @@ mod tests {
         assert!(files.iter().all(|f| f.path.exists()));
         h.set_found_dir(dir.path(), 9).unwrap();
         assert_eq!(h.found_dirs().unwrap().get(dir.path()), Some(&9));
+    }
+
+    #[test]
+    fn imported_files_stay_and_are_never_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |n: &str| {
+            let path = dir.path().join(n);
+            std::fs::write(&path, b"x").unwrap();
+            FoundFile { path, kind: EntryKind::Image, size: 1, modified: 5 }
+        };
+        let h = History::open_in_memory().unwrap();
+        let files = [file("a.png"), file("b.png"), file("c.png")];
+        h.add_found(&files[..1]).unwrap();
+        let gone = h.add_found(&files[1..2]).unwrap();
+        assert_eq!(gone, 1);
+        h.delete(h.ids_for_file(&files[1].path).unwrap()[0]).unwrap();
+        assert_eq!(h.import(&files).unwrap(), 2);
+        assert_eq!(h.import(&files).unwrap(), 0);
+        // A limit removes files only found, not these, the one found before included.
+        assert!(h.trim(10).unwrap().is_empty() && h.count().unwrap() == 3);
+        assert!(h.file_paths().unwrap().is_empty());
+        assert_eq!(h.trim(1).unwrap().len(), 2);
     }
 }

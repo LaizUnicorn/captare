@@ -80,7 +80,7 @@ impl Render for OverlayView {
         let cursor = s.cursor;
         let on_this_monitor = self.monitor.logical.contains(cursor.0.floor() as i32, cursor.1.floor() as i32);
         let dragging = s.drag.is_some() || s.adrag.is_some();
-        let ruler = s.ruler;
+        let (ruler, edges) = (s.ruler, s.edges.filter(|_| s.ruler.is_none()));
         let annotate = s.annotate;
         let tool = s.tool;
         let drawing_tool = s.annotating() && tool != ATool::Select;
@@ -124,7 +124,7 @@ impl Render for OverlayView {
         let center_color = s.pixel_at(cursor.0, cursor.1);
         let size_label = s.size_label();
         let ruler_text = s.ruler_text();
-        let show_toolbar = mode == OverlayMode::Region && s.settings.quick_annotate && selection.is_some() && !dragging && s.text_edit.is_none();
+        let show_toolbar = matches!(mode, OverlayMode::Region | OverlayMode::Ellipse) && s.settings.quick_annotate && selection.is_some() && !dragging && s.text_edit.is_none();
         // Only the monitor holding most of the selection shows its action bar (every
         // surface would otherwise draw one, clamped to its own edge).
         let bar_monitor = selection.and_then(|r| {
@@ -138,14 +138,14 @@ impl Render for OverlayView {
         let show_toolbar = show_toolbar && bar_monitor.is_none_or(|m| m == self.monitor.logical);
         let show_info = s.settings.show_info;
         let hint = match mode {
-            OverlayMode::Region | OverlayMode::Select | OverlayMode::Transparent if !s.settings.snap_sizes.is_empty() => {
+            OverlayMode::Region | OverlayMode::Ellipse | OverlayMode::Select | OverlayMode::Transparent if !s.settings.snap_sizes.is_empty() => {
                 tr("Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel")
             }
-            OverlayMode::Region | OverlayMode::Select | OverlayMode::Transparent => tr("Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel"),
+            OverlayMode::Region | OverlayMode::Ellipse | OverlayMode::Select | OverlayMode::Transparent => tr("Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel"),
             OverlayMode::Freehand => tr("Draw a shape around the area · Esc to cancel"),
             OverlayMode::Window => tr("Click a window to capture it · Esc to cancel"),
             OverlayMode::ColorPicker => tr("Click to pick a color · Arrows move by one pixel · Scroll to zoom · Esc to cancel"),
-            OverlayMode::Ruler => tr("Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close"),
+            OverlayMode::Ruler => tr("Point at something or drag to measure · Click holds · Ctrl+Wheel: color tolerance · Shift snaps angle · Ctrl+C copies · Esc to close"),
         };
         let first_monitor = s.shots.first().map(|m| m.monitor.name == self.monitor.name).unwrap_or(true);
         let cursor_monitor = s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).map(|m| m.name == self.monitor.name);
@@ -244,7 +244,11 @@ impl Render for OverlayView {
         let boxes = sel_local.iter().chain(extra_local.iter().filter(|_| sel_local.is_some())).chain(hov_local.iter()).copied();
         let ants = has_box && !s.closing && ants_here(boxes, Bounds::new(point(px(0.0), px(0.0)), view));
         let free_local: Vec<Point<Pixels>> = s.freehand.iter().map(|p| self.local(p.0, p.1)).collect();
+        // The shape inside the area.
+        let round: Vec<Point<Pixels>> = selection.filter(|_| mode == OverlayMode::Ellipse && !s.whole).map(session::ellipse).unwrap_or_default().into_iter().map(|p| self.local(p.0, p.1)).collect();
         let ruler_local = ruler.map(|(a, b)| (self.local(a.0, a.1), self.local(b.0, b.1)));
+        let edges_local = edges.map(|e| [(e.left, e.at.1), (e.right, e.at.1), (e.at.0, e.top), (e.at.0, e.bottom)].map(|(x, y)| self.local(x, y)));
+        let label_at = ruler_local.map(|(_, b)| b).or(edges.map(|e| self.local(e.at.0, e.at.1)));
 
         let closing = s.closing;
         let shapes_empty = s.shapes.is_empty();
@@ -292,6 +296,19 @@ impl Render for OverlayView {
                     this.refocus(window, cx);
                 }),
             )
+            .map(|d| {
+                // Those that can be given something to do.
+                let others = [MouseButton::Middle, MouseButton::Navigate(gpui::NavigationDirection::Back), MouseButton::Navigate(gpui::NavigationDirection::Forward)];
+                others.into_iter().fold(d, |d, b| {
+                    d.on_mouse_down(
+                        b,
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            let p = this.global(ev.position);
+                            this.session.update(cx, |s, cx| s.on_down(p, ev.button, ev.modifiers, ev.click_count, window, cx));
+                        }),
+                    )
+                })
+            })
             // Moves and the release reach the surface the press was on even when the
             // pointer is over another monitor (Windows keeps the mouse there during a
             // drag), so they are taken wherever the pointer is.
@@ -401,6 +418,15 @@ impl Render for OverlayView {
                                     window.paint_quad(fill(hb, gpui::rgb(0xffffff)).corner_radii(px(4.5)).border_widths(px(1.5)).border_color(accent));
                                 }
                             }
+                            if !round.is_empty() && !closing {
+                                let mut pb = PathBuilder::stroke(px(1.5));
+                                pb.move_to(round[0]);
+                                round[1..].iter().for_each(|p| pb.line_to(*p));
+                                pb.close();
+                                if let Ok(path) = pb.build() {
+                                    window.paint_path(path, accent);
+                                }
+                            }
                             if free_local.len() > 1 {
                                 let mut pb = PathBuilder::stroke(px(2.0));
                                 pb.move_to(free_local[0]);
@@ -422,6 +448,18 @@ impl Render for OverlayView {
                                 window.paint_quad(crate::ui::widgets::outline(r, with_alpha(accent, 0.6), gpui::BorderStyle::Dashed));
                                 for p in [a, b] {
                                     window.paint_quad(fill(Bounds::centered_at(p, size(px(7.0), px(7.0))), accent).corner_radii(px(3.5)));
+                                }
+                            }
+                            if let Some([l, r, t, b]) = edges_local {
+                                let bar = |a: gpui::Point<Pixels>, b: gpui::Point<Pixels>| fill(Bounds::from_corners(a, b), accent);
+                                let (one, cap) = (px(1.0), px(5.0));
+                                window.paint_quad(bar(l, point(r.x, r.y + one)));
+                                window.paint_quad(bar(t, point(b.x + one, b.y)));
+                                for p in [l, r] {
+                                    window.paint_quad(bar(point(p.x, p.y - cap), point(p.x + one, p.y + cap)));
+                                }
+                                for p in [t, b] {
+                                    window.paint_quad(bar(point(p.x - cap, p.y), point(p.x + cap, p.y + one)));
                                 }
                             }
                             let c = with_alpha(accent, 0.55);
@@ -450,7 +488,7 @@ impl Render for OverlayView {
                 let y = if s.origin.y > px(28.0) { s.origin.y - px(26.0) } else { s.origin.y + px(4.0) };
                 root = root.child(div().absolute().left(s.origin.x).top(y).child(label(text)));
             }
-            if let (Some(text), Some((_, b))) = (ruler_text, ruler_local) {
+            if let (Some(text), Some(b)) = (ruler_text, label_at) {
                 root = root.child(div().absolute().left(b.x + px(12.0)).top(b.y + px(12.0)).child(label(text)));
             }
             if on_this_monitor

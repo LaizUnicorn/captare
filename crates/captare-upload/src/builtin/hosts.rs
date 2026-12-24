@@ -32,6 +32,7 @@ impl Uploader for Imgur {
                 .help("Register an application at https://api.imgur.com/oauth2/addclient (callback URL http://127.0.0.1:41785/callback). The client ID alone allows anonymous uploads."),
             SettingField::new("client_secret", "Client Secret (for account uploads)", Secret),
             SettingField::new("sign_in", "Account (optional)", OAuthSignIn),
+            SettingField::new("album", "Album (account uploads)", Text).help("The album's address or its ID, such as https://imgur.com/a/AbCdE12. Empty: no album."),
             SettingField::new("direct_link", "Use Direct Link", Bool).default("true"),
         ]
     }
@@ -55,7 +56,12 @@ impl Uploader for Imgur {
             format!("Client-ID {}", need(ctx.secret("imgur", "client_id"), "Imgur client ID")?)
         };
         let field = if data.mime().starts_with("video/") { "video" } else { "image" };
-        let m = Multipart::new().text("type", "file").data(field, data);
+        let mut m = Multipart::new().text("type", "file");
+        // Only an account has albums; anonymous uploads go on without.
+        if let Some(album) = imgur_album(&ctx.opt("album"))?.filter(|_| ctx.secret("imgur", "access_token").is_some()) {
+            m = m.text("album", &album);
+        }
+        let m = m.data(field, data);
         let resp = ctx.send(Request::post(format!("{}/3/image", ctx.api("https://api.imgur.com"))).header("Authorization", auth).multipart(m))?;
         let v = resp.json()?;
         if !resp.is_success() || v.get("success").and_then(|s| s.as_bool()) == Some(false) {
@@ -101,6 +107,20 @@ impl Uploader for Imgur {
         ok_or_gone("Imgur", &resp, true)?;
         Ok(Done::Done)
     }
+}
+
+/// The ID in the album setting, which may be the album's address (`…/a/AbCdE12`, or
+/// `…/a/some-title-AbCdE12`).
+fn imgur_album(s: &str) -> Result<Option<String>> {
+    let last = s.trim().trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    let id = last.split(['?', '#']).next().unwrap_or_default().rsplit('-').next().unwrap_or_default();
+    if id.is_empty() {
+        return Ok(None);
+    }
+    if !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        bail!("{s:?} is not an Imgur album");
+    }
+    Ok(Some(id.to_string()))
 }
 
 /// The delete hash of an Imgur upload: kept in its handle, or (older entries) the last part

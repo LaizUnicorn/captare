@@ -164,8 +164,8 @@ pub fn menu_item(e: Entry) -> MenuItem {
 /// An entry that runs an action, with its shortcut. Those that end a recording work only
 /// while one runs.
 fn run(label: impl Into<String>, a: HotkeyAction, cx: &App) -> Entry {
-    let enabled = (!matches!(a, HotkeyAction::StopRecording | HotkeyAction::PauseRecording | HotkeyAction::AbortRecording) || crate::ui::recording::is_recording(cx))
-        && !(a.uploads() && AppState::config(cx).upload.disabled);
+    let enabled = (!matches!(a, HotkeyAction::StopRecording | HotkeyAction::PauseRecording | HotkeyAction::RestartRecording | HotkeyAction::AbortRecording) || crate::ui::recording::is_recording(cx))
+        && !(a.uploads() && AppState::config(cx).upload.off());
     Item { shortcut: shortcut_for(&a, cx), enabled, ..Item::new(label, action_icon(&a)) }.cmd(Command::run(a)).into()
 }
 
@@ -210,6 +210,9 @@ pub fn capture(cx: &App) -> Vec<Entry> {
     monitors.push(run(tr("Active Monitor"), A::Capture(C::ActiveMonitor), cx));
 
     let mut windows = vec![run(tr("Active Window"), A::Capture(C::ActiveWindow), cx), run(tr("Pick Window…"), A::Capture(C::WindowPick), cx)];
+    if !c.capture.custom_window.trim().is_empty() {
+        windows.push(run(trf!("Window \"{title}\"", title = shorten(c.capture.custom_window.trim(), 40)), A::Capture(C::CustomWindow), cx));
+    }
     let open = &live(cx).windows;
     if !open.is_empty() {
         windows.push(Entry::Separator);
@@ -229,6 +232,7 @@ pub fn capture(cx: &App) -> Vec<Entry> {
         run(tr("Region…"), A::Capture(C::Region), cx),
         run(tr("Region (Transparent)…"), A::Capture(C::RegionTransparent), cx),
         run(tr("Region (Freehand)…"), A::Capture(C::RegionFreehand), cx),
+        run(tr("Region (Ellipse)…"), A::Capture(C::RegionEllipse), cx),
         run(tr("Last Region"), A::Capture(C::LastRegion), cx),
         run(tr("Custom Region"), A::Capture(C::CustomRegion), cx),
         Entry::Separator,
@@ -237,8 +241,10 @@ pub fn capture(cx: &App) -> Vec<Entry> {
         run(tr("Record Active Window"), A::ScreenRecordActiveWindow, cx),
         run(tr("Record Entire Screen"), A::ScreenRecordFullscreen, cx),
         run(tr("Record Last Region"), A::StartScreenRecordLastRegion, cx),
+        run(tr("Record Audio Only"), A::RecordAudio, cx),
         run(tr("Stop Recording"), A::StopRecording, cx),
         run(tr("Pause or Resume Recording"), A::PauseRecording, cx),
+        run(tr("Restart Recording"), A::RestartRecording, cx),
         run(tr("Abort Recording"), A::AbortRecording, cx),
         Entry::Separator,
         run(tr("Scrolling Capture…"), A::ScrollingCapture, cx),
@@ -319,6 +325,7 @@ pub fn tool_groups() -> [ToolGroup; 5] {
                 (tr("Clipboard Viewer…"), A::ClipboardViewer),
                 (tr("Inspect Window…"), A::InspectWindow),
                 (tr("Monitor Test…"), A::MonitorTest),
+                (tr("Network Monitor…"), A::NetworkMonitor),
             ],
         },
         ToolGroup {
@@ -605,6 +612,7 @@ fn starts_recording(a: &HotkeyAction) -> bool {
             | A::ScreenRecordGifActiveWindow
             | A::StartScreenRecordLastRegion
             | A::ScreenRecordGifLastRegion
+            | A::RecordAudio
     )
 }
 
@@ -661,9 +669,6 @@ struct Recent {
     keys: Vec<(Key, &'static str, &'static str)>,
 }
 
-/// As many as ShareX keeps.
-const RECENT: u32 = 10;
-
 fn live(cx: &App) -> &Live {
     static NONE: Live = Live { recent: Vec::new(), windows: Vec::new() };
     cx.try_global::<Live>().unwrap_or(&NONE)
@@ -683,11 +688,15 @@ fn recent_of(e: HistoryEntry, archived: bool) -> Recent {
 pub fn refresh(cx: &mut App) {
     let st = AppState::get(cx);
     let (history, cap) = (st.history.clone(), st.capturer.clone());
+    let (count, oldest_first) = (st.config.general.recent_items.min(50), st.config.general.recent_oldest_first);
     cx.spawn(async move |cx| {
         let new = cx
             .background_spawn(async move {
-                let q = HistoryQuery { limit: RECENT, ..Default::default() };
+                let q = HistoryQuery { limit: count, ..Default::default() };
                 let read = || -> anyhow::Result<Vec<(HistoryEntry, bool)>> {
+                    if count == 0 {
+                        return Ok(Vec::new());
+                    }
                     let h = history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
                     h.query(&q)?
                         .into_iter()
@@ -697,10 +706,13 @@ pub fn refresh(cx: &mut App) {
                         })
                         .collect()
                 };
-                let recent = read().unwrap_or_else(|e| {
+                let mut recent = read().unwrap_or_else(|e| {
                     log::warn!("no recent items in the menus: {e:#}");
                     Vec::new()
                 });
+                if oldest_first {
+                    recent.reverse();
+                }
                 Live { recent: recent.into_iter().map(|(e, a)| recent_of(e, a)).collect(), windows: if cfg!(windows) { open_windows(&cap) } else { Vec::new() } }
             })
             .await;

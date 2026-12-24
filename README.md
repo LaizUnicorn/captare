@@ -4,191 +4,222 @@
 
 # Captare
 
-**Capture, Record, Annotate and Share Your Screen - on Linux and Windows, Natively.**
+**Capture It. Mark It Up. Share It. In Seconds, on Windows and Linux.**
 
-A fast, private screenshot and screen recording tool in the spirit of ShareX, written
-in Rust. Windows, Wayland and X11, every major Linux desktop, 60+ upload destinations, and
-a full command line.
+A free, open-source screenshot and screen recording app that does everything after the
+capture too: annotate, blur, beautify, find it again, and send it wherever you want.
 
-[Features](#features) · [Install](#install) · [Privacy](#privacy) · [Command Line](docs/cli.md) · [Desktop Support](docs/desktops.md)
+[**Download**](#install) · [New to This?](#new-to-screenshot-tools) · [Coming From ShareX?](#coming-from-sharex) · [Features](#features) · [Privacy](#privacy) · [Command Line](docs/cli.md)
 
-<table>
-<tr>
-<td align="center"><img src="docs/screenshots/home-linux.png" alt="Captare's main window on Linux, showing recent captures"><br>Linux</td>
-<td align="center"><img src="docs/screenshots/home.png" alt="Captare's main window on Windows, showing recent captures"><br>Windows</td>
-</tr>
-</table>
+<img src="docs/screenshots/capture.gif" width="860" alt="Selecting a region, drawing an arrow, adding a text and pinning the finished picture to the screen">
+
+*Select, annotate, done: all in one step, right on the screen.*
 
 </div>
 
 ## Why Captare
 
-- **At Home on Linux.** A tray icon, shortcuts registered through your desktop's own
-  shortcut settings, a capture overlay that sits above panels, and on KDE your color
-  scheme, accent color and font. It works on Wayland and X11 alike.
-- **At Home on Windows.** Its own capture, recording, tray and shortcut code, Windows' own
-  text recognition, and entries in Explorer's menus if you want them.
-- **Pixel-Exact on High-Resolution Screens.** Every monitor is captured at its native
-  resolution, including mixed and fractional scaling: a region spanning a 2× and a 1×
-  screen comes out sharp.
-- **Light.** About 30 MB of memory in the tray, no CPU use while idle, and the overlay
-  draws at your monitor's full refresh rate.
-- **Private by Default.** No account and no telemetry: nothing leaves your computer
-  unless you upload something. On its own, Captare only checks for updates, which you can
-  turn off. [More below](#privacy).
-- **Compatible With ShareX.** Its custom uploaders (`.sxcu` files) work unchanged.
+|  |  |
+|---|---|
+| **One App for All of It** | Screenshots, screen recordings, an editor, text recognition, uploads, a searchable history and more than 30 tools. No second program to install, not even FFmpeg. |
+| **Windows and Linux** | The same app on both, built for each: Windows' own capture and text recognition, and Wayland and X11 with every major Linux desktop. |
+| **Light** | About 30 MB of memory in the tray, no CPU use while idle, and an overlay as smooth as your monitor. |
+| **Private** | No account, no ads, no telemetry. Apart from a daily update check that you can turn off, nothing leaves your computer unless you upload it. |
+| **Careful With Your Files** | Uploads never replace a file of the same name, a failed save is kept and tried again, and removed files go to the Recycle Bin. |
+| **Free** | Open source under the GPL. No paid version, no watermark, no limits. |
+
+## New to Screenshot Tools?
+
+You press a key, drag over what you want to show, and it's saved and ready to paste into a
+chat, an e-mail or a document. That's all you need to know to start. The rest is there when
+you want it:
+
+- **Explain something** with an arrow, a text and a numbered step instead of three paragraphs.
+- **Hide something** such as a password, a name or a card number: one drag blurs it.
+- **Show how it's done** by recording a part of the screen as a video or a GIF.
+- **Take the text out of a picture** and paste it, instead of typing it again.
+- **Find it months later** by its name, a tag, or even a word that was *in* the picture.
+- **Send a link** instead of a big file, if you like. Uploading is up to you.
+
+| Press | To |
+|---|---|
+| <kbd>Ctrl</kbd>+<kbd>Print</kbd> | select a region |
+| <kbd>Print</kbd> | capture the whole screen |
+| <kbd>Enter</kbd> / <kbd>Esc</kbd> | finish or cancel |
+
+Every shortcut can be changed, and a short welcome window helps you with the first start.
+
+## Coming From ShareX?
+
+You'll feel at home in minutes. Captare is made in its spirit, and keeps what you know:
+
+- **Your custom uploaders work.** Import your `.sxcu` files unchanged.
+- **Your effect presets work.** `.sxie` files come in with their pictures. The effects are
+  Captare's own drawing, so small details can look a little different.
+- **The same ideas in the same places:** after-capture and after-upload tasks, Task Settings
+  laid out alike, own settings per hotkey, file name codes such as `%y-%mo-%d`, and custom
+  actions.
+
+And what you may have been missing:
+
+- **It runs on Linux**, as a native app, including Wayland.
+- **A History that finds things:** by the program, the window title, a tag, a word in the
+  picture or a regular expression, and it stays quick with millions of files.
+- **Archive and Backup built in:** pack old captures by month, checked and optionally
+  encrypted, and back everything up to a folder or your own storage.
+- **Your webcam in the corner of a recording**, a restart button, sound from the devices you
+  choose, and audio-only recording.
+- **Post-quantum encryption** for connections, archives and backups.
+- **A real command line** for scripts, with manual pages and JSON output.
+
+You can keep both installed and compare for a week.
 
 ## Features
 
-### Capture
+### Annotate, Blur and Explain
 
-Region (with window snapping, magnifier and crosshair), freehand shape, window, active
-window, active monitor, any monitor, all screens, last region, a fixed region, delayed and
-automatic (interval) capture, and scrolling capture that stitches a long page while you
-scroll. Annotate right in the capture overlay before saving; its toolbar follows the mouse
-from monitor to monitor.
+<img src="docs/screenshots/editor.gif" width="860" alt="Blurring an API key, framing an address, and adding an arrow and a label in the editor">
 
-### Screen Recording
+Arrows, boxes, text, speech balloons, step numbers, highlighter, magnifier, spotlight,
+stickers, crop, and a smart eraser. Use them on the screen before you finish a capture, or
+in the editor afterwards. The canvas grows when you draw past its edge, and every tool has a
+one-key shortcut.
 
-Region, window or whole screen to **MP4, WebM or MKV**, or to **GIF, WebP or APNG**, with
-hardware encoding (VA-API on Linux; NVENC, AMF or Quick Sync on Windows), system audio and microphone, a countdown, a time limit, and a
-small floating bar to stop or discard. Captare encodes with its own media helper, so there
-is nothing to set up.
+### Record the Screen
 
-Frame rates from 15 up to 60, 120, 144, 165 and 240 frames per second (30 by default), or
-**Current Monitor** to match the refresh rate of the screen being recorded. With screens
-that run at different rates, the list offers each one's rate.
+<img src="docs/screenshots/record.gif" width="860" alt="Recording a window and playing the video back in Captare">
 
-### Annotation Editor
+A region, a window or a whole screen, to **MP4, WebM, MKV, GIF, WebP or APNG**, up to 240
+frames per second. With system sound, a microphone, your webcam in a corner, a countdown and
+a time limit. Graphics cards do the encoding where they can, and the finished video plays
+right in the app.
 
-<img src="docs/screenshots/editor.png" width="760" alt="The annotation editor">
+### Make It Look Good
 
-Rectangles, ellipses, lines, arrows, freehand, highlighter, text, speech balloons, step
-numbers, blur, pixelate, highlight, magnify, spotlight, smart eraser, stickers, cursor and
-crop; with shadows, fills, undo/redo and zoom. 75 image effects (borders, rounded corners,
-shadows, backgrounds, torn edges, watermarks, color adjustments…) combine into reusable
-presets.
+<img src="docs/screenshots/beautifier.gif" width="860" alt="Trying backgrounds and proportions in the Image Beautifier">
 
-### After Capture, Automatically
+Turn a plain screenshot into something for a website, a slide or a post: a background,
+padding, rounded corners, a shadow and fixed proportions such as 16:9.
 
-Choose what happens after each capture: apply effects, open the editor, copy, pin to the
-screen, save, upload, shorten the link, copy the URL, show a QR code, recognize text (OCR),
-scan QR codes, run your own commands… Workflows bundle a capture with its own steps and
-shortcut, like "region → blur → upload to S3 → copy link".
+<img src="docs/screenshots/effects.gif" width="860" alt="Adding a torn edge to a preset in Image Effects">
 
-All of it is in one **Task Settings** window, laid out like ShareX's: pages for what
-happens after a capture and after an upload, destinations, file naming, notifications,
-image files, effects, region selection, recording, scrolling capture, text recognition and
-watch folders, with a search over every option. Any hotkey can keep its own settings on any
-page (**Edit Task…** in Hotkey Settings): a dot marks the pages where it differs from the
-defaults.
+**232 image effects** (borders, torn edges, watermarks, film looks, glitches, neon and more)
+combine into presets that can run on every capture by themselves.
+
+### Find Anything Again
+
+<img src="docs/screenshots/find.gif" width="860" alt="Finding a packing list by a word written in the picture">
+
+Search by file name, link, tag, or the words *in* a picture (turn on **Search Text in Screenshots** in
+Settings > History for that). Filter by type, date, program, host or favorites. Right-click anything to copy, edit, upload, pin, tag or share it.
+
+<img src="docs/screenshots/combine.gif" width="860" alt="Dragging one picture onto another to combine them">
+
+Drag a picture onto another one to combine them, drag captures out into any program, or drop
+files on the window to upload them.
 
 <table>
 <tr>
-<td><img src="docs/screenshots/task-settings.png" alt="The Task Settings window on its After Capture page"></td>
-<td><img src="docs/screenshots/frame-rates.png" alt="The Screen Recording page of Task Settings with its list of frame rates open"></td>
+<td width="50%"><img src="docs/screenshots/home.png" alt="Home with recent captures"></td>
+<td width="50%"><img src="docs/screenshots/stats.png" alt="Statistics with a calendar of the last 12 months"></td>
+</tr>
+<tr>
+<td align="center">Home, in eight views from big pictures to a plain list</td>
+<td align="center">Statistics of what you capture, and when</td>
 </tr>
 </table>
 
-Captures and recordings are named after the program they show (`%pn` and `%t` in the
-file name template), whether you clicked a window, drew a region over it or took the whole
-screen.
+### Let It Work for You
 
-### Upload Anywhere
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/task-settings.png" alt="The After Capture page of Task Settings"></td>
+<td width="50%"><img src="docs/screenshots/destinations.png" alt="The list of upload destinations"></td>
+</tr>
+<tr>
+<td align="center">Choose once what happens after every capture</td>
+<td align="center">More than 60 places to upload to</td>
+</tr>
+</table>
+
+Copy, save, pin, add effects, recognize text, upload, shorten the link, run your own
+command: turn on what you want, and it happens after every capture. A **workflow** puts its
+own steps on its own shortcut, such as "region → blur → upload to S3 → copy link".
+
+### Upload Anywhere, or Nowhere
 
 | | |
 |---|---|
 | **Image and File Hosts** | Imgur, Catbox, Litterbox, 0x0.st, Uguu, ImgBB, Flickr, ImageShack, vgy.me, Chevereto, puush, s-ul.eu, img.fish, Pomf-compatible, Lambda, SendSpace, Streamable, transfer.sh, Plik, Pushbullet |
-| **Cloud Storage** | Dropbox, Google Drive, OneDrive, Box, MediaFire, YouTube, S3-compatible (AWS, R2, B2, MinIO, Wasabi), Google Cloud Storage, Azure Blob, Backblaze B2 |
+| **Cloud Storage** | Dropbox, Google Drive, OneDrive, Box, MEGA, MediaFire, YouTube, S3-compatible (AWS, R2, B2, MinIO, Wasabi), Google Cloud Storage, Azure Blob, Backblaze B2 |
 | **Your Own Server** | FTP / FTPS / SFTP, SMB, WebDAV / Nextcloud, Seafile, Immich, a local web folder, email (SMTP) |
 | **Text** | Pastebin, GitHub Gist, Paste.ee, PrivateBin, OneTimeSecret, paste.rs, dpaste, Hastebin-compatible and more |
 | **Short Links** | is.gd, v.gd, TinyURL, da.gd, Bitly, Kutt, YOURLS, Shlink, Polr and more |
-| **Anything Else** | Custom uploaders in ShareX's `.sxcu` format: import them, or write your own with the built-in guide ([docs](docs/custom-uploaders.md)) |
+| **Anything Else** | Custom uploaders in ShareX's `.sxcu` format: import them, or make one in a form ([docs](docs/custom-uploaders.md)) |
 
-A destination can have several accounts, and each workflow can name fallback destinations
-to try when an upload fails.
+Several accounts per destination, another destination to try when one fails, and different
+ones for different file types. A browser extension adds "Upload with Captare" to the
+right-click menu of web pages. Prefer to keep everything at home? **Disable Uploads** turns
+all of it off.
 
-### History
-
-<img src="docs/screenshots/history.png" width="760" alt="The History window on Linux, with the details of the selected item">
-
-Every capture and upload, with thumbnails, search, tags, statistics, and filters by type,
-host, date and favorites. Home shows them in eight views, as File Explorer does (Extra
-Large, Large, Medium and Small Icons, List, Details, Tiles and Content), from its View
-button or with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>-<kbd>8</kbd>. Click one to look at it: pictures open large, and videos (with
-sound), GIFs and other animations play right there, on Home, in History and in the Archive.
-
-Right-click one or several items, on Home or in History, for everything you can do with
-them: open, copy (the image, the file, its path, or the link as plain text, HTML, BBCode or
-Markdown), upload, edit, resize, combine, pin, shorten or share the link, search for the
-image, recognize its text, tag, rename and delete. The common ones have shortcuts, such as
-<kbd>Ctrl</kbd>+<kbd>C</kbd> for the link and <kbd>Ctrl</kbd>+<kbd>E</kbd> to edit.
-
-<img src="docs/screenshots/menu.png" width="760" alt="The right-click menu of a capture, with its Copy submenu open">
-
-### Archive
+### Keep It Safe
 
 <img src="docs/screenshots/archive.png" width="760" alt="The Archive viewer, with a preview of the selected file">
 
-Captare can pack captures older than 90 days (or an age you choose) into archives that
-follow your folder layout, such as one per month. Originals are removed only after every
-file has been read back from the archive and matches. It's off until you turn it on.
-
-- **Ten Formats:** 7z (the default on Windows), tar.zst (the default on Linux), Zip,
-  tar.xz, tar.gz, tar.bz2, tar.lz4, tar.lz, tar.br and plain tar. All are lossless and open
-  in other programs too.
-- **Optional Encryption:** with a post-quantum key (ML-KEM-768 + X25519, in the
+- **Archive** packs captures older than 90 days (or an age you choose) into one file per
+  month, in ten formats such as 7z, Zip and tar.zst that open in other programs too. Originals
+  are removed only after every file was read back from the archive and matches. The viewer
+  searches, shows and plays archived files without unpacking them.
+- **Backup** copies captures, archives, history and settings to a folder or one of your
+  destinations, from every hour to every month: as archives, or file by file with only the
+  changes.
+- **Encryption** for both, if you like: a post-quantum key (ML-KEM-768 + X25519, in the
   [age](https://age-encryption.org/) format), a classic key or a password.
-- **On Your Destinations Too:** files Captare uploaded to storage such as S3, SFTP or
-  WebDAV can be archived there.
-- **A Viewer** to search, preview, play, open and save archived files without unpacking them.
+- **Integrity checks** tell you when a saved file was damaged.
 
-### Backup
+Archive and Backup are off until you turn them on.
 
-Captare can back up your screenshots, recordings, archives, history and settings, each one
-your choice, every hour, six hours, day, week or month, to a folder of your choice or to any
-of your destinations: S3, FTP/SFTP, WebDAV, a cloud drive, SMB, a custom uploader… It's off
-until you turn it on.
+<details>
+<summary><b>Everything Else</b>: all capture modes, tools, languages and more</summary>
 
-- **As Archives:** each backup is one archive, made and checked like the archives above. A
-  full backup every few runs, and in between only what changed. You choose how many to keep.
-- **As a Copy of Each File:** like rsync or rclone, each backup sends only new and changed
-  files, and files you delete stay in the backup.
-- **Encrypted If You Like**, the same way as archives; with a copy of each file, every file
-  on its own, so it opens alone with age. Public file hosts take only encrypted backups.
-- Where Captare can list and delete (S3, FTP, WebDAV, cloud drives…) it checks what arrived
-  and removes old backups; elsewhere it keeps each backup's link in History.
+<br>
 
-### Tools
+**Capture:** region with window snapping, magnifier and crosshair; freehand and ellipse;
+window, active window, any monitor, all screens; last region, a fixed region; delayed and
+automatic capture; scrolling capture of long pages; every monitor at its own resolution, also
+with mixed scaling.
 
-Color picker, ruler, pin to screen, QR code maker and scanner, OCR, hash checker, image
-combiner, splitter, resizer, converter, watermark, beautifier and comparer, background
-remover, photo and pixel editors, GIF maker and trimmer, video converter, trimmer and
-thumbnailer, metadata viewer and remover, directory indexer, clipboard viewer, monitor
-test patterns, mouse highlighter and more.
+**Tools:** color picker, ruler with edge detection, pin to screen, QR code maker and scanner,
+text recognition, hash checker, image combiner, splitter, resizer, converter, watermark,
+beautifier and comparer, background remover, photo and pixel editors, GIF maker and trimmer,
+video converter, trimmer and thumbnailer, metadata viewer and remover, directory indexer,
+clipboard viewer, network monitor, monitor test patterns, mouse highlighter and more.
 
-### And More
+**Scripts:** a complete [command line](docs/cli.md) with shell completions and a manual page
+for every command.
 
-- A complete [command line](docs/cli.md) for scripts and shortcuts, with shell completions
-  and a manual page for every command. On Windows, `captare` in cmd and PowerShell waits
-  for the command and shows its output.
-- File naming templates (`%y-%mo-%d_%h-%mi-%s` and friends) and folders by month, week or
-  year.
-- A search box in the settings that finds any option by name.
-- Drawn by the graphics card, or with **CPU Only** in Settings by the processor, which looks
-  and works the same; Captare falls back to it by itself when no graphics card can draw.
-- Wildcards (`*.png`) and regular expressions (`/^shot_[0-9]+/`) in every search box.
-- A Debug menu for when something doesn't work: a live log of every step (connections,
-  server answers, programs, errors), crash reports, display diagnostics and test uploads.
-- 14 languages: English, Español, Português (Brasil), Français, Deutsch, Italiano,
-  Nederlands, Polski, Русский, Українська, Türkçe, 简体中文, 日本語 and 한국어.
+**File names:** templates with date, program, window title, counters and random words, and
+folders by month, week or year.
 
-<table>
-<tr>
-<td><img src="docs/screenshots/settings.png" alt="Settings on Windows, searched for the archive options"></td>
-<td><img src="docs/screenshots/destinations.png" alt="Upload destinations on Linux"></td>
-</tr>
-</table>
+**Portable copy:** Captare in a folder that holds its settings, history and captures, for a
+USB stick ([docs](docs/cli.md#portable-copy-and-separate-folders)).
+
+**For administrators:** uploads and updates can be turned off for everyone on a computer
+([docs](docs/cli.md#for-administrators)).
+
+**Search everywhere:** every search box takes wildcards (`*.png`) and regular expressions
+(`/^shot_[0-9]+/`), also in the settings.
+
+**With or without a graphics card:** Captare draws with it, or with the processor (**CPU
+Only**), and looks the same.
+
+**When something doesn't work:** a live log of every step, crash reports that stay on your
+computer, and display diagnostics.
+
+**14 languages:** English, Español, Português (Brasil), Français, Deutsch, Italiano,
+Nederlands, Polski, Русский, Українська, Türkçe, 简体中文, 日本語 and 한국어.
+
+</details>
 
 ## Install
 

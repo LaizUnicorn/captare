@@ -14,6 +14,7 @@ mod archiving_remote;
 mod found_files;
 mod backup;
 mod backup_mirror;
+mod browser;
 mod changelog;
 mod cli;
 mod command;
@@ -34,6 +35,7 @@ mod import;
 mod media;
 mod ipc;
 mod pipeline;
+mod portable;
 mod remote_manage;
 mod render;
 mod shell_integration;
@@ -57,10 +59,26 @@ fn main() -> ExitCode {
             Err(_) => ExitCode::from(cli::code::FAILURE),
         };
     }
+    if browser::asked(&args) {
+        let stderr = env_logger::Builder::new().parse_filters("error").build();
+        captare_core::logs::init(Box::new(stderr), log::LevelFilter::Error, captare_core::logs::Logging::peek());
+        harden_process();
+        return if browser::answer().is_ok() { ExitCode::SUCCESS } else { ExitCode::from(cli::code::FAILURE) };
+    }
     // Before anything is printed.
     #[cfg(windows)]
     console::attach();
     let cli = cli::parse_from(args);
+    if let Some(d) = &cli.data_dir {
+        match std::path::absolute(d) {
+            // SAFETY: nothing else runs yet that could read the environment meanwhile.
+            Ok(d) => unsafe { std::env::set_var(captare_core::paths::DATA_DIR_VAR, d) },
+            Err(e) => {
+                eprintln!("captare: error: --data-dir: {e}");
+                return ExitCode::from(cli::code::USAGE);
+            }
+        }
+    }
     let plan = cli::checked_plan(&cli);
     let scripted = matches!(plan, Ok(cli::Plan::Script));
     // The app logs Captare's own messages at info; scripted commands keep stderr for

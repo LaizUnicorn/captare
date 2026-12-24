@@ -19,7 +19,7 @@ use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetDIBits,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC, GetDIBits,
     ClientToScreen, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC,
     EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS, HMONITOR, MONITORINFO, MONITORINFOEXW, SRCCOPY,
 };
@@ -32,13 +32,22 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     RemovePropW, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    DrawIconEx, EnumWindows, GetAncestor, GetClassNameW, GetCursorInfo, GetCursorPos, GetForegroundWindow, GetWindowLongW,
+    DrawIconEx, EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetCursorInfo, GetCursorPos, GetForegroundWindow, GetWindowLongW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WindowFromPoint, CURSORINFO, CURSOR_SHOWING,
-    DI_NORMAL, GA_ROOT, GetIconInfo, HCURSOR, ICONINFO, GWL_EXSTYLE, SW_SHOWNORMAL, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    DI_NORMAL, GA_ROOT, GetIconInfo, HCURSOR, ICONINFO, GWL_EXSTYLE, SW_SHOWNORMAL, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     GetClientRect, GetWindowRect, GWL_STYLE, WS_CAPTION, WS_EX_NOACTIVATE, WS_MAXIMIZE,
 };
 
 use crate::{Backend, MonitorShot, WindowInfo, WindowShot};
+
+mod alpha;
+mod border;
+mod hdr;
+mod layered;
+mod mouse;
+pub use alpha::window_with_alpha;
+pub use border::{set_above, set_borderless, window_frame};
+pub use mouse::{mark_mouse, marking_mouse};
 
 static DPI: Once = Once::new();
 
@@ -242,6 +251,64 @@ fn cursor_corner(pointer: (i32, i32), hotspot: (i32, i32), area: Rect) -> (i32, 
 
 /// BitBlt a virtual-screen rectangle into an RGBA image.
 fn grab(r: Rect, cursor: bool) -> Result<RgbaImage> {
+    let mut img = blit(r)?;
+    hdr::correct(&mut img, r);
+    if cursor {
+        draw_cursor(&mut img, r);
+    }
+    Ok(img)
+}
+
+/// Draw the pointer, when it is shown, into `img`, the screen's area `r`.
+fn draw_cursor(img: &mut RgbaImage, r: Rect) {
+    let mut ci = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+    // SAFETY: valid out pointer with its size set.
+    match unsafe { GetCursorInfo(&mut ci) } {
+        Ok(()) if ci.flags == CURSOR_SHOWING => {}
+        Ok(()) => return log::debug!("the cursor is hidden now: not in the capture"),
+        Err(e) => return log::warn!("the cursor is missing in the capture: {e}"),
+    }
+    let (x, y) = cursor_corner((ci.ptScreenPos.x, ci.ptScreenPos.y), hotspot(ci.hCursor), r);
+    // Room for the largest pointers; only this part of the picture is touched.
+    const ROOM: i32 = 512;
+    let Some(part) = Rect::new(x, y, ROOM, ROOM).intersect(&Rect::new(0, 0, img.width() as i32, img.height() as i32)) else { return };
+    let bi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: part.w, biHeight: -part.h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+        ..Default::default()
+    };
+    // SAFETY: the bitmap's memory holds `part` and lives until it is deleted below.
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let mut bits = std::ptr::null_mut();
+        match CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(bmp) if !bits.is_null() => {
+                let px = std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), part.w as usize * part.h as usize);
+                let at = |i: usize| (part.x as u32 + i as u32 % part.w as u32, part.y as u32 + i as u32 / part.w as u32);
+                for (i, p) in px.iter_mut().enumerate() {
+                    let (x, y) = at(i);
+                    let [r, g, b, a] = img.get_pixel(x, y).0;
+                    *p = [b, g, r, a];
+                }
+                let old = SelectObject(dc, bmp.into());
+                if let Err(e) = DrawIconEx(dc, x - part.x, y - part.y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL) {
+                    log::warn!("the cursor could not be drawn into the capture: {e}");
+                }
+                let _ = GdiFlush();
+                for (i, p) in px.iter().enumerate() {
+                    let (x, y) = at(i);
+                    img.put_pixel(x, y, image::Rgba([p[2], p[1], p[0], 255]));
+                }
+                SelectObject(dc, old);
+                let _ = DeleteObject(bmp.into());
+            }
+            _ => log::warn!("the cursor is missing in the capture: no bitmap to draw it on"),
+        }
+        let _ = DeleteDC(dc);
+    }
+}
+
+/// The screen's area `r` as GDI gives it.
+fn blit(r: Rect) -> Result<RgbaImage> {
     if r.is_empty() || r.w > 32768 || r.h > 32768 {
         bail!("invalid capture rectangle ({})", crate::util::rect_text(&r));
     }
@@ -259,19 +326,6 @@ fn grab(r: Rect, cursor: bool) -> Result<RgbaImage> {
             log::debug!("BitBlt of {} failed: {e}", crate::util::rect_text(&r));
         }
         let ok = blt.is_ok();
-        if ok && cursor {
-            let mut ci = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
-            match GetCursorInfo(&mut ci) {
-                Ok(()) if ci.flags == CURSOR_SHOWING => {
-                    let (x, y) = cursor_corner((ci.ptScreenPos.x, ci.ptScreenPos.y), hotspot(ci.hCursor), r);
-                    if let Err(e) = DrawIconEx(mem, x, y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL) {
-                        log::warn!("the cursor could not be drawn into the capture: {e}");
-                    }
-                }
-                Ok(()) => log::debug!("the cursor is hidden now: not in the capture"),
-                Err(e) => log::warn!("the cursor is missing in the capture: {e}"),
-            }
-        }
         let mut bi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -516,26 +570,27 @@ impl Backend for WinBackend {
 }
 
 /// Scroll the window under the middle of `area` (logical) by `notches` wheel steps
-/// (positive: down). Without `real_wheel` the wheel messages are posted to that window
-/// and the pointer stays where it is; with it, the pointer moves over the area, the
-/// system wheel is turned and the pointer goes back.
-pub fn scroll_area(area: Rect, notches: i32, real_wheel: bool) -> Result<()> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput};
-    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetCursorPos, WM_MOUSEWHEEL};
+/// (positive: down), or as many keys or pages. Only the real wheel moves the pointer (over the
+/// area, and back); keys go to the window once it is the active one.
+pub fn scroll_area(area: Rect, notches: i32, with: crate::ScrollMethod) -> Result<()> {
+    use crate::ScrollMethod as M;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_DOWN, VK_NEXT, VK_PRIOR, VK_UP};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SB_LINEDOWN, SB_LINEUP, SetCursorPos, WM_MOUSEWHEEL, WM_VSCROLL};
     let c = to_physical(&physical_monitors(), Rect::new(area.x + area.w / 2, area.y + area.h / 2, 1, 1));
     let p = POINT { x: c.x, y: c.y };
     let delta = -120 * notches.clamp(-50, 50);
-    if real_wheel {
+    // SAFETY: well-formed INPUTs.
+    let send = |inputs: &[INPUT]| unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) } as usize == inputs.len();
+    if with == M::RealWheel {
         let mut old = POINT::default();
         unsafe { GetCursorPos(&mut old) }.context("GetCursorPos")?;
         unsafe { SetCursorPos(p.x, p.y) }.context("SetCursorPos")?;
         let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { mouseData: delta as u32, dwFlags: MOUSEEVENTF_WHEEL, ..Default::default() } } };
-        // SAFETY: one well-formed INPUT.
-        let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        let sent = send(&[input]);
         log::debug!("scrolling by {notches} at {},{} with the real wheel", p.x, p.y);
         std::thread::sleep(std::time::Duration::from_millis(30));
         let _ = unsafe { SetCursorPos(old.x, old.y) };
-        if sent != 1 {
+        if !sent {
             bail!("the system refused the mouse wheel input");
         }
         return Ok(());
@@ -545,11 +600,134 @@ pub fn scroll_area(area: Rect, notches: i32, real_wheel: bool) -> Result<()> {
     if hwnd.0.is_null() {
         bail!("no window under the area");
     }
-    let wparam = windows::Win32::Foundation::WPARAM((delta as i16 as u16 as usize) << 16);
-    let lparam = LPARAM(((p.y as i16 as u16 as isize) << 16) | (p.x as i16 as u16 as isize));
-    log::debug!("scrolling by {notches} at {},{} with wheel messages to window {:#x} ({})", p.x, p.y, hwnd.0 as usize, class_name(hwnd));
-    unsafe { PostMessageW(Some(hwnd), WM_MOUSEWHEEL, wparam, lparam) }.context("posting the wheel message")?;
+    log::debug!("scrolling by {notches} at {},{} with {with:?}, window {:#x} ({})", p.x, p.y, hwnd.0 as usize, class_name(hwnd));
+    match with {
+        M::ArrowDown | M::PageDown => {
+            // Keys go wherever the focus is: only when that is the window under the area.
+            let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+            if unsafe { GetForegroundWindow() } != root {
+                activate_window(&format!("{:#x}", root.0 as usize));
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                if unsafe { GetForegroundWindow() } != root {
+                    bail!("the window can't be made the active one, so keys don't reach it");
+                }
+            }
+            let (key, times) = match (with, notches > 0) {
+                (M::PageDown, down) => (if down { VK_NEXT } else { VK_PRIOR }, 1),
+                // A wheel step is three lines.
+                (_, down) => (if down { VK_DOWN } else { VK_UP }, 3 * notches.abs().min(50)),
+            };
+            let press = |key: VIRTUAL_KEY, up: KEYBD_EVENT_FLAGS| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, dwFlags: KEYEVENTF_EXTENDEDKEY | up, ..Default::default() } } };
+            let keys: Vec<INPUT> = (0..times).flat_map(|_| [press(key, KEYBD_EVENT_FLAGS(0)), press(key, KEYEVENTF_KEYUP)]).collect();
+            if !send(&keys) {
+                bail!("the system refused the keys");
+            }
+        }
+        M::ScrollBar => {
+            let line = if notches > 0 { SB_LINEDOWN } else { SB_LINEUP };
+            for _ in 0..3 * notches.abs().min(50) {
+                unsafe { PostMessageW(Some(hwnd), WM_VSCROLL, windows::Win32::Foundation::WPARAM(line.0 as usize), LPARAM(0)) }.context("posting the scroll message")?;
+            }
+        }
+        M::Wheel | M::RealWheel => {
+            let wparam = windows::Win32::Foundation::WPARAM((delta as i16 as u16 as usize) << 16);
+            let lparam = LPARAM(((p.y as i16 as u16 as isize) << 16) | (p.x as i16 as u16 as isize));
+            unsafe { PostMessageW(Some(hwnd), WM_MOUSEWHEEL, wparam, lparam) }.context("posting the wheel message")?;
+        }
+    }
     Ok(())
+}
+
+/// What the program itself tells about the parts of `hwnd` (UI Automation), in physical pixels.
+fn controls_of(hwnd: HWND) -> windows::core::Result<Vec<Rect>> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+    use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation2, IUIAutomationElement, TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_IsOffscreenPropertyId};
+    /// More than anyone could point at.
+    const MOST: usize = 5000;
+    fn walk(e: &IUIAutomationElement, out: &mut Vec<Rect>) {
+        // SAFETY: reads only what was fetched with the element.
+        unsafe {
+            if e.CachedIsOffscreen().is_ok_and(|b| b.as_bool()) || out.len() >= MOST {
+                return;
+            }
+            if let Ok(r) = e.CachedBoundingRectangle() {
+                out.push(to_rect(&r));
+            }
+            if let Ok(all) = e.GetCachedChildren() {
+                for i in 0..all.Length().unwrap_or(0) {
+                    if let Ok(c) = all.GetElement(i) {
+                        walk(&c, out);
+                    }
+                }
+            }
+        }
+    }
+    // SAFETY: COM for this thread, balanced below; every object is gone by then.
+    unsafe {
+        let ours = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let found = (|| {
+            let uia: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+            uia.SetConnectionTimeout(500)?;
+            uia.SetTransactionTimeout(2000)?;
+            let cache = uia.CreateCacheRequest()?;
+            cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
+            cache.AddProperty(UIA_IsOffscreenPropertyId)?;
+            cache.SetTreeScope(TreeScope_Subtree)?;
+            cache.SetTreeFilter(&uia.ControlViewCondition()?)?;
+            let root = uia.ElementFromHandleBuildCache(hwnd, &cache)?;
+            let mut out = Vec::new();
+            walk(&root, &mut out);
+            Ok(out)
+        })();
+        if ours {
+            CoUninitialize();
+        }
+        found
+    }
+}
+
+/// See the other systems' version in `lib.rs`.
+pub fn window_parts(id: &str, controls: bool) -> Vec<Rect> {
+    let Some(hwnd) = usize::from_str_radix(id.trim_start_matches("0x"), 16).ok().map(|h| HWND(h as *mut _)) else { return Vec::new() };
+    let t = std::time::Instant::now();
+    let mut all = Vec::new();
+    let mut children: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only pushes handles; the queries fail on windows closed meanwhile.
+    unsafe {
+        let _ = EnumChildWindows(Some(hwnd), Some(enum_cb), LPARAM(&mut children as *mut _ as isize));
+        for c in children {
+            let mut r = RECT::default();
+            if IsWindowVisible(c).as_bool() && GetWindowRect(c, &mut r).is_ok() {
+                all.push(to_rect(&r));
+            }
+        }
+    }
+    if controls {
+        // On a thread of its own: COM's mode belongs to the thread.
+        let h = hwnd.0 as usize;
+        match std::thread::spawn(move || controls_of(HWND(h as *mut _))).join() {
+            Ok(Ok(found)) => all.extend(found),
+            Ok(Err(e)) => log::debug!("window {id} doesn't tell its controls: {e}"),
+            Err(_) => {}
+        }
+    }
+    let mut r = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
+        return Vec::new();
+    }
+    let parts = snap_parts(all, to_rect(&r));
+    log::debug!("window {id}: {} parts to snap to, {} ms", parts.len(), t.elapsed().as_millis());
+    let mons = physical_monitors();
+    parts.into_iter().map(|r| to_logical(&mons, r)).collect()
+}
+
+/// The parts worth snapping to: seen inside `window`, not too small to mean, each once, the
+/// smallest first.
+fn snap_parts(all: Vec<Rect>, window: Rect) -> Vec<Rect> {
+    let mut v: Vec<Rect> = all.into_iter().filter_map(|r| r.intersect(&window)).filter(|r| r.w >= 8 && r.h >= 8 && *r != window).collect();
+    v.sort_by_key(|r| (r.w as i64 * r.h as i64, r.x, r.y, r.w));
+    v.dedup();
+    v
 }
 
 /// The pointer in Captare's logical coordinates (no capturer needed; cheap).
@@ -728,19 +906,12 @@ pub fn frameless_window(hwnd: isize) {
     }
 }
 
-/// Whether the user is busy in another app right now: keyboard or mouse input in the
-/// last `idle_secs` seconds, or a full-screen app (a game, a presentation, a video) in
-/// front. A window that opens by itself then should not take the focus.
-pub fn user_busy(idle_secs: u32) -> bool {
-    use windows::Win32::System::SystemInformation::GetTickCount;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+/// A full-screen program (game, video, presentation) is in front. A window that opens by
+/// itself then should not take the focus.
+pub fn fullscreen_in_front() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::GetShellWindow;
     // SAFETY: out-structs that live for the calls; window handles are only queried.
     unsafe {
-        let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-        if GetLastInputInfo(&mut li).as_bool() && GetTickCount().wrapping_sub(li.dwTime) < idle_secs.saturating_mul(1000) {
-            return true;
-        }
         let fg = GetForegroundWindow();
         if fg.0.is_null() || fg == GetShellWindow() {
             return false;
@@ -823,11 +994,6 @@ pub fn set_topmost(hwnd: isize, on: bool) {
     }
 }
 
-/// A full-screen program (game, video, presentation) is in front.
-pub fn fullscreen_in_front() -> bool {
-    user_busy(0)
-}
-
 /// The window in front now (a raw handle; 0 for none).
 pub fn foreground_window() -> isize {
     // SAFETY: no arguments; only reads which window is in front.
@@ -857,11 +1023,17 @@ pub fn force_foreground(hwnd: isize) {
         let attached = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
         let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
         let _ = BringWindowToTop(hwnd);
-        if !SetForegroundWindow(hwnd).as_bool() {
-            log::debug!("Windows did not bring a window to the front");
-        }
+        let done = SetForegroundWindow(hwnd).as_bool();
         if attached {
             let _ = AttachThreadInput(me, fg_thread, false);
+        }
+        if !done {
+            log::debug!("Windows did not give a window the focus");
+            // Then at least above the others, where the user sees it.
+            if is_own_window(hwnd.0 as isize) && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+                set_topmost(hwnd.0 as isize, true);
+                set_topmost(hwnd.0 as isize, false);
+            }
         }
     }
 }
@@ -1127,6 +1299,13 @@ mod tests {
     fn desktop<const N: usize>(mut mons: [Mon; N]) -> [Mon; N] {
         share_units(&mut mons);
         mons
+    }
+
+    #[test]
+    fn the_smallest_part_comes_first() {
+        let w = Rect::new(100, 100, 800, 600);
+        let parts = snap_parts(vec![w, Rect::new(100, 130, 800, 570), Rect::new(850, 650, 100, 100), Rect::new(120, 140, 40, 20), Rect::new(120, 140, 40, 20), Rect::new(120, 140, 40, 4), Rect::new(0, 0, 50, 50)], w);
+        assert_eq!(parts, [Rect::new(120, 140, 40, 20), Rect::new(850, 650, 50, 50), Rect::new(100, 130, 800, 570)]);
     }
 
     #[test]

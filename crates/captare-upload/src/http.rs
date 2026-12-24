@@ -371,11 +371,13 @@ pub struct Request {
     pub body: Body,
     /// See [`Request::any_result_page`].
     result_page: bool,
+    /// The longest answer that is read.
+    max_answer: u64,
 }
 
 impl Request {
     pub fn new(method: http::Method, url: impl Into<String>) -> Request {
-        Request { method, url: url.into(), headers: Vec::new(), body: Body::Empty, result_page: false }
+        Request { method, url: url.into(), headers: Vec::new(), body: Body::Empty, result_page: false, max_answer: MAX_RESPONSE }
     }
     pub fn get(url: impl Into<String>) -> Request {
         Request::new(http::Method::GET, url)
@@ -418,6 +420,11 @@ impl Request {
         self.result_page = true;
         self
     }
+    /// Take an answer of up to `max` bytes, instead of [`MAX_RESPONSE`].
+    pub fn up_to(mut self, max: u64) -> Request {
+        self.max_answer = max;
+        self
+    }
     /// Whether a redirect with `status` ends in a GET of the new address.
     fn becomes_get(&self, status: u16) -> bool {
         matches!(status, 301..=303) && (self.result_page || matches!(self.method, http::Method::GET | http::Method::POST))
@@ -441,6 +448,8 @@ pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    /// The body when it is not text, see [`Response::bytes`].
+    pub(crate) binary: Option<Vec<u8>>,
     /// Final URL after redirects.
     pub url: String,
     /// The request sent a body (it was not a GET or HEAD): a 2xx answer to it may mean
@@ -454,6 +463,10 @@ impl Response {
     }
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
+    }
+    /// The body as it was sent.
+    pub fn bytes(&self) -> &[u8] {
+        self.binary.as_deref().unwrap_or(self.body.as_bytes())
     }
     /// The body as JSON. When it is not JSON and the status is an error, the error is an
     /// [`crate::HttpStatus`], so a 4xx answer is not tried again (see [`crate::is_retryable`]).
@@ -564,6 +577,7 @@ impl Http {
 
     pub fn send(&self, req: Request, mon: &Monitor) -> Result<Response> {
         let sent_body = !matches!(req.body, Body::Empty) && !matches!(req.method, http::Method::GET | http::Method::HEAD);
+        let max = req.max_answer;
         self.send_with(req, mon, false, |resp, url, call| {
             let mut resp = resp;
             let status = resp.status().as_u16();
@@ -571,14 +585,18 @@ impl Http {
             let bytes = resp
                 .body_mut()
                 .with_config()
-                .limit(MAX_RESPONSE)
+                .limit(max)
                 .read_to_vec()
                 .map_err(|e| {
                     log::warn!("#{}: HTTP {status}, reading the answer failed after {} ms: {}", call.id, call.start.elapsed().as_millis(), describe_error(&e));
                     anyhow!("reading response failed: {}", sanitize_error(&e.to_string()))
                 })?;
             log_answer(call, url.host_str().unwrap_or_default(), status, &headers, &bytes);
-            Ok(Response { status, headers, body: String::from_utf8_lossy(&bytes).into_owned(), url: url.to_string(), sent_body })
+            let (body, binary) = match String::from_utf8(bytes) {
+                Ok(s) => (s, None),
+                Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), Some(e.into_bytes())),
+            };
+            Ok(Response { status, headers, body, binary, url: url.to_string(), sent_body })
         })
     }
 
@@ -1243,18 +1261,18 @@ mod tests {
 
     #[test]
     fn json_error_mentions_status() {
-        let r = Response { status: 503, headers: vec![], body: "<html>Service Unavailable</html>".into(), url: String::new(), sent_body: false };
+        let r = Response { status: 503, headers: vec![], body: "<html>Service Unavailable</html>".into(), binary: None, url: String::new(), sent_body: false };
         let err = r.json().unwrap_err();
         let e = format!("{err:#}");
         assert!(e.contains("HTTP 503") && e.contains("Service Unavailable"), "{e}");
         assert!(crate::is_retryable(&err));
         // A 4xx page that is not JSON is the server's final answer: not tried again.
-        let r = Response { status: 403, headers: vec![], body: "<html>Forbidden</html>".into(), url: String::new(), sent_body: false };
+        let r = Response { status: 403, headers: vec![], body: "<html>Forbidden</html>".into(), binary: None, url: String::new(), sent_body: false };
         let err = r.json().unwrap_err();
         assert_eq!(err.downcast_ref::<crate::HttpStatus>().map(|s| s.status), Some(403));
         assert!(!crate::is_retryable(&err));
         // A 2xx answer to a GET that is not JSON stays a plain error.
-        let r = Response { status: 200, headers: vec![], body: "<html>ok</html>".into(), url: String::new(), sent_body: false };
+        let r = Response { status: 200, headers: vec![], body: "<html>ok</html>".into(), binary: None, url: String::new(), sent_body: false };
         let err = r.json().unwrap_err();
         assert!(err.downcast_ref::<crate::HttpStatus>().is_none() && !crate::is_unusable_answer(&err));
         assert!(format!("{err:#}").contains("<html>ok</html>"), "{err:#}");

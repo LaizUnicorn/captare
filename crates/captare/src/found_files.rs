@@ -7,7 +7,7 @@
 
 use crate::state::AppState;
 use captare_core::config::Config;
-use captare_core::history::{FoundFile, History};
+use captare_core::history::{EntryKind, FoundFile, History};
 use gpui::{App, AppContext as _};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -87,7 +87,64 @@ fn start(after: Duration, everything: bool, cx: &mut App) {
     .detach();
 }
 
+/// Add the pictures and videos of a folder the user chooses to History. The files stay
+/// where they are.
+pub fn import(cx: &mut App) {
+    use crate::i18n::tr;
+    if IMPORTING.swap(true, Ordering::SeqCst) {
+        return crate::pipeline::notify_text(tr("A folder is being imported already"), "", cx);
+    }
+    let hist = AppState::get(cx).history.clone();
+    cx.spawn(async move |cx| {
+        let picked = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Import a Folder into History"), false, true, &[]) }).await;
+        match picked {
+            Ok(dirs) => {
+                if let Some(dir) = dirs.into_iter().next() {
+                    log::info!("history: importing {}", dir.display());
+                    let mut s = Search::of_folder(dir.clone());
+                    while !s.todo.is_empty() {
+                        let h = hist.clone();
+                        let added;
+                        (s, added) = cx
+                            .background_spawn(async move {
+                                let added = s.go_on(&h, Duration::from_secs(3));
+                                (s, added)
+                            })
+                            .await;
+                        if added > 0 {
+                            cx.update(crate::ui::main_window::refresh_history);
+                        }
+                    }
+                    let h = hist.clone();
+                    let count = cx.background_spawn(async move { h.lock().ok().and_then(|h| h.count().ok()).unwrap_or(0) }).await;
+                    cx.update(|cx| {
+                        let max = AppState::config(cx).history.max_entries;
+                        let known = s.met - s.added;
+                        let mut body = vec![dir.display().to_string()];
+                        if known > 0 {
+                            body.push(trn!("{n} was in History already", "{n} were in History already", known));
+                        }
+                        if max > 0 && count > u64::from(max) {
+                            body.push(trf!("Maximum Entries is {n}: the oldest entries leave the list with the next capture", n = max));
+                        }
+                        crate::pipeline::notify_text(trn!("{n} file added to History", "{n} files added to History", s.added), body.join("\n"), cx);
+                    });
+                }
+            }
+            Err(e) => cx.update(|cx| crate::pipeline::error(tr("File dialog failed"), &e, cx)),
+        }
+        IMPORTING.store(false, Ordering::SeqCst);
+    })
+    .detach();
+}
+
+static IMPORTING: AtomicBool = AtomicBool::new(false);
+
 struct Search {
+    /// A folder the user chose: its pictures and videos, whenever they were made.
+    import: bool,
+    /// The files looked at.
+    met: usize,
     todo: Vec<(PathBuf, usize)>,
     /// Folders seen before with their dates, and the folders in each.
     known: HashMap<PathBuf, i64>,
@@ -135,7 +192,12 @@ impl Search {
             }
         }
         let skip = vec![cfg.backup.folder.clone(), captare_core::paths::data_dir(), captare_core::paths::cache_dir(), captare_core::paths::config_dir()];
-        Ok(Search { todo, known, inside, skip, read: 0, added: 0, since: Instant::now() })
+        Ok(Search { import: false, met: 0, todo, known, inside, skip, read: 0, added: 0, since: Instant::now() })
+    }
+
+    fn of_folder(dir: PathBuf) -> Search {
+        let skip = vec![captare_core::paths::data_dir(), captare_core::paths::cache_dir(), captare_core::paths::config_dir()];
+        Search { import: true, met: 0, todo: vec![(dir, 0)], known: HashMap::new(), inside: HashMap::new(), skip, read: 0, added: 0, since: Instant::now() }
     }
 
     /// Look for as long as `time`; returns how many files were listed.
@@ -183,12 +245,15 @@ impl Search {
             } else if t.is_file() && is_users(&e.file_name().to_string_lossy()) {
                 let Ok(m) = e.metadata() else { continue };
                 let changed = millis(m.modified());
-                if changed > millis(Ok(settled)) {
+                if changed > millis(Ok(settled)) && !self.import {
                     complete = false;
                     continue;
                 }
                 let path = e.path();
                 let kind = crate::archiving::kind_of(&e.file_name().to_string_lossy());
+                if self.import && !matches!(kind, EntryKind::Image | EntryKind::Video) {
+                    continue;
+                }
                 batch.push(FoundFile { path, kind, size: m.len(), modified: changed });
                 if batch.len() == BATCH {
                     self.list(&mut batch, history)?;
@@ -196,7 +261,7 @@ impl Search {
             }
         }
         self.list(&mut batch, history)?;
-        if complete {
+        if complete && !self.import {
             history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.set_found_dir(dir, modified)?;
         }
         Ok(())
@@ -204,7 +269,9 @@ impl Search {
 
     fn list(&mut self, batch: &mut Vec<FoundFile>, history: &Mutex<History>) -> anyhow::Result<()> {
         if !batch.is_empty() {
-            self.added += history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.add_found(batch)?;
+            self.met += batch.len();
+            let h = history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+            self.added += if self.import { h.import(batch)? } else { h.add_found(batch)? };
             batch.clear();
         }
         Ok(())
@@ -214,7 +281,7 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use captare_core::history::{EntryKind, HistoryEntry};
+    use captare_core::history::HistoryEntry;
 
     #[test]
     fn every_file_of_the_capture_folders_is_listed_once() {
@@ -265,5 +332,28 @@ mod tests {
         assert_eq!(h.count().unwrap(), 5);
         // Archiving still knows only Captare's own.
         assert_eq!(h.file_paths().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_chosen_folder_gives_its_pictures_and_videos_once() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in ["a.png", "deep/b.mp4", "deep/notes.txt", ".hidden.png", "c.JPG"] {
+            let p = dir.path().join(n);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        }
+        let h = Mutex::new(History::open_in_memory().unwrap());
+        let run = || {
+            let mut s = Search::of_folder(dir.path().to_path_buf());
+            while !s.todo.is_empty() {
+                s.go_on(&h, Duration::from_secs(5));
+            }
+            (s.added, s.met)
+        };
+        assert_eq!(run(), (3, 3));
+        assert_eq!(run(), (0, 3));
+        // Nothing is moved, and archiving doesn't see them.
+        assert!(dir.path().join("deep/b.mp4").exists() && h.lock().unwrap().file_paths().unwrap().is_empty());
+        assert!(h.lock().unwrap().found_dirs().unwrap().is_empty());
     }
 }

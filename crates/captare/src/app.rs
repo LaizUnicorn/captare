@@ -66,6 +66,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
     gpui_platform::application().with_assets(ui::widgets::Assets).with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
         cx.bind_keys(text_field_bindings());
 
+        let had_settings = captare_core::paths::config_file().exists();
         let config = Config::load();
         let t0 = std::time::Instant::now();
         let lang = crate::i18n::set_language(&config.general.language);
@@ -88,6 +89,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         set_file_manager(&config.general.file_manager);
         let show_tray = config.general.show_tray_icon;
         let start_in_tray = config.general.start_in_tray;
+        captare_capture::webcam::set_blocked(config.general.block_webcam);
         cx.set_global(AppState {
             config,
             secrets,
@@ -122,6 +124,10 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         })
         .detach();
         crate::shell_integration::repair(cx);
+        // Also for a browser that is new, or Captare in another place.
+        if AppState::config(cx).general.browser_extension && crate::browser::supported() {
+            cx.background_spawn(async { crate::trail::failed("cannot set up the browser extension", crate::browser::set(true)) }).detach();
+        }
 
         // Only now: a second copy that just hands over a command isn't a run of its own.
         let last_run = crate::crash::begin(&about);
@@ -195,19 +201,17 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         match initial {
             Some(c) => commands.from("the command line").send(c),
             None if first_run => {
-                // After an update the window comes to the front, unless the user is busy
-                // in another app: then it opens behind it and a notification says so.
+                // After an update the window comes to the front, also when the user went on
+                // working while it was installed: they asked for it. Only a full-screen
+                // program (a game, a presentation) keeps its place; a notification then
+                // says where the window is.
                 let updated = crate::updater::updated_from().is_some();
+                // Never for someone who has settings already.
+                let welcome = !updated && !had_settings;
                 crate::updater::mark_first_run_done();
-                #[cfg(windows)]
-                let busy = updated && captare_capture::user_busy(30);
-                #[cfg(not(windows))]
-                let busy = {
-                    let _ = updated;
-                    false
-                };
+                let busy = updated && ui::toast::fullscreen_in_front();
                 if busy {
-                    log::debug!("another program is in use: the window opens behind it");
+                    log::debug!("a full-screen program is in front: the window opens behind it");
                     ui::main_window::open_next_behind();
                     #[cfg(windows)]
                     ui::main_window::keep_behind(captare_capture::foreground_window(), cx);
@@ -219,7 +223,10 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
                 }
                 commands.send(Command::ShowMain { page: None });
                 if !busy {
-                    ui::main_window::bring_to_front_when_open(cx);
+                    ui::main_window::bring_to_front_when_open(updated, cx);
+                }
+                if welcome {
+                    commands.send(Command::Welcome);
                 }
             }
             // `--background` (autostart) opens no window while a tray icon can appear; if
@@ -232,7 +239,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
             // Opened by the user: in front of the other windows.
             None if !start_in_tray || !has_tray => {
                 commands.send(Command::ShowMain { page: None });
-                ui::main_window::bring_to_front_when_open(cx);
+                ui::main_window::bring_to_front_when_open(false, cx);
             }
             None => {}
         }
@@ -399,11 +406,15 @@ fn apply_desktop_key_changes(changes: Vec<captare_capture::hotkeys::KeyChange>, 
     cx.refresh_windows();
 }
 
+/// "Ignore Repeated Shortcuts", for the thread the shortcuts come from.
+pub static REPEAT_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Register the workflows' shortcuts (or update them), per the config. Does nothing when
 /// shortcuts are off; see [`stop_hotkeys`].
 pub fn start_hotkeys(cx: &mut App) {
     let st = AppState::get(cx);
     let cfg = &st.config;
+    REPEAT_MS.store(cfg.general.hotkey_repeat_ms, std::sync::atomic::Ordering::Relaxed);
     if cfg.general.hotkey_backend == captare_core::config::HotkeyBackend::None {
         log::info!("global shortcuts are off (backend \"None\")");
         stop_hotkeys(cx);
@@ -418,6 +429,7 @@ pub fn start_hotkeys(cx: &mut App) {
     set_applied(bindings.clone());
     let backend = cfg.general.hotkey_backend;
     let commands = st.commands.from(SHORTCUT);
+    let last = std::sync::Mutex::new((String::new(), None::<std::time::Instant>));
     if let Some(h) = AppState::get(cx).hotkeys.clone() {
         // The portal may show a dialog: never wait for it on the UI thread. Refresh once
         // it answered, so Hotkey Settings shows the keys the desktop actually kept.
@@ -451,6 +463,16 @@ pub fn start_hotkeys(cx: &mut App) {
             backend,
             bindings,
             move |id| {
+                let every = std::time::Duration::from_millis(REPEAT_MS.load(std::sync::atomic::Ordering::Relaxed).into());
+                if !every.is_zero()
+                    && let Ok(mut l) = last.lock()
+                {
+                    let now = std::time::Instant::now();
+                    if l.0 == id && l.1.is_some_and(|at| now.duration_since(at) < every) {
+                        return log::debug!("the same shortcut again too soon: ignored");
+                    }
+                    *l = (id.clone(), Some(now));
+                }
                 commands.send(Command::Run { action: HotkeyAction::RunWorkflow(id), workflow: None });
             },
             move |changes| {
@@ -674,6 +696,7 @@ pub fn set_file_manager(id: &str) {
 /// `before`: the one it replaced.
 pub fn apply_config(before: &Config, cx: &mut App) {
     captare_core::logs::configure(AppState::config(cx).logging.clone());
+    captare_capture::webcam::set_blocked(AppState::config(cx).general.block_webcam);
     // Extra accounts of a destination are destinations of their own.
     let registry = captare_upload::Registry::load(AppState::config(cx));
     AppState::get_mut(cx).registry = Arc::new(registry);
@@ -712,6 +735,19 @@ pub fn apply_config(before: &Config, cx: &mut App) {
 }
 
 /// Watch the configured folders again (after they changed).
+/// [`restart_watchers`] once nothing was typed for a moment.
+pub fn restart_watchers_soon(cx: &mut App) {
+    static TYPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mine = TYPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+        if TYPED.load(std::sync::atomic::Ordering::Relaxed) == mine {
+            cx.update(restart_watchers);
+        }
+    })
+    .detach();
+}
+
 pub fn restart_watchers(cx: &mut App) {
     AppState::get_mut(cx)._watcher = None;
     start_watchers(cx);
@@ -739,7 +775,10 @@ fn start_watchers(cx: &mut App) {
     // the settings of that moment), then uploaded. Ends with the watcher.
     cx.spawn(async move |cx| {
         while let Some(p) = new_files.next().await {
-            let target = cx.update(|cx| crate::headless::watch_move_target(AppState::config(cx), &p));
+            let (target, workflow) = cx.update(|cx| {
+                let c = AppState::config(cx);
+                (crate::headless::watch_move_target(c, &p), c.watch_folder_of(&p).and_then(|w| w.workflow.clone()))
+            });
             let p = match target {
                 Some(dir) => {
                     let from = p.clone();
@@ -755,7 +794,7 @@ fn start_watchers(cx: &mut App) {
                 }
                 None => p,
             };
-            commands.send(Command::UploadPaths { paths: vec![p], workflow: None });
+            commands.send(Command::UploadPaths { paths: vec![p], workflow });
         }
     })
     .detach();
@@ -832,6 +871,8 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         Command::Run { action: HotkeyAction::RunWorkflow(name), .. } if reply.is_some() => run_workflow_reply(name, reply, cx),
         Command::Run { action, workflow } => run_action(action, workflow, cx),
         Command::UploadPaths { paths, workflow } => pipeline::upload_files(paths, workflow, cx),
+        Command::FromBrowser { ask } => pipeline::from_browser(ask, cx),
+        Command::OpenWith { action, paths } => open_with(action, paths, cx),
         Command::EditImage { path } => ui::editor::open_file(path, cx),
         Command::ImportUploaders { paths } => ui::main_window::import_uploaders(paths, cx),
         // Decoded off the UI thread: a large picture must not freeze every window meanwhile.
@@ -890,6 +931,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             tray_click(cx)
         }
         Command::TrayMenu { x, y } => ui::tray_menu::open(x, y, cx),
+        Command::Welcome => ui::welcome::open(cx),
         Command::ShowMessage { heading, message } => ui::dialogs::show_message(&heading, &message, cx),
         Command::Toast { spec } => ui::toast::show(*spec, cx),
         Command::SetTrayStyle { style } => {
@@ -957,6 +999,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
                 R::ActiveWindow => T::ActiveWindow,
                 R::CustomRegion => T::CustomRegion,
                 R::LastRegion => T::LastRegion,
+                R::Audio => T::Audio,
             };
             ui::recording::start_with(gif, t, workflow, reply, false, cx);
         }
@@ -1171,11 +1214,90 @@ fn click_action(recording: bool, clicks: u32, g: &captare_core::config::General)
     }
 }
 
+/// Turn starting with the desktop on or off.
+pub fn toggle_autostart(cx: &mut App) {
+    let on = !ui::autostart::is_enabled().unwrap_or(AppState::config(cx).general.autostart);
+    // Off the UI thread: in a Flatpak this asks the desktop, which may show a dialog.
+    cx.spawn(async move |cx| {
+        let r = cx.background_spawn(async move { ui::autostart::set(on) }).await;
+        cx.update(|cx| {
+            match r {
+                Ok(()) => AppState::update_config(cx, |c| c.general.autostart = on),
+                Err(e) => pipeline::error(tr("Autostart"), &e, cx),
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
 pub fn set_tray_recording(recording: bool, cx: &App) {
     if let Some(t) = &cx.global::<TrayGlobal>().0 {
         t.set_recording(recording);
     }
     sync_tray(cx);
+}
+
+/// What `captare TOOL FILE…` opens a file with.
+enum Opener {
+    More(ui::tools_more::MoreTool),
+    Extra(ui::tools_extra::ExtraTool),
+    Tool(ui::tools::Tool),
+    Editor,
+    Effects,
+    Pin,
+}
+
+fn opener(action: &HotkeyAction) -> Option<Opener> {
+    use HotkeyAction as A;
+    use ui::{tools::Tool, tools_extra::ExtraTool as E, tools_more::MoreTool as M};
+    Some(match action {
+        A::PhotoEditor => Opener::More(M::PhotoEditor),
+        A::PixelEditor => Opener::More(M::PixelEditor),
+        A::BackgroundRemover => Opener::More(M::BackgroundRemover),
+        A::AnimatedGifTrimmer => Opener::More(M::AnimatedGifTrimmer),
+        A::VideoPlayer => Opener::More(M::VideoPlayer),
+        A::AnalyzeImage => Opener::More(M::AnalyzeImage),
+        A::ImageResizer => Opener::Extra(E::ImageResizer),
+        A::ImageConverter => Opener::Extra(E::ImageConverter),
+        A::ImageWatermark => Opener::Extra(E::ImageWatermark),
+        A::ImageBeautifier => Opener::Extra(E::ImageBeautifier),
+        A::ImageComparer => Opener::Extra(E::ImageComparer),
+        A::IconConverter => Opener::Extra(E::IconConverter),
+        A::ImageMetadata => Opener::Extra(E::ImageMetadata),
+        A::StripMetadata => Opener::Extra(E::StripMetadata),
+        A::AnimatedGifMaker => Opener::Extra(E::AnimatedGifMaker),
+        A::VideoTrimmer => Opener::Extra(E::VideoTrimmer),
+        A::ImageCombiner => Opener::Tool(Tool::Combiner),
+        A::ImageSplitter => Opener::Tool(Tool::Splitter),
+        A::ImageThumbnailer => Opener::Tool(Tool::Thumbnailer),
+        A::VideoConverter => Opener::Tool(Tool::VideoConverter),
+        A::VideoThumbnailer => Opener::Tool(Tool::VideoThumbnailer),
+        A::HashChecker => Opener::Tool(Tool::HashChecker),
+        A::DirectoryIndexer => Opener::Tool(Tool::DirectoryIndexer),
+        A::ImageEditor => Opener::Editor,
+        A::ImageEffects => Opener::Effects,
+        A::PinToScreenFromFile | A::ImageViewer => Opener::Pin,
+        _ => return None,
+    })
+}
+
+/// Whether `captare ACTION FILE…` opens the files in the tool.
+pub fn opens_files(action: &HotkeyAction) -> bool {
+    opener(action).is_some()
+}
+
+fn open_with(action: HotkeyAction, paths: Vec<std::path::PathBuf>, cx: &mut App) {
+    let Some(first) = paths.first().cloned() else { return run_action(action, None, cx) };
+    match opener(&action) {
+        Some(Opener::More(tool)) => ui::tools_more::open_file(tool, Some(first), cx),
+        Some(Opener::Extra(tool)) => ui::tools_extra::open_files(tool, paths, cx),
+        Some(Opener::Tool(tool)) => ui::tools::open_files(tool, paths, cx),
+        Some(Opener::Editor) => ui::editor::open_file(first, cx),
+        Some(Opener::Effects) => ui::effects::open(first, cx),
+        Some(Opener::Pin) => AppState::get(cx).commands.send(Command::PinImage { path: first }),
+        None => run_action(action, None, cx),
+    }
 }
 
 pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) {
@@ -1192,6 +1314,15 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::StartAutoCapture => ui::tools::set_auto_capture(Some(true), workflow, cx),
         A::StopAutoCapture => ui::tools::set_auto_capture(Some(false), None, cx),
         A::ScrollingCapture => ui::tools::scrolling_capture(workflow, cx),
+        // Debug builds only: a picture file instead of a region, for visual checks.
+        #[cfg(debug_assertions)]
+        A::Ocr if !crate::debug_hooks::files().is_empty() => {
+            let ocr = AppState::config(cx).ocr.clone();
+            if let Some(img) = crate::debug_hooks::files().first().and_then(|p| captare_image::encode::open(p).ok()) {
+                let lines = captare_tools::ocr::read(&img, &ocr).inspect_err(|e| log::error!("{e:#}")).unwrap_or_default();
+                ui::tools::open_recognized(img, lines, ocr.single_line, cx);
+            }
+        }
         A::Ocr => ui::tools::region_then(ui::tools::RegionUse::Ocr, workflow, cx),
         A::ScreenRecord => ui::recording::start(false, ui::recording::Target::Region, workflow, cx),
         A::ScreenRecordGif => ui::recording::start(true, ui::recording::Target::Region, workflow, cx),
@@ -1202,7 +1333,9 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::ScreenRecordGifActiveWindow => ui::recording::start(true, ui::recording::Target::ActiveWindow, workflow, cx),
         A::StartScreenRecordLastRegion => ui::recording::start(false, ui::recording::Target::LastRegion, workflow, cx),
         A::StopRecording => ui::recording::stop(false, cx),
-        A::AbortRecording => ui::recording::stop(true, cx),
+        A::AbortRecording => ui::recording::discard(ui::recording::Ask::Discard, cx),
+        A::RestartRecording => ui::recording::discard(ui::recording::Ask::Restart, cx),
+        A::RecordAudio => ui::recording::start(false, ui::recording::Target::Audio, workflow, cx),
         A::PauseRecording => ui::recording::pause_with(None, None, cx),
         A::ScreenRecordGifLastRegion => ui::recording::start(true, ui::recording::Target::LastRegion, workflow, cx),
         A::UploadFile | A::UploadFolder => {
@@ -1262,6 +1395,29 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::HashChecker => ui::tools::open(ui::tools::Tool::HashChecker, cx),
         A::DirectoryIndexer => ui::tools::open(ui::tools::Tool::DirectoryIndexer, cx),
         A::MonitorTest => ui::tools::monitor_test(cx),
+        A::NetworkMonitor => ui::tools_more::open(ui::tools_more::MoreTool::NetworkMonitor, cx),
+        A::ToggleTheme => {
+            use captare_core::config::Theme as T;
+            let to = if Theme::get(cx).dark { T::Light } else { T::Dark };
+            AppState::update_config(cx, |c| c.general.theme = to);
+            crate::theme::apply(cx);
+        }
+        A::ActiveWindowBorderless => ui::tools_more::toggle_active_window("border", cx),
+        A::ActiveWindowOnTop => ui::tools_more::toggle_active_window("above", cx),
+        A::ToggleTrayMenu => {
+            let st = AppState::get(cx);
+            let (cap, commands) = (st.capturer.clone(), st.commands.clone());
+            // Where the system doesn't tell the pointer's place: the middle of the first screen.
+            let middle = cx.primary_display().map(|d| d.bounds().center()).map_or((0, 0), |p| (f32::from(p.x) as i32, f32::from(p.y) as i32));
+            cx.background_spawn(async move {
+                let at = cap.lock().ok().and_then(|c| c.as_ref()?.cursor_position());
+                #[cfg(windows)]
+                let at = at.map(|(x, y)| crate::tray::to_logical(f64::from(x), f64::from(y)));
+                let (x, y) = at.unwrap_or(middle);
+                commands.send(Command::TrayMenu { x, y });
+            })
+            .detach();
+        }
         A::ClipboardViewer => ui::tools::open(ui::tools::Tool::ClipboardViewer, cx),
         A::VideoTrimmer => ui::tools_extra::open(ui::tools_extra::ExtraTool::VideoTrimmer, cx),
         A::MouseHighlighter => ui::tools_more::open(ui::tools_more::MoreTool::MouseHighlighter, cx),

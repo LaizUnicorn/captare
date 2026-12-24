@@ -6,7 +6,7 @@ use crate::ui::main_window::*;
 
 /// File dialog filter for preset files (translated name).
 fn preset_filter() -> [(&'static str, &'static [&'static str]); 1] {
-    [(tr("Effect presets"), &["json", "toml"])]
+    [(tr("Effect presets"), &["json", "toml", "sxie"])]
 }
 
 impl MainWindow {
@@ -33,7 +33,7 @@ impl MainWindow {
             list = list.child(card(None, t).child(muted(tr("No presets yet. Create one with New Preset or import one."), t)));
         }
         for (i, p) in presets.iter().enumerate() {
-            let names: Vec<_> = p.effects.iter().map(|e| tr(e.name())).collect();
+            let names: Vec<_> = p.effects.iter().filter(|e| e.enabled).map(|e| tr(e.effect.name())).collect();
             let summary = if names.is_empty() { tr("No effects").to_string() } else { names.join(" → ") };
             let name = p.name.clone();
             let renaming = self.effects_rename.as_ref().filter(|(r, _)| *r == name).map(|(_, err)| err.clone());
@@ -224,7 +224,7 @@ fn export(p: captare_core::effects::EffectPreset, cx: &mut App) {
         let suggested = format!("{}.json", captare_core::fsutil::sanitize_file_name(&p.name));
         let r = cx
             .background_spawn(async move {
-                match crate::ui::dialogs::save_file_dialog(tr("Export Effect Preset"), &suggested, &preset_filter())? {
+                match crate::ui::dialogs::save_file_dialog(tr("Export Effect Preset"), &suggested, &[(tr("Effect presets"), &["json", "toml"])])? {
                     Some(path) => {
                         std::fs::write(&path, text)?;
                         anyhow::Ok(Some(path))
@@ -252,20 +252,30 @@ fn import(cx: &mut App) {
                 let Some(path) = crate::ui::dialogs::open_file_dialog(tr("Import Effect Presets"), false, false, &preset_filter())?.into_iter().next() else {
                     return anyhow::Ok(None);
                 };
+                if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sxie")) {
+                    let p = captare_tools::effects_sharex::import(&path, &captare_core::paths::data_dir().join("effects"))?;
+                    return Ok(Some((export_preset(&p.preset), p.left_out)));
+                }
                 let meta = std::fs::metadata(&path)?;
                 anyhow::ensure!(meta.len() < 4 * 1024 * 1024, "{}", trf!("{path} is too large for a preset file", path = path.display()));
-                Ok(Some(std::fs::read_to_string(&path)?))
+                Ok(Some((std::fs::read_to_string(&path)?, Vec::new())))
             })
             .await;
         cx.update(|cx| match r {
-            Ok(Some(text)) => {
+            Ok(Some((text, left_out))) => {
                 let mut res = Ok(Vec::new());
                 AppState::update_config(cx, |c| res = import_presets(c, &text));
                 if let Ok(names) = &res {
                     log::info!("imported {} effect preset(s)", names.len());
                 }
                 match res {
-                    Ok(names) => page_notice(Page::Effects, trf!("Imported {names}.", names = names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")), false, cx),
+                    Ok(names) => {
+                        let mut text = trf!("Imported {names}.", names = names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "));
+                        if !left_out.is_empty() {
+                            text = format!("{text} {}", trf!("Captare doesn't have these effects: {names}", names = left_out.join(", ")));
+                        }
+                        page_notice(Page::Effects, text, !left_out.is_empty(), cx)
+                    }
                     Err(e) => {
                         crate::trail::error("cannot import effect presets", &e);
                         page_notice(Page::Effects, trf!("Cannot import presets: {error}", error = e), true, cx)

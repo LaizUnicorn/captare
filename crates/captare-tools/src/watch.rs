@@ -491,7 +491,7 @@ mod tests {
     }
 
     fn folder(path: &Path, filter: &str) -> WatchFolder {
-        WatchFolder { path: path.to_path_buf(), filter: filter.into(), recursive: true, move_to_screenshots_dir: false }
+        WatchFolder { path: path.to_path_buf(), filter: filter.into(), recursive: true, move_to_screenshots_dir: false, workflow: None }
     }
 
     /// A running watcher, the names it reports and the folders it can't find.

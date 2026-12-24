@@ -300,6 +300,8 @@ fn record_targets() {
     assert_eq!(t(&["record", "start"]), R::Region);
     assert_eq!(t(&["record", "start", "--window"]), R::ActiveWindow);
     assert_eq!(t(&["record", "start", "--last-region"]), R::LastRegion);
+    assert_eq!(t(&["record", "start", "--audio"]), R::Audio);
+    assert!(try_parse(&["record", "start", "--audio", "--gif"]).is_err());
 }
 
 #[test]

@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use captare_core::config::{CaptureResolution, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RegionSettings, ResolutionFilter, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
+use captare_core::config::{CaptureResolution, Corner, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RegionClick, RegionSettings, ResolutionFilter, ScrollWith, SnapInside, SoundSettings, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
 
 /// The choices of the Resolution rows.
 fn resolutions() -> [(CaptureResolution, &'static str); 5] {
@@ -16,6 +16,7 @@ fn resolutions() -> [(CaptureResolution, &'static str); 5] {
 fn resolution_filters() -> [(ResolutionFilter, &'static str); 2] {
     [(ResolutionFilter::Sharp, tr("Sharp")), (ResolutionFilter::Smooth, tr("Smooth"))]
 }
+use captare_core::task::IfExists;
 use captare_core::{AfterCaptureTask, AfterUploadTask};
 
 use super::menus::Pick;
@@ -158,13 +159,25 @@ fn wide(field: gpui::Div) -> gpui::Div {
     div().w(px(440.0)).max_w_full().child(field)
 }
 
+/// What a mouse button does in the region selection.
+pub(super) fn region_click(a: RegionClick) -> &'static str {
+    match a {
+        RegionClick::Nothing => tr("Nothing"),
+        RegionClick::Back => tr("Undo, Then Cancel"),
+        RegionClick::Cancel => tr("Cancel the Capture"),
+        RegionClick::CaptureFullscreen => tr("Capture the Whole Screen"),
+        RegionClick::CaptureMonitor => tr("Capture This Monitor"),
+        RegionClick::CaptureLastRegion => tr("Capture the Last Region"),
+    }
+}
+
 impl TaskWindow {
     pub(super) fn page_cards(&mut self, page: TaskPage, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
         match page {
             TaskPage::Task => self.hotkey_page(t, window, cx),
             TaskPage::AfterCapture => self.after_capture(c, t, window, cx),
             TaskPage::AfterUpload => self.after_upload(c, t, window, cx),
-            TaskPage::Destinations => self.destinations(c, t, cx),
+            TaskPage::Destinations => self.destinations(c, t, window, cx),
             TaskPage::Files => self.files(c, t, window, cx),
             TaskPage::Notifications => self.notifications(c, t, window, cx),
             TaskPage::Image => self.image(c, t, window, cx),
@@ -174,9 +187,10 @@ impl TaskWindow {
             TaskPage::Recording => self.recording(c, t, window, cx),
             TaskPage::Scrolling => self.scrolling(c, t, window, cx),
             TaskPage::Ocr => self.ocr(c, t, window, cx),
-            TaskPage::Upload => self.uploads(c, t),
+            TaskPage::Pin => self.pin(c, t, cx),
+            TaskPage::Upload => self.uploads(c, t, window, cx),
             TaskPage::Actions => self.actions(c, t, window, cx),
-            TaskPage::WatchFolders => super::actions::watch_folders(c, t),
+            TaskPage::WatchFolders => self.watch_folders(c, t, window, cx),
         }
     }
 
@@ -192,6 +206,7 @@ impl TaskWindow {
             if let Some(w) = AppState::get_mut(cx).config.workflows.get_mut(i) {
                 w.name = now.clone();
             }
+            AppState::get_mut(cx).config.workflow_renamed(&w.name, &now);
             self.target = Target::Workflow(i, now);
             crate::ui::main_window::save_soon(cx);
             notify_after_draw(cx);
@@ -406,7 +421,7 @@ impl TaskWindow {
         })
     }
 
-    fn destinations(&mut self, c: &Config, t: &Theme, cx: &mut Context<Self>) -> Vec<Rows> {
+    fn destinations(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
         let registry = AppState::get(cx).registry.clone();
         let name = |id: &str| if id.is_empty() { tr("None").to_string() } else { registry.get(id).map(|u| u.name()).unwrap_or_else(|| id.to_string()) };
         let task = &c.task;
@@ -429,7 +444,40 @@ impl TaskWindow {
             button("ts-dest-setup", tr("Open"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::ui::main_window::show(Some(crate::command::Page::Destinations), cx)),
             t,
         ));
-        vec![main, fallbacks]
+        vec![main, self.by_type(c, t, window, cx), fallbacks]
+    }
+
+    /// File types with a destination of their own.
+    fn by_type(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
+        use TaskGroup::Destinations as G;
+        let mut d = card(Some(tr("By File Type")), t).child(div().pb_1().child(muted(tr("Files of these types go to a destination of their own, for example mp4, mov to a video host. It has no fallbacks."), t)));
+        for (i, r) in c.task.by_type.iter().enumerate() {
+            let set = move |c: &mut Config, v| {
+                if let Some(r) = c.task.by_type.get_mut(i) {
+                    r.types = v;
+                }
+            };
+            let types = self.text(&format!("route-{i}"), r.types.clone(), "mp4, mov", G, set, window, cx);
+            let name = match r.destination.as_str() {
+                "" => tr("Choose…").to_string(),
+                id => AppState::get(cx).registry.get(id).map_or_else(|| id.to_string(), |u| u.name()),
+            };
+            let target = self.target.clone();
+            let remove = move |c: &mut Config| {
+                if i < c.task.by_type.len() {
+                    c.task.by_type.remove(i);
+                }
+            };
+            let line = div().flex().items_center().gap_2().py_1().child(div().flex_1().min_w_0().child(types)).child(self.pick(Pick::TypeRoute(i), name, t, cx)).child(
+                icon_button("trash", tr("Remove"), t).id(ElementId::Name(format!("ts-route-del-{i}").into())).on_click(move |_, _, cx| target.edit(G, remove, cx)),
+            );
+            d = d.child(block(r.types.clone(), line));
+        }
+        let target = self.target.clone();
+        d.when(c.task.by_type.len() < 32, |d| {
+            let add = |c: &mut Config| c.task.by_type.push(Default::default());
+            d.child(block(tr("Add File Types"), div().pt_1().flex().child(button("ts-route-add", tr("Add File Types"), ButtonKind::Normal, t).on_click(move |_, _, cx| target.edit(G, add, cx)))))
+        })
     }
 
     fn files(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
@@ -458,9 +506,11 @@ impl TaskWindow {
         });
         let sub = self.text("sub", c.task.subfolder_template.clone(), "%y-%mo", G, |c, v| c.task.subfolder_template = v, window, cx);
         let name = self.text("fname", c.task.filename_template.clone(), captare_core::task::DEFAULT_FILENAME_TEMPLATE, G, |c, v| c.task.filename_template = v, window, cx);
+        let window_name = self.text("wfname", c.task.window_filename_template.clone(), tr("The same"), G, |c, v| c.task.window_filename_template = v, window, cx);
+        let window_sub = self.text("wsub", c.task.window_subfolder_template.clone(), tr("The same"), G, |c, v| c.task.window_subfolder_template = v, window, cx);
         let next = c.output.auto_increment + 1;
         let preview = {
-            let ctx = captare_core::naming::NameContext { width: Some(1920), height: Some(1080), window_title: Some("Window".into()), process_name: Some("firefox".into()), auto_increment: next };
+            let ctx = captare_core::naming::NameContext { width: Some(1920), height: Some(1080), window_title: Some("Window".into()), process_name: Some("firefox".into()), auto_increment: next, read_files: true, name: None };
             let s = captare_core::naming::expand(&c.task.subfolder_template, &ctx);
             let n = captare_core::naming::file_name(&c.task.filename_template, &ctx);
             format!("{}/{}{}.{}", c.output.screenshots_dir.display(), if s.is_empty() { String::new() } else { format!("{s}/") }, n, c.output.format.extension())
@@ -480,11 +530,36 @@ impl TaskWindow {
                 t,
             ))
             .child(row(tr("Subfolder"), Some(tr("%y year · %mo month · %wy week · %d day")), wide(sub), t))
-            .child(row(tr("File Name"), Some(tr("%pn program · %h %mi %s time · %ra random · %t window title · %i counter")), wide(name), t))
+            .child(row(tr("File Name"), Some(tr("%pn program · %h %mi %s time · %ra{6} random · %t window title (%t{40}: its start) · %i{4} counter · %radjective%ranimal such as BraveFox")), wide(name), t))
             .child(div().w_full().min_w_0().pb_2().text_xs().text_color(t.text_muted).truncate().child(preview))
+            .child(row(tr("File Name of Window Captures"), Some(tr("When empty, they are named like the others")), wide(window_name), t))
+            .child(row(tr("Subfolder of Window Captures"), Some(tr("Such as %pn for a folder per program")), wide(window_sub), t))
+            .child(row(
+                tr("If the File Exists"),
+                Some(if cfg!(windows) { tr("For screenshots. A replaced file goes to the Recycle Bin") } else { tr("For screenshots. A replaced file goes to the trash") }),
+                self.choose("exists", &[(IfExists::KeepBoth, tr("Keep Both")), (IfExists::Ask, tr("Ask")), (IfExists::Replace, tr("Replace")), (IfExists::Skip, tr("Don't Save"))], &c.task.if_exists, G, |c, v| c.task.if_exists = v, t),
+                t,
+            ))
             // One counter for all captures.
             .when(self.defaults(), |d| {
+                let offset = c.output.name_utc_offset;
                 d.child(row(
+                    tr("Time in Names"),
+                    None,
+                    self.choose("name-zone", &[(false, tr("This Computer's")), (true, tr("Another Time Zone"))], &offset.is_some(), G, |c, other| c.output.name_utc_offset = other.then_some(0), t),
+                    t,
+                ))
+                .when_some(offset, |d, m| {
+                    d.child(row(
+                        tr("Time Zone"),
+                        Some(tr("Hours and minutes from UTC")),
+                        self.step("name-offset", format!("UTC{}{}:{:02}", if m < 0 { "-" } else { "+" }, m.abs() / 60, m.abs() % 60), 90.0, G, |c, dir, shift| {
+                            c.output.name_utc_offset = c.output.name_utc_offset.map(|m| (m + dir as i32 * if shift { 60 } else { 15 }).clamp(-12 * 60, 14 * 60))
+                        }, t, cx),
+                        t,
+                    ))
+                })
+                .child(row(
                     tr("Next Counter Number"),
                     Some(tr("What %i stands for in the next file name")),
                     self.step("counter", next.to_string(), 64.0, G, |c, dir, shift| c.output.auto_increment = c.output.auto_increment.saturating_add_signed(dir * if shift { 10 } else { 1 }), t, cx),
@@ -511,6 +586,12 @@ impl TaskWindow {
             let s = c.notifications.duration + dir as f32 * if shift { 5.0 } else { 0.5 };
             c.notifications.duration = (s * 2.0).round().clamp(1.0, 240.0) / 2.0;
         };
+        let sounds = fold("ts-sounds", c.general.play_sounds, window, cx);
+        let s = &c.general.sounds;
+        let capture = self.sound("capture", &s.capture_file, None, |s| &mut s.capture_file, t);
+        let finished = self.sound("finished", &s.finished_file, Some((s.finished, |s| s.finished = !s.finished)), |s| &mut s.finished_file, t);
+        let action = self.sound("action", &s.action_file, Some((s.action, |s| s.action = !s.action)), |s| &mut s.action_file, t);
+        let failed = self.sound("error", &s.error_file, Some((s.error, |s| s.error = !s.error)), |s| &mut s.error_file, t);
         // 0 (until done), then 2 to 600 seconds.
         let progress_longer = |c: &mut Config, dir: i64, shift: bool| {
             let s = c.notifications.progress_duration as i64 + dir * if shift { 10 } else { 1 };
@@ -559,6 +640,12 @@ impl TaskWindow {
                         .child(row(tr("Left Click"), None, self.pick(Pick::Click(0), crate::ui::toast::action_label(n.left_click), t, cx), t))
                         .child(row(tr("Right Click"), None, self.pick(Pick::Click(1), crate::ui::toast::action_label(n.right_click), t, cx), t))
                         .child(row(tr("Middle Click"), None, self.pick(Pick::Click(2), crate::ui::toast::action_label(n.middle_click), t, cx), t))
+                        .child(row(
+                            tr("Buttons"),
+                            Some(tr("On pop-ups about a capture or an upload, in the order you tick them")),
+                            self.pick(Pick::Buttons, if n.buttons.is_empty() { tr("Automatic").to_string() } else { n.buttons.iter().map(|a| crate::ui::toast::action_label(*a)).collect::<Vec<_>>().join(", ") }, t, cx),
+                            t,
+                        ))
                 })
                 .child(row(
                     tr("Progress of Big Files"),
@@ -589,7 +676,49 @@ impl TaskWindow {
                 })
                 .child(block(tr("Show a Test Notification"), div().flex().pt_1().pb_2().child(test)))
             })
-            .child(row(tr("Sounds"), Some(tr("Play a sound when a capture or upload finishes")), self.toggle("sounds", c.general.play_sounds, G, |c| c.general.play_sounds = !c.general.play_sounds, t), t))]
+            .child(row(tr("Sounds"), Some(tr("Play a sound when a capture or upload finishes")), self.toggle("sounds", c.general.play_sounds, G, |c| c.general.play_sounds = !c.general.play_sounds, t), t))
+            .group(sounds, false, |d| {
+                d.child(row(tr("Capture Sound"), Some(tr("Its switch, Shutter Sound, is under Screenshot")), capture, t))
+                    .child(row(tr("Finished"), Some(tr("When a capture or upload is done")), finished, t))
+                    .child(row(tr("Action"), Some(tr("When a color was copied, a text or QR code read, or a custom action is done")), action, t))
+                    .child(row(tr("Error"), None, failed, t))
+            })]
+    }
+
+    /// A sound's own file with the buttons to choose it or go back to Captare's, and its switch.
+    #[allow(clippy::type_complexity)]
+    fn sound(&self, id: &'static str, file: &std::path::Path, on: Option<(bool, fn(&mut SoundSettings))>, of: fn(&mut SoundSettings) -> &mut std::path::PathBuf, t: &Theme) -> gpui::Div {
+        use TaskGroup::Notifications as G;
+        let own = !file.as_os_str().is_empty();
+        let target = self.target.clone();
+        let choose = button(ElementId::Name(format!("ts-sound-{id}").into()), tr("Choose…"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
+            let target = target.clone();
+            cx.spawn(async move |cx| {
+                let r = cx.background_spawn(async { crate::ui::dialogs::open_file_dialog(tr("Sound"), false, false, &[(tr("Sound"), captare_tools::sound::OWN_TYPES)]) }).await;
+                cx.update(|cx| match r {
+                    Ok(files) => {
+                        if let Some(f) = files.into_iter().next() {
+                            captare_tools::sound::play_own(captare_tools::sound::Sound::Action, f.clone());
+                            target.edit(G, |c| *of(&mut c.general.sounds) = f, cx);
+                        }
+                    }
+                    Err(e) => crate::pipeline::error(tr("File dialog failed"), &e, cx),
+                });
+            })
+            .detach();
+        });
+        let target = self.target.clone();
+        let name = if own { file.file_name().unwrap_or_default().to_string_lossy().into_owned() } else { tr("Captare's own").to_string() };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().max_w(px(180.0)).min_w_0().truncate().text_xs().text_color(t.text_muted).child(name))
+            .when(own, |d| {
+                d.child(icon_button("undo", tr("Captare's own"), t).id(ElementId::Name(format!("ts-sound-{id}-own").into())).on_click(move |_, _, cx| target.edit(G, |c| *of(&mut c.general.sounds) = Default::default(), cx)))
+            })
+            .child(choose)
+            .children(on.map(|(on, flip)| self.toggle(&format!("sound-{id}-on"), on, G, move |c| flip(&mut c.general.sounds), t)))
     }
 
     fn image(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
@@ -656,11 +785,14 @@ impl TaskWindow {
         if self.defaults() {
             let width = self.step("thumb-w", size(o.thumbnail_width), 72.0, G, |c, dir, shift| c.output.thumbnail_width = thumb(c.output.thumbnail_width, c.output.thumbnail_height, dir, shift), t, cx);
             let height = self.step("thumb-h", size(o.thumbnail_height), 72.0, G, |c, dir, shift| c.output.thumbnail_height = thumb(c.output.thumbnail_height, c.output.thumbnail_width, dir, shift), t, cx);
+            let suffix = self.text("thumb-suffix", o.thumbnail_suffix.clone(), "", G, |c, v| c.output.thumbnail_suffix = v, window, cx);
             cards.push(
                 card(Some(tr("Thumbnails")), t)
                     .child(div().pb_1().child(muted(tr("Size of the small picture saved by the \"Save Thumbnail to File\" task."), t)))
                     .child(row(tr("Width"), None, width, t))
-                    .child(row(tr("Height"), Some(tr("Automatic keeps the picture's shape")), height, t)),
+                    .child(row(tr("Height"), Some(tr("Automatic keeps the picture's shape")), height, t))
+                    .child(row(tr("Added to the Name"), Some(tr("After the picture's own name")), div().w(px(160.0)).child(suffix), t))
+                    .child(row(tr("Skip Small Pictures"), Some(tr("No thumbnail of a picture that is no bigger than one")), self.toggle("thumb-small", o.thumbnail_skip_small, G, |c| c.output.thumbnail_skip_small = !c.output.thumbnail_skip_small, t), t)),
             );
         }
         cards
@@ -668,8 +800,13 @@ impl TaskWindow {
 
     fn effects(&mut self, c: &Config, t: &Theme, cx: &mut Context<Self>) -> Vec<Rows> {
         let preset = crate::ui::main_window::preset_in_use(c, &c.task).unwrap_or_else(|| tr("None").to_string());
+        use TaskGroup::Effects as G;
+        let k = &c.task;
         vec![card(Some(tr("Image Effects")), t)
-            .child(row(tr("Add Image Effects"), Some(tr("Effect preset used by the \"Add Image Effects\" task")), self.pick(Pick::Effects, preset, t, cx), t))
+            .when(!k.effects_random, |d| d.child(row(tr("Add Image Effects"), Some(tr("Effect preset used by the \"Add Image Effects\" task")), self.pick(Pick::Effects, preset, t, cx), t)))
+            .child(row(tr("Random Preset"), Some(tr("Add Image Effects uses another of your presets each time")), self.toggle("fx-random", k.effects_random, G, |c| c.task.effects_random = !c.task.effects_random, t), t))
+            .child(row(tr("Only for Areas"), Some(tr("Add Image Effects leaves captures of windows and screens as they are")), self.toggle("fx-region", k.effects_region_only, G, |c| c.task.effects_region_only = !c.task.effects_region_only, t), t))
+            .child(row(tr("Show the Effects Window First"), Some(tr("To change the effects of each capture. Closing it adds none")), self.toggle("fx-window", k.effects_window, G, |c| c.task.effects_window = !c.task.effects_window, t), t))
             .when(self.defaults(), |d| d.child(row(tr("Beautify Image"), Some(tr("Effect preset used by the \"Beautify Image\" task")), self.pick(Pick::Beautify, c.beautify_preset.clone(), t, cx), t)))
             .child(row(
                 tr("Effect Presets"),
@@ -692,9 +829,17 @@ impl TaskWindow {
             ))
             .child(row(tr("Show Mouse Cursor"), None, self.toggle("cursor", k.show_cursor, G, |c| c.capture.show_cursor = !c.capture.show_cursor, t), t))
             .child(row(tr("Window Decorations"), Some(tr("Include the title bar when capturing windows")), self.toggle("deco", k.window_decorations, G, |c| c.capture.window_decorations = !c.capture.window_decorations, t), t))
+            .when(cfg!(windows), |d| {
+                d.child(row(
+                    tr("Transparent Windows"),
+                    Some(tr("Window captures keep round corners and see-through parts, without what is behind the window. The window flickers for a moment")),
+                    self.toggle("seethrough", k.window_transparent, G, |c| c.capture.window_transparent = !c.capture.window_transparent, t),
+                    t,
+                ))
+            })
             .child(row(
                 tr("Window Shadow"),
-                Some(tr("Include the window's drop shadow in window captures (KDE Plasma)")),
+                Some(if cfg!(windows) { tr("Include the window's drop shadow, when Transparent Windows is on") } else { tr("Include the window's drop shadow in window captures (KDE Plasma)") }),
                 self.toggle("shadow", k.window_shadow, G, |c| c.capture.window_shadow = !c.capture.window_shadow, t),
                 t,
             ))
@@ -725,6 +870,7 @@ impl TaskWindow {
         // One of each, whatever hotkey is used.
         if self.defaults() {
             cards.push(self.custom_region(c, t, window, cx));
+            cards.push(self.custom_window(c, t, window, cx));
             cards.push(self.auto_capture(c, t, cx));
         }
         cards
@@ -750,6 +896,22 @@ impl TaskWindow {
             tr("Area"),
             Some(tr("Left, top, width and height. The Custom Region capture always takes this area; while it is empty, you select one each time")),
             div().flex().items_center().gap_2().w(px(440.0)).max_w_full().child(div().flex_1().min_w_0().child(field)).child(select),
+            t,
+        ))
+    }
+
+    /// The window "Capture Window by Title" takes; the same for every hotkey.
+    fn custom_window(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
+        let (edited, field) = edited_text_field("ts-custom-window".into(), &c.capture.custom_window, tr("Part of the title").into(), window, cx);
+        if let Some(typed) = edited {
+            AppState::get_mut(cx).config.capture.custom_window = typed;
+            crate::ui::main_window::save_soon(cx);
+            notify_after_draw(cx);
+        }
+        card(Some(tr("Window by Title")), t).child(row(
+            tr("Title"),
+            Some(tr("The Window by Title capture takes the topmost window with this in its title, or in its program's name")),
+            div().w(px(280.0)).max_w_full().child(field),
             t,
         ))
     }
@@ -820,6 +982,20 @@ impl TaskWindow {
         vec![
             card(Some(tr("Region Selection")), t)
                 .child(row(tr("Snap Selection to Windows"), None, self.toggle("snap", r.snap_to_windows, G, |c| c.region.snap_to_windows = !c.region.snap_to_windows, t), t))
+                .when(cfg!(windows), |d| {
+                    d.child(row(
+                        tr("Snap Inside Windows"),
+                        Some(tr("Panels are parts Windows knows itself. Buttons asks each program under the mouse for its buttons and lists; browsers can take a moment and use more memory afterwards")),
+                        self.choose("snapin", &[(SnapInside::Nothing, tr("Off")), (SnapInside::Panels, tr("Panels")), (SnapInside::Controls, tr("Panels and Buttons"))], &r.snap_inside, G, |c, v| c.region.snap_inside = v, t),
+                        t,
+                    ))
+                })
+                .child(row(
+                    tr("Only the Monitor With the Mouse"),
+                    Some(tr("The other monitors stay as they are while you select")),
+                    self.toggle("onemon", r.one_monitor, G, |c| c.region.one_monitor = !c.region.one_monitor, t),
+                    t,
+                ))
                 .child(row(
                     tr("Capture on Mouse Release"),
                     Some(tr("Only when the annotation toolbar and the quick action toolbar are off")),
@@ -833,6 +1009,11 @@ impl TaskWindow {
                 .child(row(tr("Dim the Screen"), Some(tr("How dark the area outside the selection gets")), self.step("dim", format!("{dim} %"), 52.0, G, dimmer, t, cx), t))
                 .child(row(tr("Crosshair"), None, self.toggle("cross", r.show_crosshair, G, |c| c.region.show_crosshair = !c.region.show_crosshair, t), t))
                 .child(row(tr("Selection Info"), None, self.toggle("info", r.show_info, G, |c| c.region.show_info = !c.region.show_info, t), t)),
+            card(Some(tr("Mouse Buttons")), t)
+                .child(row(tr("Right Button"), None, self.pick(Pick::RegionClick(0), region_click(r.right_click), t, cx), t))
+                .child(row(tr("Middle Button"), None, self.pick(Pick::RegionClick(1), region_click(r.middle_click), t, cx), t))
+                .child(row(tr("Back Button"), None, self.pick(Pick::RegionClick(2), region_click(r.back_click), t, cx), t))
+                .child(row(tr("Forward Button"), None, self.pick(Pick::RegionClick(3), region_click(r.forward_click), t, cx), t)),
             card(Some(tr("Magnifier")), t)
                 .child(row(tr("Magnifier in Region Selection"), None, self.toggle("mag", r.show_magnifier, G, |c| c.region.show_magnifier = !c.region.show_magnifier, t), t))
                 .group(magnifier, false, |g| {
@@ -875,6 +1056,47 @@ impl TaskWindow {
         };
         let dir = self.folder(dir, t, window, cx);
         let off = |n: u32, s: String| if n == 0 { tr("Off").to_string() } else { s };
+        // Which devices, and how loud.
+        let named = |d: &captare_core::config::Device, default: &'static str| if d.id.is_empty() { default.to_string() } else { d.name.clone() };
+        let volume = |v: u32, dir: i64, shift: bool| stepped(v, dir, if shift { 25 } else { 5 }, 0, 200);
+        let sound = card(Some(tr("Sound Devices")), t)
+            .child(row(tr("Output Device"), Some(tr("System audio is what this device plays")), self.pick(Pick::Speaker, named(&r.speaker_device, tr("Default Output")), t, cx), t))
+            .child(row(
+                tr("System Volume"),
+                None,
+                self.step("rsysvol", format!("{} %", r.system_volume), 52.0, G, move |c, dir, shift| c.recording.system_volume = volume(c.recording.system_volume, dir, shift), t, cx),
+                t,
+            ))
+            .child(row(tr("Microphone Device"), None, self.pick(Pick::Microphone, named(&r.microphone_device, tr("Default Microphone")), t, cx), t))
+            .child(row(
+                tr("Microphone Volume"),
+                None,
+                self.step("rmicvol", format!("{} %", r.microphone_volume), 52.0, G, move |c, dir, shift| c.recording.microphone_volume = volume(c.recording.microphone_volume, dir, shift), t, cx),
+                t,
+            ));
+        let blocked = c.general.block_webcam;
+        let shown = r.webcam.show && !blocked;
+        let details = fold("ts-webcam", shown, window, cx);
+        let w = &r.webcam;
+        let corners = [(Corner::TopLeft, tr("Top Left")), (Corner::TopRight, tr("Top Right")), (Corner::BottomLeft, tr("Bottom Left")), (Corner::BottomRight, tr("Bottom Right"))];
+        let webcam = card(Some(tr("Webcam")), t)
+            .child(row(
+                tr("Show the Webcam"),
+                Some(if blocked { tr("Blocked: Settings > Uploads & Privacy > Block the Webcam is on") } else { tr("In a small window over what is recorded; drag it where you want it") }),
+                self.toggle("cam", shown, G, move |c| {
+                    if !blocked {
+                        c.recording.webcam.show = !c.recording.webcam.show;
+                    }
+                }, t)
+                .when(blocked, |d| d.opacity(0.4)),
+                t,
+            ))
+            .group(details, false, |g| {
+                g.child(row(tr("Webcam"), None, self.pick(Pick::Camera, named(&w.device, tr("First Webcam Found")), t, cx), t))
+                    .child(row(tr("Size"), None, self.step("camsize", format!("{} px", w.size), 60.0, G, |c, dir, shift| c.recording.webcam.size = stepped(c.recording.webcam.size, dir, if shift { 100 } else { 20 }, 80, 800), t, cx), t))
+                    .child(row(tr("Corner"), None, self.choose("camcorner", &corners, &w.corner, G, |c, v| c.recording.webcam.corner = v, t), t))
+                    .child(row(tr("Shape"), None, self.choose("camshape", &[(true, tr("Round")), (false, tr("Rectangle"))], &w.round, G, |c, v| c.recording.webcam.round = v, t), t))
+            });
         let limit = |c: &mut Config, dir: i64, shift: bool| c.recording.max_duration = stepped(c.recording.max_duration, dir, if shift { 60 } else { 5 }, 0, 6 * 3600);
         vec![
             card(Some(tr("Screen Recording")), t)
@@ -891,6 +1113,20 @@ impl TaskWindow {
                     self.step("rlimit", off(r.max_duration, format!("{}:{:02}", r.max_duration / 60, r.max_duration % 60)), 52.0, G, limit, t, cx),
                     t,
                 ))
+                .child(row(
+                    tr("Ask Before Discarding"),
+                    Some(tr("Discarding or restarting a recording asks on the bar first")),
+                    self.toggle("rconfirm", r.confirm_discard, G, |c| c.recording.confirm_discard = !c.recording.confirm_discard, t),
+                    t,
+                ))
+                .when(cfg!(windows), |d| {
+                    d.child(row(
+                        tr("Follow a Moving Window"),
+                        Some(tr("A recorded window stays in the video when you move it. Takes a little more work than recording a fixed area")),
+                        self.toggle("rfollow", r.follow_window, G, |c| c.recording.follow_window = !c.recording.follow_window, t),
+                        t,
+                    ))
+                })
                 .child(row(tr("Save Recordings To"), None, dir, t))
                 .child(row(
                     tr("Resolution"),
@@ -937,6 +1173,8 @@ impl TaskWindow {
                     self.toggle("mic", r.microphone(), G, |c| c.recording.set_sources(c.recording.system_audio(), !c.recording.microphone()), t),
                     t,
                 )),
+            sound,
+            webcam,
             card(Some(tr("Animations")), t)
                 .child(row(tr("Animated Format"), None, self.choose("gf", &[(VideoFormat::Gif, "GIF"), (VideoFormat::Webp, "WebP"), (VideoFormat::Apng, "APNG")], &r.gif_format, G, |c, v| c.recording.gif_format = v, t), t))
                 .child(row(
@@ -980,11 +1218,24 @@ impl TaskWindow {
                         t,
                     ))
                     .child(row(
+                        tr("Scroll With"),
+                        Some(tr("For windows the mouse wheel doesn't move. Keys go to the window, which becomes the active one")),
+                        self.choose(
+                            "sc-with",
+                            &[(ScrollWith::Wheel, tr("Mouse Wheel")), (ScrollWith::ScrollBar, tr("Scroll Bar")), (ScrollWith::ArrowDown, tr("Arrow Keys")), (ScrollWith::PageDown, tr("Page Down"))],
+                            &s.scroll_with,
+                            G,
+                            |c, v| c.scrolling.scroll_with = v,
+                            t,
+                        ),
+                        t,
+                    ))
+                    .when(s.scroll_with == ScrollWith::Wheel, |g| g.child(row(
                         tr("Use the Real Mouse Wheel"),
                         Some(tr("For programs that ignore scrolling from outside; the pointer moves over the area while it runs")),
                         self.toggle("sc-real", s.real_wheel, G, |c| c.scrolling.real_wheel = !c.scrolling.real_wheel, t),
                         t,
-                    ))
+                    )))
             })
             .child(row(
                 tr("Most Frames"),
@@ -993,6 +1244,35 @@ impl TaskWindow {
                 t,
             ))
             .child(row(tr("Show the Result First"), Some(tr("Check the stitched image before the after-capture tasks")), self.toggle("sc-show", s.show_result, G, |c| c.scrolling.show_result = !c.scrolling.show_result, t), t))]
+    }
+
+    fn pin(&mut self, c: &Config, t: &Theme, cx: &mut Context<Self>) -> Vec<Rows> {
+        // Shown for the defaults only, where the group has no meaning.
+        use TaskGroup::Image as G;
+        let p = &c.pin;
+        let places = [
+            (None, tr("Middle")),
+            (Some(Corner::TopLeft), tr("Top Left")),
+            (Some(Corner::TopRight), tr("Top Right")),
+            (Some(Corner::BottomLeft), tr("Bottom Left")),
+            (Some(Corner::BottomRight), tr("Bottom Right")),
+        ];
+        vec![card(Some(tr("Pin to Screen")), t)
+            .child(row(
+                tr("Size"),
+                Some(tr("When it opens; the mouse wheel changes it. Pictures larger than the screen are made smaller")),
+                self.step("pin-scale", format!("{} %", p.scale), 64.0, G, |c, dir, shift| c.pin.scale = stepped(c.pin.scale, dir, if shift { 50 } else { 10 }, 10, 800), t, cx),
+                t,
+            ))
+            .child(row(
+                tr("Opacity"),
+                Some(tr("When it opens; Ctrl and the mouse wheel change it")),
+                self.step("pin-opacity", format!("{} %", p.opacity), 64.0, G, |c, dir, shift| c.pin.opacity = stepped(c.pin.opacity, dir, if shift { 20 } else { 5 }, 15, 100), t, cx),
+                t,
+            ))
+            .child(row(tr("Opens In"), cfg!(target_os = "linux").then(|| tr("On Wayland the desktop decides")), self.choose("pin-corner", &places, &p.corner, G, |c, v| c.pin.corner = v, t), t))
+            .child(row(tr("Border"), None, self.step("pin-border", format!("{} px", p.border), 64.0, G, |c, dir, _| c.pin.border = stepped(c.pin.border, dir, 1, 0, 20), t, cx), t))
+            .child(row(tr("Shadow"), None, self.toggle("pin-shadow", p.shadow, G, |c| c.pin.shadow = !c.pin.shadow, t), t))]
     }
 
     fn ocr(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
@@ -1040,10 +1320,10 @@ impl TaskWindow {
             .child(row(tr("Single Line"), Some(tr("Read the selection as one line of text")), self.toggle("ocr-single", o.single_line, G, |c| c.ocr.single_line = !c.ocr.single_line, t), t))]
     }
 
-    fn uploads(&mut self, c: &Config, t: &Theme) -> Vec<Rows> {
+    fn uploads(&mut self, c: &Config, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<Rows> {
         use TaskGroup::Upload as G;
         let u = &c.upload;
-        vec![card(Some(tr("Uploads")), t)
+        let mut cards = vec![card(Some(tr("Uploads")), t)
             .child(row(tr("Random File Names"), Some(tr("Do not reveal local file names to hosts")), self.toggle("rnd", u.random_file_name, G, |c| c.upload.random_file_name = !c.upload.random_file_name, t), t))
             .child(row(tr("Shorten Copied Links"), Some(tr("Uploading a URL from the clipboard shortens it")), self.toggle("shorten", u.shorten_clipboard_urls, G, |c| c.upload.shorten_clipboard_urls = !c.upload.shorten_clipboard_urls, t), t))
             .child(row(
@@ -1051,7 +1331,77 @@ impl TaskWindow {
                 Some(tr("Send copied text to the file destination as a .txt file instead of the text destination")),
                 self.toggle("text-file", u.clipboard_text_as_file, G, |c| c.upload.clipboard_text_as_file = !c.upload.clipboard_text_as_file, t),
                 t,
-            ))]
+            ))
+            .child(row(
+                tr("After Capture Tasks for Picture Files"),
+                Some(tr("Run the tasks of a screenshot (effects, actions, copying…) on pictures uploaded as files: chosen, dropped, from the browser or a watch folder. The original stays as it is")),
+                self.toggle("tasks-files", u.tasks_for_files, G, |c| c.upload.tasks_for_files = !c.upload.tasks_for_files, t),
+                t,
+            ))
+            .child(row(
+                tr("After Capture Tasks for Copied Pictures"),
+                Some(tr("The same for a picture uploaded from the clipboard; off, it is saved and uploaded")),
+                self.toggle("tasks-clip", u.tasks_for_clipboard, G, |c| c.upload.tasks_for_clipboard = !c.upload.tasks_for_clipboard, t),
+                t,
+            ))];
+        // For all hotkeys.
+        if self.defaults() {
+            cards.push(card(None, t).child(row(
+                tr("Name Uploaded Files by the Pattern"),
+                Some(tr("Files you upload get a name like captures do, from the File Naming page, instead of their own. Only while Random File Names is off")),
+                self.toggle("up-pattern", u.name_files_by_pattern, G, |c| c.upload.name_files_by_pattern = !c.upload.name_files_by_pattern, t),
+                t,
+            )));
+            let kind = self.text("text-ext", u.text_extension.clone(), "txt", G, |c, v| c.upload.text_extension = v, window, cx);
+            let wrapper = self.text("text-wrap", u.text_wrapper.clone(), "<pre>%input</pre>", G, |c, v| c.upload.text_wrapper = v, window, cx);
+            let lost = !u.text_wrapper.trim().is_empty() && !u.text_wrapper.contains("%input");
+            cards.push(
+                card(Some(tr("Clipboard")), t)
+                    .child(row(
+                        tr("Upload the File Behind a Link"),
+                        Some(tr("Uploading a link to a file, such as a picture, from the clipboard downloads the file and uploads it")),
+                        self.toggle("clip-links", u.clipboard_links_as_files, G, |c| c.upload.clipboard_links_as_files = !c.upload.clipboard_links_as_files, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Share Copied Links"),
+                        Some(tr("Uploading any other link from the clipboard sends it to the sharing service chosen under Destinations")),
+                        self.toggle("clip-share", u.clipboard_share_links, G, |c| c.upload.clipboard_share_links = !c.upload.clipboard_share_links, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Upload a List of a Copied Folder Path"),
+                        Some(tr("When the clipboard has the path of a folder as text: the names of what is in it, made as set in the Directory Indexer")),
+                        self.toggle("clip-index", u.clipboard_index_folders, G, |c| c.upload.clipboard_index_folders = !c.upload.clipboard_index_folders, t),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Empty the Clipboard When an Upload Starts"),
+                        Some(tr("So that an old link isn't pasted before the new one is there")),
+                        self.toggle("clip-clear", u.clear_clipboard, G, |c| c.upload.clear_clipboard = !c.upload.clear_clipboard, t),
+                        t,
+                    )),
+            );
+            cards.push(
+                card(Some(tr("Text")), t)
+                    .child(row(tr("File Type"), Some(tr("The ending of uploaded text, such as txt or md")), div().w(px(110.0)).child(kind), t))
+                    .child(row(tr("Put Text Into"), Some(tr("%input is the text. Leave empty to upload it as it is")), div().w(px(300.0)).max_w_full().child(wrapper), t))
+                    .when(lost, |d| d.child(div().pb_2().text_xs().text_color(t.warning).child(tr("Not used: there is no %input in it"))))
+                    .child(row(
+                        tr("Write the Text for HTML"),
+                        Some(tr("So that < and & in it show as they are")),
+                        self.toggle("text-html", u.text_wrapper_html, G, |c| c.upload.text_wrapper_html = !c.upload.text_wrapper_html, t),
+                        t,
+                    )),
+            );
+            cards.push(card(Some(tr("After Upload Window")), t).child(row(
+                tr("Close by Itself"),
+                Some(tr("Not while the pointer is on it")),
+                self.choose("up-close", &[(0u32, tr("Never")), (10, tr("10 s")), (30, tr("30 s")), (60, tr("1 min"))], &u.close_window_after, G, |c, v| c.upload.close_window_after = v, t),
+                t,
+            )));
+        }
+        cards
     }
 }
 

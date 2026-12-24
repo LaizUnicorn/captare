@@ -70,7 +70,10 @@ pub fn screen_color_picker(cx: &mut App) {
         if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(t2) }).await {
             return cx.update(|cx| pipeline::error(tr("Cannot copy to the clipboard"), &e, cx));
         }
-        cx.update(|cx| pipeline::notify_text(trf!("Copied {color}", color = text), format!("{} · {} · {}", col.hex(), col.rgb_string(), col.name()), cx));
+        cx.update(|cx| {
+            pipeline::play_action(cx);
+            pipeline::notify_text(trf!("Copied {color}", color = text), format!("{} · {} · {}", col.hex(), col.rgb_string(), col.name()), cx)
+        });
     })
     .detach();
 }

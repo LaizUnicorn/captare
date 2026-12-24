@@ -1210,6 +1210,7 @@ version = "0.1.33"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "base64 0.22.1",
  "captare-capture",
  "captare-core",
  "captare-image",
@@ -1228,6 +1229,7 @@ dependencies = [
  "futures",
  "gpui-ce",
  "gpui_ce_elements",
+ "gpui_ce_linux",
  "gpui_ce_platform",
  "gpui_ce_wgpu",
  "gpui_ce_windows",
@@ -1382,6 +1384,7 @@ dependencies = [
  "flate2",
  "hex",
  "image",
+ "libc",
  "log",
  "lz4_flex",
  "lzma-rust2",
@@ -1408,6 +1411,7 @@ dependencies = [
 name = "captare-upload"
 version = "0.1.33"
 dependencies = [
+ "aes 0.8.4",
  "aes-gcm 0.10.3",
  "anyhow",
  "base64 0.22.1",
@@ -1422,6 +1426,7 @@ dependencies = [
  "lettre",
  "log",
  "md-5 0.10.6",
+ "num-bigint 0.4.8",
  "pbkdf2 0.12.2",
  "quick-xml 0.42.0",
  "rand 0.9.5",

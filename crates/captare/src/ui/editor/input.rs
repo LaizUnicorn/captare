@@ -79,7 +79,20 @@ impl Editor {
                     self.drag = Some(Drag::Marquee { start: raw, end: raw, additive: ctrl || ev.modifiers.shift });
                 }
             },
-            Tool::Crop => self.drag = Some(Drag::Crop { start: p, end: p }),
+            Tool::Crop => {
+                let grip = self.crop_box.and_then(|b| crop_grip(b, raw, 8.0 / zoom));
+                match (self.crop_box, grip) {
+                    (Some(_), Some((0, 0))) if ev.click_count >= 2 => {
+                        self.apply_crop(cx);
+                        return;
+                    }
+                    (Some(from), Some(edges)) => self.drag = Some(Drag::CropBox { from, edges, grab: raw }),
+                    _ => {
+                        self.crop_box = None;
+                        self.drag = Some(Drag::Crop { start: p, end: p });
+                    }
+                }
+            }
             Tool::CutOut => self.drag = Some(Drag::CutOut { start: p, end: p }),
             Tool::Clone => self.drag = Some(Drag::Clone { start: p, end: p }),
             Tool::Emoji => self.menu = Some(Menu::Emoji(p)),
@@ -160,8 +173,19 @@ impl Editor {
             }
             _ => None,
         };
+        if let Some(Drag::CropBox { from, edges, grab }) = &self.drag {
+            let ((a, b), e) = (*from, *edges);
+            let (dx, dy) = (raw.x - grab.x, raw.y - grab.y);
+            // The edge that is dragged is what the grid holds.
+            let to = |q: IPoint| self.snap(IPoint::new(q.x + dx, q.y + dy));
+            let moved = dragged_crop((a, b), e, (to(a), to(b)), self.doc.region());
+            self.crop_box = Some(moved);
+            cx.notify();
+            return;
+        }
         let mut shapes_changed = false;
         match &mut self.drag {
+            Some(Drag::CropBox { .. }) => {}
             Some(Drag::Draw { shape, last }) => {
                 if ctrl {
                     // ShareX: holding Ctrl while drawing moves the shape.
@@ -247,6 +271,7 @@ impl Editor {
             }
             Some(Drag::Move { moved, .. }) => {
                 if moved {
+                    self.grow_canvas();
                     self.commit(cx);
                     self.finish_live();
                 }
@@ -257,6 +282,7 @@ impl Editor {
                     self.history.pop();
                     self.end_live_now();
                 } else {
+                    self.grow_canvas();
                     self.commit(cx);
                     self.finish_live();
                 }
@@ -292,13 +318,10 @@ impl Editor {
             Some(Drag::Crop { start, end }) => {
                 // Within what is shown: a crop never brings back what an earlier crop removed.
                 let (x0, y0, x1, y1) = box_in(start, end, self.doc.region());
-                if x1 - x0 >= 4.0 && y1 - y0 >= 4.0 {
-                    self.push_undo();
-                    self.doc.crop = Some(captare_core::Rect::new(x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32));
-                    self.tool = Tool::Select;
-                    self.commit(cx);
-                }
+                // It can still be adjusted; Enter or the button cuts the image.
+                self.crop_box = (x1 - x0 >= 4.0 && y1 - y0 >= 4.0).then(|| (IPoint::new(x0.round(), y0.round()), IPoint::new(x1.round(), y1.round())));
             }
+            Some(Drag::CropBox { .. }) => {}
             Some(Drag::Pan { .. }) | None => {}
         }
         cx.notify();
@@ -314,6 +337,19 @@ impl Editor {
                 // The text field is gone: the canvas takes the keys again.
                 self.focus.focus(window, cx);
             }
+            return;
+        }
+        // The next key becomes a tool's shortcut.
+        if self.menu == Some(Menu::Dialog(Dialog::Shortcuts))
+            && let Some(tool) = self.key_for
+        {
+            if k == "escape" {
+                self.key_for = None;
+            } else if !ctrl && !m.alt && set_key(&mut self.prefs.keys, tool, k) {
+                self.key_for = None;
+                self.save_prefs();
+            }
+            cx.notify();
             return;
         }
         // Typing in a text field (the custom color's hex code, a dialog's sizes): the
@@ -364,6 +400,8 @@ impl Editor {
             "pagedown" => self.reorder(Order::Down, cx),
             // ShareX: Enter finishes the edit. On a file that saves over it, which the
             // Save button's tooltip tells.
+            "enter" if self.crop_box.is_some() => self.apply_crop(cx),
+            "escape" if self.crop_box.is_some() => self.crop_box = None,
             "enter" => self.action_done(window, cx),
             "space" if pipeline => self.action_done(window, cx),
             "escape" => {
@@ -396,7 +434,7 @@ impl Editor {
             k if crate::ui::keys::zoom_out(k) => self.zoom_by(0.8, window),
             "0" => self.zoom_fit(),
             "1" if ctrl => self.zoom_actual(window),
-            key if !ctrl && !m.alt => match Tool::by_key(key) {
+            key if !ctrl && !m.alt => match Tool::by_key_in(key, &self.prefs.keys) {
                 Some(t) => self.set_tool(t, cx),
                 None => return,
             },
@@ -409,6 +447,7 @@ impl Editor {
     /// for it goes too).
     pub(super) fn cancel_drag(&mut self) {
         match self.drag.take() {
+            Some(Drag::CropBox { from, .. }) => self.crop_box = Some(from),
             Some(Drag::Move { moved: true, .. }) | Some(Drag::Handle { moved: true, .. }) => {
                 if let Some(before) = self.history.pop() {
                     self.doc = before;
@@ -538,7 +577,9 @@ impl Editor {
         }
     }
 
+    /// End what is being typed or cropped, before something else is done with the image.
     pub(super) fn finish_text(&mut self, cx: &mut Context<Self>) {
+        self.apply_crop(cx);
         let Some((index, at, state)) = self.text_edit.take() else {
             return;
         };
@@ -569,6 +610,8 @@ impl Editor {
                             s.grow_to_fit_text();
                         }
                         self.drop_text_under(true);
+                        self.sel = vec![i];
+                        self.grow_canvas();
                         self.commit(cx);
                     } else {
                         // The shown image still has the shape as it is.
@@ -614,6 +657,52 @@ fn box_in(start: IPoint, end: IPoint, region: captare_core::Rect) -> (f32, f32, 
     (start.x.min(end.x).clamp(l, r), start.y.min(end.y).clamp(t, b), start.x.max(end.x).clamp(l, r), start.y.max(end.y).clamp(t, b))
 }
 
+/// What of the crop's box is under `p`: its edges (-1, 1) or its inside (0, 0).
+fn crop_grip((a, b): (IPoint, IPoint), p: IPoint, tol: f32) -> Option<(i8, i8)> {
+    if p.x < a.x - tol || p.x > b.x + tol || p.y < a.y - tol || p.y > b.y + tol {
+        return None;
+    }
+    // The nearer edge, in a box so small that both are.
+    let edge = |lo: f32, hi: f32, v: f32| match ((v - lo).abs(), (v - hi).abs()) {
+        (l, h) if l <= tol && l <= h => -1,
+        (_, h) if h <= tol => 1,
+        _ => 0,
+    };
+    Some((edge(a.x, b.x, p.x), edge(a.y, b.y, p.y)))
+}
+
+/// The crop's box after a drag: `to` is where its corners would be if all of it moved.
+fn dragged_crop((a, b): (IPoint, IPoint), edges: (i8, i8), to: (IPoint, IPoint), region: captare_core::Rect) -> (IPoint, IPoint) {
+    let axis = |lo: f32, hi: f32, edge: i8, to_lo: f32, to_hi: f32, min: f32, max: f32| match (edges, edge) {
+        ((0, 0), _) => {
+            let lo2 = to_lo.clamp(min, (max - (hi - lo)).max(min));
+            (lo2, lo2 + hi - lo)
+        }
+        (_, -1) => (to_lo.clamp(min, hi - 4.0), hi),
+        (_, 1) => (lo, to_hi.clamp(lo + 4.0, max)),
+        _ => (lo, hi),
+    };
+    let (x0, x1) = axis(a.x, b.x, edges.0, to.0.x, to.1.x, region.x as f32, region.right() as f32);
+    let (y0, y1) = axis(a.y, b.y, edges.1, to.0.y, to.1.y, region.y as f32, region.bottom() as f32);
+    (IPoint::new(x0.round(), y0.round()), IPoint::new(x1.round(), y1.round()))
+}
+
+/// Give `tool` the key `k`; the tool that had it gets this one's. False: not a key for this.
+fn set_key(keys: &mut std::collections::BTreeMap<String, String>, tool: Tool, k: &str) -> bool {
+    let mut chars = k.chars();
+    // 0 and 1 are for zooming.
+    if !matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphabetic() || ('2'..='9').contains(&c)) {
+        return false;
+    }
+    let old = tool.key_in(keys).to_string();
+    if let Some(other) = Tool::by_key_in(k, keys) {
+        keys.insert(other.key().into(), old);
+    }
+    keys.insert(tool.key().into(), k.into());
+    keys.retain(|usual, now| usual != now);
+    true
+}
+
 /// A selection box from `start` to `end` (image px) so small on the screen at `zoom` that it
 /// was a click, not a drag.
 fn marquee_is_click(start: IPoint, end: IPoint, zoom: f32) -> bool {
@@ -642,6 +731,37 @@ mod tests {
         let region = captare_core::Rect::new(100, 50, 200, 100);
         assert_eq!(box_in(p(0.0, 0.0), p(500.0, 500.0), region), (100.0, 50.0, 300.0, 150.0));
         assert_eq!(box_in(p(250.0, 120.0), p(150.0, 60.0), region), (150.0, 60.0, 250.0, 120.0));
+    }
+
+    #[test]
+    fn a_crop_is_adjusted_before_it_is_applied() {
+        let p = |x, y| IPoint::new(x, y);
+        let b = (p(20.0, 20.0), p(80.0, 60.0));
+        let region = captare_core::Rect::new(0, 0, 100, 100);
+        assert_eq!(crop_grip(b, p(50.0, 40.0), 4.0), Some((0, 0)));
+        assert_eq!(crop_grip(b, p(18.0, 40.0), 4.0), Some((-1, 0)));
+        assert_eq!(crop_grip(b, p(82.0, 61.0), 4.0), Some((1, 1)));
+        assert_eq!(crop_grip(b, p(5.0, 40.0), 4.0), None);
+        let drag = |e, dx: f32, dy: f32| dragged_crop(b, e, (p(20.0 + dx, 20.0 + dy), p(80.0 + dx, 60.0 + dy)), region);
+        assert_eq!(drag((0, 0), 10.0, -5.0), (p(30.0, 15.0), p(90.0, 55.0)));
+        assert_eq!(drag((0, 0), 500.0, 500.0), (p(40.0, 60.0), p(100.0, 100.0)), "kept inside, its size kept");
+        assert_eq!(drag((1, 0), -10.0, 30.0), (p(20.0, 20.0), p(70.0, 60.0)));
+        assert_eq!(drag((-1, -1), 500.0, -500.0), (p(76.0, 0.0), p(80.0, 60.0)));
+    }
+
+    #[test]
+    fn own_shortcuts() {
+        let mut keys = std::collections::BTreeMap::new();
+        assert!(set_key(&mut keys, Tool::Crop, "r"));
+        // The rectangle had it: the two are swapped, and no key is left without a tool.
+        assert_eq!((Tool::by_key_in("r", &keys), Tool::by_key_in("c", &keys)), (Some(Tool::Crop), Some(Tool::Rectangle)));
+        assert!(set_key(&mut keys, Tool::Crop, "3"));
+        assert_eq!((Tool::by_key_in("3", &keys), Tool::by_key_in("r", &keys)), (Some(Tool::Crop), None));
+        for k in ["0", "1", "enter", "f5", " ", "+"] {
+            assert!(!set_key(&mut keys, Tool::Crop, k), "{k}");
+        }
+        assert!(set_key(&mut keys, Tool::Rectangle, "r") && set_key(&mut keys, Tool::Crop, "c"));
+        assert!(keys.is_empty(), "back to the usual ones: {keys:?}");
     }
 
     #[test]

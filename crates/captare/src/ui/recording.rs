@@ -30,6 +30,27 @@ pub enum Target {
     CustomRegion,
     /// The last selected recording/capture region.
     LastRegion,
+    /// No pictures, only the sound.
+    Audio,
+}
+
+/// What a recording started from, to start it again.
+#[derive(Clone)]
+struct Origin {
+    gif: bool,
+    target: Target,
+    area: Area,
+}
+
+/// What a recording shows: a region, a window or everything.
+#[derive(Clone, Default)]
+struct Area {
+    region: Option<Rect>,
+    /// The focused window, or `chosen`.
+    window: bool,
+    /// The window chosen in the overlay, or the one the video mostly shows: the file is named
+    /// after its program.
+    chosen: Option<captare_capture::WindowInfo>,
 }
 
 type Slot = Arc<Mutex<Option<Recorder>>>;
@@ -38,10 +59,14 @@ struct RecordingGlobal {
     active: bool,
     bar: Option<WindowHandle<Bar>>,
     borders: Vec<WindowHandle<Border>>,
+    cam: Option<gpui::AnyWindowHandle>,
+    origin: Option<Origin>,
     workflow: Option<String>,
     /// For the log.
     task: Option<Task>,
     output: Option<Reserved>,
+    /// The recorded window, for the History entry.
+    names: NameContext,
 }
 impl Global for RecordingGlobal {}
 
@@ -241,6 +266,11 @@ pub fn start(gif: bool, target: Target, workflow: Option<String>, cx: &mut App) 
 /// or was cancelled. `toggle`: when already recording, stop instead (the hotkey
 /// behaviour), and during the countdown cancel it; otherwise that is an error.
 pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Option<Responder>, toggle: bool, cx: &mut App) {
+    begin(gif, target, None, workflow, reply, toggle, cx);
+}
+
+/// `again`: what to record is known (a recording is started again).
+fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String>, reply: Option<Responder>, toggle: bool, cx: &mut App) {
     if is_recording(cx) {
         if !toggle {
             return crate::command::reply(reply, Reply::error("already recording (stop it with `captare record stop`)"));
@@ -281,10 +311,10 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             log::info!("{t}recording cancelled before it started");
             return crate::command::reply(reply, Reply::cancelled());
         }
-        // The window chosen in the overlay, or the one the video mostly shows: the file is named
-        // after its program.
-        let mut chosen = None;
+        let known = again.is_some();
+        let Area { region, window, mut chosen } = again.unwrap_or_default();
         let (region, window) = match target {
+            _ if known => (region, window),
             Target::Region => {
                 let res = match select_region(workflow.as_deref(), cx).await {
                     Ok(Some(res)) => res,
@@ -342,21 +372,41 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 chosen = crate::pipeline::recorded_window(None, cx).await;
                 (None, false)
             }
-            Target::ActiveWindow => (None, true),
+            Target::ActiveWindow => {
+                // Named here, so the window is this one whatever gets the focus meanwhile.
+                #[cfg(any(windows, target_os = "linux"))]
+                {
+                    chosen = crate::pipeline::active_window(cx).await;
+                }
+                (None, true)
+            }
+            Target::Audio => (None, false),
         };
+        let audio = target == Target::Audio;
         let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
+        // A window picked in the region selection is followed too.
+        #[cfg(windows)]
+        let (region, window) = match &chosen {
+            Some(w) if region == Some(w.logical) && !w.part && cx.update(|cx| settings_for(workflow.as_deref(), cx).follow_window) => (None, true),
+            _ => (region, window),
+        };
+        let origin = Origin { gif, target, area: Area { region, window, chosen: chosen.clone() } };
         // Where the video is, for the frame rate of its monitor.
         let shown = region.or_else(|| chosen.as_ref().map(|w| w.logical).filter(|r| !r.is_empty()));
-        let names = crate::pipeline::window_names(&task, chosen, None, cx).await;
-        let opts = cx.update(|cx| options(gif, region, window, shown, &task, names, cx));
+        let names = if audio { NameContext::default() } else { crate::pipeline::window_names(&task, cx.update(|cx| { let h = &AppState::config(cx).history; h.enabled && h.note_windows }), chosen, None, cx).await };
+        let recorded_names = names.clone();
+        let opts = cx.update(|cx| options(&origin, shown, &task, names, cx));
         let (mut opts, reserved) = match opts {
             Ok(o) => o,
             Err(e) => return fail(&e, reply, cx),
         };
+        if !gif {
+            check_devices(&mut opts, cx).await;
+        }
         let output = opts.output.clone();
         log::info!(
             "{t}recording {} to {}: {:?}, {} frames/s, quality {}, encoder {:?}, cursor {}, system sound {}, microphone {}, limit {}",
-            opts.region.map_or(if opts.window { "the active window".to_string() } else { "the whole screen".to_string() }, |r| format!("{}×{} at {},{}", r.w, r.h, r.x, r.y)),
+            opts.region.map_or(if audio { "only the sound".to_string() } else if opts.window { "the active window".to_string() } else { "the whole screen".to_string() }, |r| format!("{}×{} at {},{}", r.w, r.h, r.x, r.y)),
             output.display(),
             opts.format,
             opts.fps,
@@ -380,10 +430,11 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         }
         // The window picked in the portal's dialog (Wayland): where it is isn't known.
         #[cfg(target_os = "linux")]
-        let window = window || (region.is_none() && prepared.area().is_none() && captare_capture::session_kind() == captare_capture::SessionKind::Wayland);
+        let window = window || (!audio && region.is_none() && prepared.area().is_none() && captare_capture::session_kind() == captare_capture::SessionKind::Wayland);
         // What the video shows (for keeping the bar out of it where it can't be hidden):
         // the region, the shared screen, or (X11) every screen. Unknown for a window.
-        let recorded = region.or_else(|| prepared.area()).or_else(|| if window { None } else { crate::ui::window::known_layout().map(|l| l.bounds()) });
+        let prepared_area = prepared.area();
+        let recorded = region.or(prepared_area).or_else(|| if window || audio { None } else { crate::ui::window::known_layout().map(|l| l.bounds()) });
         let (countdown, max) = cx.update(|cx| {
             let r = settings_for(workflow.as_deref(), cx);
             (r.countdown.min(30), r.max_duration)
@@ -398,7 +449,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         // The bar (with the countdown and Cancel) and the border show at once.
         let starts_at = Instant::now() + Duration::from_secs(countdown as u64);
         #[allow(unused_mut)]
-        let (mut bar, mut borders) = cx.update(|cx| (open_bar(region, recorded, hidden, slot.clone(), gif, max, starts_at, workflow.clone(), cx), open_borders(region, recorded, window, hidden, cx)));
+        let (mut bar, mut borders) = cx.update(|cx| (open_bar(&origin, recorded, hidden, slot.clone(), max, starts_at, workflow.clone(), cx), open_borders(region, recorded, window || audio, hidden, cx)));
         // Before anything is recorded: a window that can't be left out after all is put where
         // it isn't in the video, or closed.
         #[cfg(target_os = "linux")]
@@ -412,13 +463,23 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
             } else {
                 log::warn!("{t}the desktop didn't leave the recording bar and outline out of the video; they are kept outside what is recorded");
                 (bar, borders) = cx.update(|cx| {
-                    close_windows(bar, std::mem::take(&mut borders), cx);
-                    (open_bar(region, recorded, false, slot.clone(), gif, max, starts_at, workflow.clone(), cx), open_borders(region, recorded, window, false, cx))
+                    close_windows(bar, std::mem::take(&mut borders), None, cx);
+                    (open_bar(&origin, recorded, false, slot.clone(), max, starts_at, workflow.clone(), cx), open_borders(region, recorded, window || audio, false, cx))
                 });
             }
         }
+        // The webcam, in the video: over what is recorded.
+        let cam = if audio {
+            None
+        } else {
+            cx.update(|cx| {
+                let place = region.or_else(|| origin.area.chosen.as_ref().filter(|_| window).map(|w| w.logical).filter(|r| !r.is_empty())).or_else(|| prepared_area.filter(|_| !window));
+                crate::ui::webcam::open(&settings_for(workflow.as_deref(), cx).webcam, place, cx)
+            })
+        };
+        cx.update(|cx| crate::ui::tools_more::mark_mouse_while_recording(!audio, cx));
         let outlines = borders.clone();
-        let close = move |cx: &mut gpui::AsyncApp| cx.update(|cx| close_windows(bar, outlines.clone(), cx));
+        let close = move |cx: &mut gpui::AsyncApp| cx.update(|cx| close_windows(bar, outlines.clone(), cam, cx));
         while Instant::now() < starts_at && !CANCEL.load(Ordering::SeqCst) {
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
@@ -429,10 +490,10 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
         }
         // The sound and frame-rate buttons work during the countdown too.
         let r = cx.update(|cx| settings_for(workflow.as_deref(), cx));
-        if !gif {
+        if !gif && !audio {
             (opts.system_audio, opts.microphone, opts.sound_off) = (r.record_system_audio, r.record_microphone, r.sound_off);
         }
-        opts.fps = frame_rate(&r, gif, shown);
+        opts.fps = if audio { opts.fps } else { frame_rate(&r, gif, shown) };
         let fps_used = opts.fps;
         let watch_slot = slot.clone();
         let begun = Instant::now();
@@ -454,7 +515,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                 log::info!("{t}recording runs after {} ms", ms(begun));
                 tell_missing(missing, cx);
                 // The sound button may have been pressed while the recorder was starting.
-                if !gif {
+                if !gif && !audio {
                     switch_sound(settings_for(workflow.as_deref(), cx).sound(), cx);
                 }
                 AppState::update_config(cx, |c| c.output.auto_increment += 1);
@@ -472,7 +533,7 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
                         cx.notify();
                     });
                 }
-                cx.set_global(RecordingGlobal { active: true, bar, borders, workflow, task: Some(t), output: Some(reserved) });
+                cx.set_global(RecordingGlobal { active: true, bar, borders, cam, origin: Some(origin), workflow, task: Some(t), output: Some(reserved), names: recorded_names });
                 crate::app::set_tray_recording(true, cx);
                 watch(watch_slot, cx);
                 crate::command::reply(reply, Reply::data(serde_json::json!({ "file": output })));
@@ -494,9 +555,10 @@ pub fn start_with(gif: bool, target: Target, workflow: Option<String>, reply: Op
 /// Close the bar and the borders once the current update ends: Stop and Discard are
 /// clicks on the bar, and a window can't be reached while it handles its own click (the bar
 /// then stayed on the screen until Captare was closed).
-fn close_windows(bar: Option<WindowHandle<Bar>>, borders: Vec<WindowHandle<Border>>, cx: &mut App) {
+fn close_windows(bar: Option<WindowHandle<Bar>>, borders: Vec<WindowHandle<Border>>, cam: Option<gpui::AnyWindowHandle>, cx: &mut App) {
+    crate::ui::tools_more::mark_mouse_while_recording(false, cx);
     cx.defer(move |cx| {
-        let handles = bar.map(gpui::AnyWindowHandle::from).into_iter().chain(borders.into_iter().map(Into::into));
+        let handles = bar.map(gpui::AnyWindowHandle::from).into_iter().chain(borders.into_iter().map(Into::into)).chain(cam);
         for h in handles {
             if let Err(e) = h.update(cx, |_, w, _| w.remove_window()) {
                 log::debug!("a recording window was already closed: {e:#}");
@@ -600,12 +662,45 @@ fn reserve_in(task: &TaskSettings, ctx: &NameContext, ext: &str, dir: &Path) -> 
     Reserved::new(&output)
 }
 
-fn options(gif: bool, region: Option<Rect>, window: bool, shown: Option<Rect>, task: &TaskSettings, names: NameContext, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
+/// Use the default device, and say so, where the chosen one isn't connected.
+async fn check_devices(opts: &mut RecordingOptions, cx: &mut gpui::AsyncApp) {
+    let wanted = |o: &RecordingOptions| [(SoundSource::System, o.system_audio, o.sound.system_device.clone()), (SoundSource::Microphone, o.microphone, o.sound.microphone_device.clone())];
+    let chosen: Vec<_> = wanted(opts).into_iter().filter(|(_, on, id)| *on && !id.is_empty()).collect();
+    if chosen.is_empty() {
+        return;
+    }
+    let there = match cx.background_spawn(async { record::sound_devices() }).await {
+        Ok(d) => d,
+        // The recorder falls back by itself where it can.
+        Err(e) => return log::warn!("the sound devices could not be listed: {e:#}"),
+    };
+    for (source, _, id) in chosen {
+        if there.iter().any(|d| d.source == source && d.id == id) {
+            continue;
+        }
+        log::warn!("the chosen {source:?} device is not connected: the default one is recorded");
+        let what = match source {
+            SoundSource::System => {
+                opts.sound.system_device.clear();
+                tr("The chosen output is not connected, so the default one is recorded.")
+            }
+            SoundSource::Microphone => {
+                opts.sound.microphone_device.clear();
+                tr("The chosen microphone is not connected, so the default one is recorded.")
+            }
+        };
+        cx.update(|cx| crate::pipeline::notify_text(tr("Another sound device is used"), what, cx));
+    }
+}
+
+fn options(origin: &Origin, shown: Option<Rect>, task: &TaskSettings, names: NameContext, cx: &App) -> anyhow::Result<(RecordingOptions, Reserved)> {
     let c = AppState::config(cx);
     let r = task.recording.as_ref().unwrap_or(&c.recording);
+    let (gif, audio) = (origin.gif, origin.target == Target::Audio);
     let format = if gif { r.gif_format } else { r.format };
+    let extension = if audio { "m4a" } else { format.extension() };
     let ctx = NameContext { auto_increment: c.output.auto_increment + 1, ..names };
-    let output = match reserve_in(task, &ctx, format.extension(), &r.output_dir) {
+    let output = match reserve_in(task, &ctx, extension, &r.output_dir) {
         Ok(o) => o,
         Err(e) => {
             // The folder is missing, full or read-only: record into the second one, else into
@@ -614,7 +709,7 @@ fn options(gif: bool, region: Option<Rect>, window: bool, shown: Option<Rect>, t
             let spares = c.output.spare_dirs();
             let reserve = |(i, spare): (usize, &std::path::PathBuf)| {
                 let own = i + 1 == spares.len();
-                let r = if own { fsutil::ensure_private_dir(spare).map_err(anyhow::Error::from).and_then(|_| reserve_in(&flat, &ctx, format.extension(), spare)) } else { reserve_in(task, &ctx, format.extension(), spare) };
+                let r = if own { fsutil::ensure_private_dir(spare).map_err(anyhow::Error::from).and_then(|_| reserve_in(&flat, &ctx, extension, spare)) } else { reserve_in(task, &ctx, extension, spare) };
                 r.inspect_err(|e2| log::error!("{}no recording file in {} either: {e2:#}", crate::trail::current(), spare.display())).ok()
             };
             let Some(o) = spares.iter().enumerate().find_map(reserve) else { return Err(e) };
@@ -625,23 +720,96 @@ fn options(gif: bool, region: Option<Rect>, window: bool, shown: Option<Rect>, t
         }
     };
     let opts = RecordingOptions {
-        region,
+        region: origin.area.region,
         monitor: None,
-        window,
+        window: origin.area.window,
+        window_id: origin.area.chosen.as_ref().filter(|_| origin.area.window).map(|w| w.id.clone()),
+        follow_window: r.follow_window,
+        audio_only: audio,
+        sound: record::SoundOptions {
+            system_device: r.speaker_device.id.clone(),
+            microphone_device: r.microphone_device.id.clone(),
+            system_volume: r.system_volume,
+            microphone_volume: r.microphone_volume,
+        },
         format,
         encoder: r.encoder,
         codec: r.codec,
         fps: frame_rate(r, gif, shown),
         quality: r.quality.min(51),
         show_cursor: r.show_cursor,
-        system_audio: r.record_system_audio && !gif,
+        // Only the sound, and none chosen: what is played.
+        system_audio: (r.record_system_audio || audio && !r.record_microphone) && !gif,
         microphone: r.record_microphone && !gif,
-        sound_off: r.sound_off,
+        sound_off: r.sound_off && !audio,
         max_duration_secs: r.max_duration,
         upscale: captare_capture::record::Upscale { factor: r.resolution.factor(), sharp: r.resolution_filter == captare_core::config::ResolutionFilter::Sharp },
         output: output.0.clone(),
     };
     Ok((opts, output))
+}
+
+/// What the recording bar asks before the recording is thrown away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    Discard,
+    Restart,
+}
+
+/// Discard the recording, or start it again; the bar asks first (a second press is the
+/// answer), unless that is switched off or no bar is shown.
+pub fn discard(what: Ask, cx: &mut App) {
+    if let Some(g) = cx.try_global::<RecordingGlobal>().filter(|g| g.active)
+        && let Some(bar) = g.bar
+        && settings_for(g.workflow.as_deref(), cx).confirm_discard
+        && let Ok(true) = bar.update(cx, |b, _, cx| {
+            cx.notify();
+            b.ask.replace(what) != Some(what)
+        })
+    {
+        return;
+    }
+    discard_now(what, cx);
+}
+
+fn discard_now(what: Ask, cx: &mut App) {
+    match what {
+        Ask::Discard => stop(true, cx),
+        Ask::Restart => restart(cx),
+    }
+}
+
+/// Throw the recording away and record the same again.
+fn restart(cx: &mut App) {
+    if !is_recording(cx) {
+        return log::info!("nothing to restart: not recording");
+    }
+    let Some(g) = take_recording(cx) else { return };
+    let (t, Some(o)) = (g.task.unwrap_or_else(Task::start), g.origin) else { return };
+    log::info!("{t}recording discarded, to start again");
+    let slot = AppState::get(cx).recorder.clone();
+    let (workflow, output) = (g.workflow, g.output);
+    cx.spawn(async move |cx| {
+        // The old one is out of the way first: the new one takes its place and its name.
+        cx.background_spawn(async move {
+            if let Some(rec) = slot.lock().ok().and_then(|mut s| s.take()) {
+                rec.abort();
+            }
+        })
+        .await;
+        drop(output);
+        cx.update(|cx| begin(o.gif, o.target, Some(o.area), workflow, None, false, cx));
+    })
+    .detach();
+}
+
+/// The recording that runs, no longer Captare's current one: its windows close.
+fn take_recording(cx: &mut App) -> Option<RecordingGlobal> {
+    let none = RecordingGlobal { active: false, bar: None, borders: Vec::new(), cam: None, origin: None, workflow: None, task: None, output: None, names: NameContext::default() };
+    let mut g = std::mem::replace(cx.try_global::<RecordingGlobal>().is_some().then(|| cx.global_mut::<RecordingGlobal>())?, none);
+    close_windows(g.bar.take(), std::mem::take(&mut g.borders), g.cam.take(), cx);
+    crate::app::set_tray_recording(false, cx);
+    Some(g)
 }
 
 pub fn stop(abort: bool, cx: &mut App) {
@@ -660,12 +828,9 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
         log::info!("nothing to stop: not recording");
         return crate::command::reply(reply, Reply::error("not recording"));
     }
-    let none = RecordingGlobal { active: false, bar: None, borders: Vec::new(), workflow: None, task: None, output: None };
-    let RecordingGlobal { bar, borders, workflow, task, output, .. } = std::mem::replace(cx.global_mut::<RecordingGlobal>(), none);
+    let Some(RecordingGlobal { workflow, task, output, names, .. }) = take_recording(cx) else { return };
     let t = task.unwrap_or_else(Task::start);
     log::info!("{t}recording {}", if abort { "discarded" } else { "stopped; finishing the file" });
-    close_windows(bar, borders, cx);
-    crate::app::set_tray_recording(false, cx);
     let slot = AppState::get(cx).recorder.clone();
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let writing = Counted::new(&WRITING);
@@ -702,9 +867,10 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
                 let path = done.file;
                 let kind = match path.extension().and_then(|e| e.to_str()) {
                     Some("gif" | "apng" | "webp") => EntryKind::Image,
+                    Some("m4a" | "wav") => EntryKind::File,
                     _ => EntryKind::Video,
                 };
-                let out = crate::pipeline::process_file(path, kind, task, cx).await;
+                let out = crate::pipeline::process_file(path, kind, names, task, cx).await;
                 crate::command::reply(reply, out.into_reply());
             }
             Err(e) => {
@@ -793,6 +959,10 @@ struct Bar {
     starts_at: Instant,
     slot: Slot,
     gif: bool,
+    /// Only the sound is recorded.
+    audio: bool,
+    /// The question shown instead of the buttons.
+    ask: Option<Ask>,
     /// Stop after this many seconds (0 = no limit): the timer then counts down.
     max: u32,
     paused: bool,
@@ -820,6 +990,7 @@ enum BarKey {
     Discard,
     Sound,
     FrameRate,
+    Restart,
 }
 
 /// The single keys of the recording bar, like the capture overlay's: no modifiers.
@@ -830,6 +1001,7 @@ fn bar_key(key: &str) -> Option<BarKey> {
         "escape" => BarKey::Discard,
         "m" => BarKey::Sound,
         "f" => BarKey::FrameRate,
+        "r" => BarKey::Restart,
         _ => return None,
     })
 }
@@ -862,13 +1034,23 @@ impl Bar {
         }
         let Some(k) = bar_key(ev.keystroke.key.as_str()) else { return };
         log::info!("recording bar key: {k:?}");
+        // The question takes the keys: Enter (or the same key again) does it, any other keeps.
+        if let Some(ask) = self.ask.take() {
+            cx.notify();
+            cx.stop_propagation();
+            if ev.keystroke.key == "enter" || (ask == Ask::Restart && k == BarKey::Restart) {
+                cx.defer(move |cx| discard_now(ask, cx));
+            }
+            return;
+        }
         match (self.phase, k) {
             (Phase::Countdown, BarKey::Discard) => CANCEL.store(true, Ordering::SeqCst),
             (Phase::Recording, BarKey::Pause) if self.can_pause => pause_with(Some(!self.paused), None, cx),
             (Phase::Recording, BarKey::Stop) => stop(false, cx),
-            (Phase::Recording, BarKey::Discard) => stop(true, cx),
+            (Phase::Recording, BarKey::Discard) => cx.defer(|cx| discard(Ask::Discard, cx)),
+            (Phase::Recording, BarKey::Restart) => cx.defer(|cx| discard(Ask::Restart, cx)),
             (_, BarKey::Sound) => self.toggle_sound(cx),
-            (_, BarKey::FrameRate) => {
+            (_, BarKey::FrameRate) if !self.audio => {
                 // Under the bar, at its frame rate.
                 let b = window.bounds();
                 let p = (f32::from(b.origin.x + b.size.width) - 150.0, f32::from(b.origin.y + b.size.height));
@@ -877,6 +1059,48 @@ impl Bar {
             _ => return,
         }
         cx.stop_propagation();
+    }
+
+    /// The bar without what is on it.
+    fn root(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("recording-bar")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|b, ev: &gpui::KeyDownEvent, window, cx| b.key(ev, window, cx)))
+            // A click hands the keys to the bar (see `BarKey`).
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|b, _, window, cx| b.focus.focus(window, cx)))
+            .size_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .rounded_full()
+            .bg(with_alpha(t.bg, 0.96))
+            .border_1()
+            .border_color(t.border)
+            .text_color(t.text)
+            .map(|d| crate::ui::widgets::ThemeFont::theme_font(d, t))
+    }
+
+    /// Asks before the recording, which goes on meanwhile, is thrown away.
+    fn question(&self, ask: Ask, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::ui::widgets::{ButtonKind, button};
+        let (text, yes) = match ask {
+            Ask::Discard => (tr("Discard the recording?"), tr("Discard")),
+            Ask::Restart => (tr("Discard and start again?"), tr("Restart")),
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().truncate().text_sm().child(text))
+            .child(button("bar-yes", yes, ButtonKind::Danger, t).on_click(move |_, _, cx| cx.defer(move |cx| discard_now(ask, cx))))
+            .child(button("bar-no", tr("Keep"), ButtonKind::Normal, t).on_click(cx.listener(|b, _, _, cx| {
+                b.ask = None;
+                cx.notify();
+            })))
     }
 }
 
@@ -892,6 +1116,9 @@ impl Render for Bar {
             self.can_pause = r.can_pause();
         }
         let mmss = |s: u64| format!("{:02}:{:02}", s / 60, s % 60);
+        if let Some(ask) = self.ask.filter(|_| self.phase == Phase::Recording) {
+            return self.root(&t, cx).child(crate::ui::widgets::icon("alert", t.warning, 16.0)).child(self.question(ask, &t, cx));
+        }
         let blink = (self.born.elapsed().as_millis() / 600).is_multiple_of(2);
         let (dot, label) = match self.phase {
             Phase::Countdown => {
@@ -910,27 +1137,12 @@ impl Render for Bar {
                 }
             }
         };
-        div()
-            .id("recording-bar")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|b, ev: &gpui::KeyDownEvent, window, cx| b.key(ev, window, cx)))
-            // A click hands the keys to the bar (see `BarKey`).
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|b, _, window, cx| b.focus.focus(window, cx)))
-            .size_full()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .rounded_full()
-            .bg(with_alpha(t.bg, 0.96))
-            .border_1()
-            .border_color(t.border)
-            .text_color(t.text)
-            .map(|d| crate::ui::widgets::ThemeFont::theme_font(d, &t))
+        let shown = self.root(&t, cx);
+        shown
             .child(div().flex_none().size(px(10.0)).rounded_full().bg(dot))
             .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(label))
             .child(div().flex_1())
-            .child({
+            .when(!self.audio, |d| d.child({
                 // What this recording has; during the countdown, what it will have.
                 let picked = frame_rate(&settings_for(self.workflow.as_deref(), cx), self.gif, self.shown);
                 let now = if self.phase == Phase::Recording { self.fps.unwrap_or(picked) } else { picked };
@@ -955,7 +1167,7 @@ impl Render for Bar {
                         let p = window.bounds().origin + ev.position();
                         b.open_frame_rates((f32::from(p.x), f32::from(p.y)), cx);
                     }))
-            })
+            }))
             .when_some(self.sound, |d, on| {
                 // Which sound: the same switches as Task Settings' Screen Recording page.
                 let r = settings_for(self.workflow.as_deref(), cx);
@@ -979,7 +1191,8 @@ impl Render for Bar {
                     d.child(icon_button(icon, with_key(tip, "P"), &t).on_click(move |_, _, cx| pause_with(Some(pause), None, cx)))
                 })
                 .child(icon_button("stop", with_key(tr("Stop and Save"), "S"), &t).on_click(|_, _, cx| stop(false, cx)))
-                .child(icon_button("close", with_key(tr("Discard"), "Esc"), &t).on_click(|_, _, cx| stop(true, cx)))
+                .child(icon_button("restart", with_key(tr("Restart"), "R"), &t).on_click(|_, _, cx| cx.defer(|cx| discard(Ask::Restart, cx))))
+                .child(icon_button("close", with_key(tr("Discard"), "Esc"), &t).on_click(|_, _, cx| cx.defer(|cx| discard(Ask::Discard, cx))))
             })
     }
 }
@@ -1032,10 +1245,11 @@ pub(crate) fn bar_spot(monitors: &[captare_core::Monitor], recorded: Rect, bar: 
 /// `recorded`: what the video shows (logical), when known. `hidden`: the bar is left out of the
 /// video wherever it is.
 #[allow(clippy::too_many_arguments)]
-fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Slot, gif: bool, max: u32, starts_at: Instant, workflow: Option<String>, cx: &mut App) -> Option<WindowHandle<Bar>> {
+fn open_bar(origin: &Origin, recorded: Option<Rect>, hidden: bool, slot: Slot, max: u32, starts_at: Instant, workflow: Option<String>, cx: &mut App) -> Option<WindowHandle<Bar>> {
     // Videos have the sound button too.
     // And the frame rate.
-    let w = if gif { 320.0 } else { 360.0 };
+    let (region, gif, audio) = (origin.area.region, origin.gif, origin.target == Target::Audio);
+    let w = if gif || audio { 356.0 } else { 396.0 };
     let h = 44.0;
     // Place it at the top centre of the primary display, or just above the region (on
     // the region's monitor: layer surfaces are positioned relative to their output).
@@ -1134,7 +1348,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Sl
         linux_window_background: gpui::LinuxWindowBackground::Transparent,
         ..Default::default()
     };
-    let sound = (!gif && cfg!(any(windows, target_os = "linux"))).then(|| settings_for(workflow.as_deref(), cx).sound());
+    let sound = (!gif && !audio && cfg!(any(windows, target_os = "linux"))).then(|| settings_for(workflow.as_deref(), cx).sound());
     match cx.open_window(opts, move |_, cx| {
         cx.new(|cx| {
             // Repaint four times a second for the timer and the countdown (no continuous
@@ -1148,7 +1362,7 @@ fn open_bar(region: Option<Rect>, recorded: Option<Rect>, hidden: bool, slot: Sl
                 }
             })
             .detach();
-            Bar { phase: Phase::Countdown, workflow, starts_at, slot, gif, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, shown: region, fps: None, born: Instant::now(), focus: cx.focus_handle() }
+            Bar { phase: Phase::Countdown, workflow, starts_at, slot, gif, audio, ask: None, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, shown: region, fps: None, born: Instant::now(), focus: cx.focus_handle() }
         })
     }) {
         Ok(h) => {

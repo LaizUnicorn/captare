@@ -32,6 +32,10 @@ pub enum Command {
         #[serde(default)]
         workflow: Option<String>,
     },
+    /// From the browser extension.
+    FromBrowser {
+        ask: crate::browser::Ask,
+    },
     EditImage {
         path: PathBuf,
     },
@@ -91,6 +95,14 @@ pub enum Command {
     TrayClick,
     /// Tray icon middle click.
     TrayMiddleClick,
+    /// Open a tool with files.
+    OpenWith {
+        action: HotkeyAction,
+        paths: Vec<PathBuf>,
+    },
+    /// Open the window of the very first start. Never sent by the command line.
+    #[serde(skip)]
+    Welcome,
     /// Right click on the tray icon (XEmbed on X11, and Windows): open Captare's tray
     /// menu at this screen position (logical pixels). Never sent by the command line.
     #[serde(skip)]
@@ -284,6 +296,7 @@ pub enum RecordTarget {
     ActiveWindow,
     CustomRegion,
     LastRegion,
+    Audio,
 }
 
 /// How a command ended, as sent back to a waiting CLI.
@@ -369,6 +382,11 @@ impl std::fmt::Display for Command {
                 [p] => write!(f, "upload {}{}", p.display(), wf(workflow)),
                 _ => write!(f, "upload {} files or folders{}", paths.len(), wf(workflow)),
             },
+            Command::FromBrowser { ask } => match ask {
+                crate::browser::Ask::UploadLink(u) => write!(f, "upload {} from the browser", crate::trail::link(u)),
+                crate::browser::Ask::UploadText(t) => write!(f, "upload text from the browser ({} characters)", t.chars().count()),
+                crate::browser::Ask::Shorten(u) => write!(f, "shorten {} from the browser", crate::trail::link(u)),
+            },
             Command::EditImage { path } => write!(f, "edit {}", path.display()),
             Command::PinImage { path } => write!(f, "pin {}", path.display()),
             Command::ImportUploaders { paths } => write!(f, "import {} custom uploader file(s)", paths.len()),
@@ -395,6 +413,7 @@ impl std::fmt::Display for Command {
             }
             Command::Select { kind, .. } => write!(f, "select {}", HotkeyAction::Capture(*kind).id()),
             Command::RecordStart { gif, target, workflow } => write!(f, "start recording {target:?}{}{}", if *gif { " as GIF" } else { "" }, wf(workflow)),
+            Command::OpenWith { action, paths } => write!(f, "open {} with {} file(s)", action.id(), paths.len()),
             // Only a name, numbers or settings.
             Command::ShowStats
             | Command::ShowArchive
@@ -404,6 +423,7 @@ impl std::fmt::Display for Command {
             | Command::TrayClick
             | Command::TrayMiddleClick
             | Command::TrayMenu { .. }
+            | Command::Welcome
             | Command::SetTrayStyle { .. }
             | Command::Set { .. }
             | Command::Entry { .. }

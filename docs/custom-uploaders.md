@@ -122,8 +122,10 @@ and back-references; named groups `(?<name>…)`.
 
 **Name-parser tokens**: in `Parameters`, `Headers`, `Arguments` and `Data` values, ShareX's
 file-name tokens are filled in first: `%y` `%yy` `%mo` `%mon` `%mon2` `%d` `%h` `%hh` `%mi`
-`%s` `%ms` `%pm` `%w` `%w2` `%wy` `%unix` `%i` `%rn` `%ra` `%rx` `%guid` `%un` `%cn` `%n`
-(new line). A token after a backslash is left alone.
+`%s` `%ms` `%pm` `%w` `%w2` `%wy` `%unix` `%i` `%ia` `%iA` `%iAa` `%ib` `%ix` `%iX` `%rn`
+`%ra` `%rna` `%rx` `%rX` `%radjective` `%ranimal` `%remoji` `%guid` `%GUID` `%un` `%uln` `%cn`
+`%n` (new line). A number in braces repeats a random token (`%ra{10}`) or pads a counter
+(`%i{4}`). A token after a backslash is left alone.
 
 ### Escaping
 

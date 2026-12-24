@@ -1455,6 +1455,9 @@ impl ArchiveWindow {
         if let Some(e) = player.and_then(|p| p.error()) {
             return div().p_4().text_sm().text_color(t.danger).child(e.to_string()).into_any_element();
         }
+        if player.is_some_and(|p| p.is_starting()) {
+            return div().into_any_element();
+        }
         let note = |text: String, color: gpui::Rgba| div().p_4().text_sm().text_color(color).child(text).into_any_element();
         match self.previews.get(&f.id) {
             Some(Preview::Image(p)) => fit(p),

@@ -115,6 +115,10 @@ pub struct Cli {
     /// Start in the background without opening the main window.
     #[arg(long, short = 'b', global = true)]
     pub background: bool,
+    /// Keep settings, history and captures in this folder instead, apart from the usual ones:
+    /// a second Captare can run beside the first.
+    #[arg(long, global = true, value_name = "FOLDER")]
+    pub data_dir: Option<PathBuf>,
     /// Start a new instance even if one is running (it takes over the IPC socket).
     #[arg(long, hide = true, global = true)]
     pub replace: bool,
@@ -356,12 +360,16 @@ pub enum CaptureTarget {
     Region,
     /// Draw a freehand region (interactive)
     RegionFreehand,
+    /// Select an ellipse (interactive)
+    RegionEllipse,
     /// Select a region over the live screen (interactive)
     RegionTransparent,
     /// The last selected region again
     LastRegion,
     /// The custom region from the settings
     CustomRegion,
+    /// The window whose title contains the text from the settings
+    CustomWindow,
 }
 
 impl CaptureTarget {
@@ -376,6 +384,8 @@ impl CaptureTarget {
             CaptureTarget::Region => K::Region,
             CaptureTarget::RegionFreehand => K::RegionFreehand,
             CaptureTarget::RegionTransparent => K::RegionTransparent,
+            CaptureTarget::RegionEllipse => K::RegionEllipse,
+            CaptureTarget::CustomWindow => K::CustomWindow,
             CaptureTarget::LastRegion => K::LastRegion,
             CaptureTarget::CustomRegion => K::CustomRegion,
         }
@@ -853,6 +863,9 @@ pub struct RecordTargetArgs {
     /// Record the last selected region
     #[arg(long)]
     pub last_region: bool,
+    /// Record only the sound, into an M4A file
+    #[arg(long, conflicts_with = "gif")]
+    pub audio: bool,
 }
 
 impl RecordTargetArgs {
@@ -866,6 +879,8 @@ impl RecordTargetArgs {
             T::CustomRegion
         } else if self.last_region {
             T::LastRegion
+        } else if self.audio {
+            T::Audio
         } else {
             T::Region
         }

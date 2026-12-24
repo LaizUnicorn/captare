@@ -54,6 +54,8 @@ impl AppState {
                 captare_core::logs::configure(st.config.logging.clone());
             }
         }
+        // Before the file is written: a camera in use is let go at once.
+        captare_capture::webcam::set_blocked(st.config.general.block_webcam);
         let saved = st.config.save();
         crate::app::report_save(&saved, cx);
         crate::app::sync_tray(cx);

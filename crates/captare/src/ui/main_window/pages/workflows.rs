@@ -43,9 +43,11 @@ impl Group {
             | A::StartScreenRecordLastRegion
             | A::ScreenRecordGifLastRegion
             | A::PauseRecording
+            | A::RecordAudio
+            | A::RestartRecording
             | A::AbortRecording => Group::ScreenRecord,
             A::UploadFile | A::UploadFolder | A::UploadClipboardWithViewer | A::StopUploads | A::UploadClipboard | A::UploadText | A::UploadUrl | A::DragDropUpload | A::ShortenUrl => Group::Upload,
-            A::OpenMainWindow | A::OpenHistory | A::OpenImageHistory | A::OpenScreenshotsFolder | A::OpenSettings | A::ActionsToolbar | A::ToggleHotkeys | A::RunWorkflow(_) | A::Exit => Group::Other,
+            A::OpenMainWindow | A::OpenHistory | A::OpenImageHistory | A::OpenScreenshotsFolder | A::OpenSettings | A::ActionsToolbar | A::ToggleTrayMenu | A::ToggleTheme | A::ActiveWindowBorderless | A::ActiveWindowOnTop | A::ToggleHotkeys | A::RunWorkflow(_) | A::Exit => Group::Other,
             _ => Group::Tools,
         }
     }
@@ -78,7 +80,8 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
     match a {
         A::Capture(C::Fullscreen) => "fullscreen",
         A::Capture(C::ActiveMonitor | C::Monitor(_)) => "monitor",
-        A::Capture(C::ActiveWindow) => "window",
+        A::Capture(C::ActiveWindow | C::CustomWindow) => "window",
+        A::Capture(C::RegionEllipse) => "ellipse",
         A::Capture(C::WindowPick) => "select",
         A::Capture(C::RegionFreehand) => "freehand",
         A::Capture(C::CustomRegion) => "crop",
@@ -89,6 +92,8 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
         A::Ocr => "ocr",
         A::ScreenRecordGif | A::ScreenRecordGifCustomRegion | A::ScreenRecordGifActiveWindow | A::ScreenRecordGifLastRegion => "gif",
         A::PauseRecording => "pause",
+        A::RecordAudio => "sound",
+        A::RestartRecording => "restart",
         A::StopRecording | A::AbortRecording | A::StopUploads => "stop",
         A::ScreenRecord | A::ScreenRecordActiveWindow | A::ScreenRecordFullscreen | A::ScreenRecordCustomRegion | A::StartScreenRecordLastRegion => "record",
         A::UploadClipboard | A::UploadClipboardWithViewer | A::ClipboardViewer | A::PinToScreenFromClipboard => "clipboard",
@@ -119,11 +124,15 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
         A::VideoConverter => "video",
         A::AnalyzeImage | A::InspectWindow => "search",
         A::RemoteStorageBrowser => "cloud",
-        A::BorderlessWindow => "window",
+        A::BorderlessWindow | A::ActiveWindowBorderless => "window",
         A::ImageThumbnailer | A::VideoThumbnailer => "grid",
         A::QrCode | A::QrCodeScanRegion | A::QrCodeScanScreen => "qr",
         A::HashChecker => "hash",
         A::MonitorTest => "test",
+        A::NetworkMonitor => "network",
+        A::ToggleTrayMenu => "more",
+        A::ToggleTheme => "palette",
+        A::ActiveWindowOnTop => "to-front",
         A::OpenMainWindow => "home",
         A::OpenHistory | A::OpenImageHistory => "history",
         A::OpenSettings => "settings",
@@ -994,7 +1003,7 @@ mod tests {
     #[test]
     fn the_preset_shown_is_the_one_applied() {
         use captare_core::effects::EffectPreset;
-        let c = captare_core::Config { effect_presets: ["A", "B"].map(|n| EffectPreset { name: n.into(), effects: vec![] }).into(), ..Default::default() };
+        let c = captare_core::Config { effect_presets: ["A", "B"].map(|n| EffectPreset::new(n, [])).into(), ..Default::default() };
         let used = |p: Option<&str>| preset_in_use(&c, &captare_core::TaskSettings { effects_preset: p.map(Into::into), ..Default::default() });
         assert_eq!(used(None).as_deref(), Some("A"));
         assert_eq!(used(Some("B")).as_deref(), Some("B"));

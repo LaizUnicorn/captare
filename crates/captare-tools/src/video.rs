@@ -136,6 +136,12 @@ impl ConvertPreset {
         }
     }
 
+    /// Whether [`ConvertOptions::quality`] changes anything.
+    pub fn has_quality(self) -> bool {
+        use ConvertPreset::*;
+        matches!(self, Mp4H264 | Mp4H265 | WebmVp9 | WebmAv1 | Webp)
+    }
+
     pub fn is_audio(self) -> bool {
         matches!(self, ConvertPreset::Mp3 | ConvertPreset::Opus | ConvertPreset::Wav)
     }
@@ -259,17 +265,40 @@ pub fn convert(input: &Path, output: &Path, opts: &ConvertOptions, progress: &dy
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThumbnailOptions {
     pub count: u32,
-    pub columns: u32,
     /// Width of each frame (height keeps the aspect ratio).
     pub width: u32,
-    pub add_timestamps: bool,
-    pub padding: u32,
+    /// A random moment within each part of the video instead of its middle.
+    pub random: bool,
 }
 
 impl Default for ThumbnailOptions {
     fn default() -> Self {
-        Self { count: 9, columns: 3, width: 512, add_timestamps: true, padding: 8 }
+        Self { count: 9, width: 512, random: false }
     }
+}
+
+/// How [`contact_sheet`] arranges its frames.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SheetLook {
+    pub columns: u32,
+    pub padding: u32,
+    pub spacing: u32,
+    pub background: [u8; 4],
+    /// Above the frames, cut to the sheet's width.
+    pub header: Option<RgbaImage>,
+    pub shadow: bool,
+    pub border: bool,
+}
+
+/// The seconds to take `count` frames at: one in each equal part of `dur`.
+fn moments(count: u32, dur: f64, at: impl Fn(u32) -> f64) -> Vec<f64> {
+    (0..count).map(|i| dur * (i as f64 + at(i).clamp(0.0, 1.0)) / count as f64).collect()
+}
+
+/// 0 to 1, another one in every run.
+fn chance(i: u32) -> f64 {
+    use std::hash::BuildHasher;
+    (std::hash::RandomState::new().hash_one(i) >> 11) as f64 / (1u64 << 53) as f64
 }
 
 /// Extract `count` evenly spaced frames, returned with their timestamps (seconds).
@@ -290,7 +319,7 @@ pub fn extract_frames_with(input: &Path, opts: &ThumbnailOptions, progress: &dyn
     media()?;
     let dur = info.duration_secs.max(0.0);
     let mut frames = Vec::with_capacity(count as usize);
-    let mut times: Vec<f64> = (0..count).map(|i| dur * (i as f64 + 0.5) / count as f64).collect();
+    let mut times = moments(count, dur, |i| if opts.random { chance(i) } else { 0.5 });
     if dur > 0.0 {
         // Only used when there is nothing else: the pictures can end long before the sound.
         times.push(0.0);
@@ -344,25 +373,44 @@ fn picture(out: &[u8]) -> Option<RgbaImage> {
     RgbaImage::from_raw(w, h, px.to_vec())
 }
 
-/// Arrange frames into a grid.
-pub fn contact_sheet(frames: &[(f64, RgbaImage)], columns: u32, padding: u32, background: [u8; 4]) -> RgbaImage {
+/// Arrange frames into a grid. An error when the sheet would be larger than a picture can be.
+pub fn contact_sheet(frames: &[(f64, RgbaImage)], look: &SheetLook) -> Result<RgbaImage> {
+    let background = Rgba(look.background);
     if frames.is_empty() {
-        return RgbaImage::from_pixel(1, 1, Rgba(background));
+        return Ok(RgbaImage::from_pixel(1, 1, background));
     }
-    let cols = columns.clamp(1, frames.len() as u32);
+    let cols = look.columns.clamp(1, frames.len() as u32);
     let rows = (frames.len() as u32).div_ceil(cols);
     let cw = frames.iter().map(|f| f.1.width()).max().unwrap_or(1);
     let ch = frames.iter().map(|f| f.1.height()).max().unwrap_or(1);
-    let w = cols * cw + (cols + 1) * padding;
-    let h = rows * ch + (rows + 1) * padding;
-    let mut sheet = RgbaImage::from_pixel(w, h, Rgba(background));
+    let (pad, gap) = (look.padding, look.spacing);
+    let top = pad + look.header.as_ref().map_or(0, |h| h.height() + pad.max(4));
+    let side = |n: u32, one: u32, more: u32| n as u64 * one as u64 + (n as u64 - 1) * gap as u64 + more as u64;
+    let (w, h) = (side(cols, cw, 2 * pad), side(rows, ch, top + pad));
+    if w > 32_768 || h > 32_768 || w * h > 1 << 29 {
+        bail!("the sheet would be too large: {w}×{h}; use fewer or smaller pictures");
+    }
+    let mut sheet = RgbaImage::from_pixel(w as u32, h as u32, background);
+    if let Some(head) = &look.header {
+        let fits = imageops::crop_imm(head, 0, 0, head.width().min(w as u32 - pad.min(w as u32)), head.height()).to_image();
+        imageops::overlay(&mut sheet, &fits, pad as i64, pad as i64);
+    }
     for (i, (_, img)) in frames.iter().enumerate() {
         let (c, r) = (i as u32 % cols, i as u32 / cols);
-        let x = padding + c * (cw + padding) + (cw - img.width()) / 2;
-        let y = padding + r * (ch + padding) + (ch - img.height()) / 2;
-        imageops::overlay(&mut sheet, img, x as i64, y as i64);
+        let x = (pad + c * (cw + gap) + (cw - img.width()) / 2) as i64;
+        let y = (top + r * (ch + gap) + (ch - img.height()) / 2) as i64;
+        if look.shadow {
+            imageops::overlay(&mut sheet, &RgbaImage::from_pixel(img.width(), img.height(), Rgba([0, 0, 0, 110])), x + 3, y + 3);
+        }
+        imageops::overlay(&mut sheet, img, x, y);
+        if look.border {
+            let (x, y) = (x as u32, y as u32);
+            for (px, py, _) in img.enumerate_pixels().filter(|(px, py, _)| *px == 0 || *py == 0 || *px + 1 == img.width() || *py + 1 == img.height()) {
+                sheet.put_pixel(x + px, y + py, Rgba([0, 0, 0, 255]));
+            }
+        }
     }
-    sheet
+    Ok(sheet)
 }
 
 /// Format seconds as `H:MM:SS` / `M:SS`.
@@ -399,6 +447,24 @@ mod tests {
     }
 
     #[test]
+    fn a_sheet_is_laid_out() {
+        let red = Rgba([255, 0, 0, 255]);
+        let frames = vec![(0.0, RgbaImage::from_pixel(20, 10, red)); 3];
+        let look = SheetLook { columns: 2, padding: 5, spacing: 3, background: [255; 4], ..Default::default() };
+        let s = contact_sheet(&frames, &look).unwrap();
+        assert_eq!(s.dimensions(), (53, 33));
+        assert_eq!((s.get_pixel(5, 5), s.get_pixel(26, 5), s.get_pixel(28, 5)), (&red, &Rgba([255; 4]), &red));
+        let s = contact_sheet(&frames, &SheetLook { header: Some(RgbaImage::from_pixel(200, 12, Rgba([0, 0, 255, 255]))), shadow: true, border: true, ..look.clone() }).unwrap();
+        assert_eq!(s.dimensions(), (53, 50));
+        assert_eq!(s.get_pixel(6, 6).0, [0, 0, 255, 255]);
+        assert_eq!((s.get_pixel(5, 22).0, s.get_pixel(6, 23)), ([0, 0, 0, 255], &red));
+        assert!(contact_sheet(&vec![(0.0, RgbaImage::new(4000, 10)); 10], &SheetLook { columns: 10, ..look }).is_err());
+        let t = moments(4, 8.0, |i| if i == 0 { 0.0 } else { 0.5 });
+        assert_eq!(t, [0.0, 3.0, 5.0, 7.0]);
+        assert!((0..50).all(|i| (0.0..1.0).contains(&chance(i))));
+    }
+
+    #[test]
     fn args_are_safe() {
         let o = ConvertOptions { preset: ConvertPreset::Gif, fps: Some(10), width: Some(320), start_secs: Some(1.5), end_secs: Some(1.0), ..Default::default() };
         let a: Vec<String> = build_convert_args(Path::new("/x/-y.mp4"), Path::new("/o.gif"), &o).iter().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -431,7 +497,7 @@ mod tests {
         assert_eq!(*last.lock().unwrap(), 1.0);
         assert_eq!(frames.len(), 4);
         assert_eq!(frames[0].1.width(), 100);
-        let sheet = contact_sheet(&frames, 2, 4, [0, 0, 0, 255]);
+        let sheet = contact_sheet(&frames, &SheetLook { columns: 2, padding: 4, spacing: 4, background: [0, 0, 0, 255], ..Default::default() }).unwrap();
         assert_eq!(sheet.width(), 2 * 100 + 3 * 4);
 
         cancel.store(true, std::sync::atomic::Ordering::Relaxed);

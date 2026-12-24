@@ -14,6 +14,123 @@ About page and, when there is an update, in the update window.
 - Uploads never replace a file of the same name. Captare shows which names are taken and lets you
   change them one by one, or give all files of the upload one new name. Where nobody can be
   asked, such as on the command line, the new file gets a number
+- Drag captures from Home or History into other programs, drop files, text or links anywhere on
+  the main window to upload them, and press Ctrl+V on Home to upload what you copied (Captare asks
+  first)
+- Recordings: choose which output and which microphone are recorded, and how loud
+- Recordings: show your webcam in a small window while recording, round or rectangular, in any
+  corner. Off by default
+- Block the Webcam, in Settings > Uploads & Privacy: Captare then never opens a webcam, nor looks
+  for one
+- Record Audio Only saves what you hear or say as an M4A file
+- A Restart button on the recording bar starts the same recording again
+- Follow a Moving Window (Windows): a recorded window stays in the video when you move it
+- Capture an ellipse, or a window picked by part of its title
+- Region selection snaps to panels inside windows, or to every button and field (Windows). Hold
+  Ctrl while drawing to move the selection
+- Region selection on only the monitor with the mouse, and a choice of what the right, middle
+  and side mouse buttons do in it
+- Scrolling Capture can scroll with the scroll bar, the arrow key or Page Down where the mouse
+  wheel does nothing
+- Transparent Windows (Windows): a captured window keeps its see-through parts, round corners
+  and shadow
+- A welcome window on the very first start: language, theme and starting with the desktop
+- Portable copy: Captare in a folder that holds its settings, history and captures, for a USB
+  stick. Made in Settings > General. `--data-dir FOLDER` starts a second Captare that keeps
+  everything in that folder
+- Task Settings: another file name for window captures; a random effect preset, effects only on
+  captures of an area, or the effects window first; what a thumbnail's name gets added, and no
+  thumbnails of small pictures
+- Uploads: the file behind a copied link, the type of uploaded text and what to put around it, an
+  emptied clipboard when an upload starts, and an After Upload window that closes by itself
+- Settings: how many recent items the tray menu has and in which order, ignoring a shortcut that
+  repeats, and a main window that stays on top (Windows). Toggle Light/Dark Theme can be a hotkey
+- Command line: `captare https://…` uploads the file behind a link, and `captare TOOL FILE` opens
+  a tool with a file, such as `captare image-resizer photo.png`
+- Network Monitor in Tools: how fast the internet answers as a graph, and a log of when it was
+  gone. It checks only while its window is open
+- Hotkeys to take the border off the window in front, to keep it above the others, and to open
+  the tray menu at the mouse
+- Mouse Highlighter, Borderless Window and Keep Above Others now work on Windows. The highlighter
+  can run while recording only
+- By File Type, in Task Settings > Uploads: send some file types to another destination
+- Remote Storage Browser: make folders and rename. A Browse button in the destination settings
+  chooses the folder uploads go to. Nothing on the server is ever replaced
+- Imgur uploads to an account can go into an album
+- MEGA as a destination. Files are encrypted on your computer before they are sent
+- Import ShareX's effect presets (`.sxie`) with their pictures, and turn single effects of a
+  preset off without losing their settings
+- More codes for file names: `%ra{10}` for ten random characters, `%i{4}` for a counter with
+  zeros in front, random words, animals and emoji, a line of a text file, and counters in other
+  number systems
+- The text recognition window shows the picture with a box around every line. Pick lines there, and
+  search for the text or translate it in your browser
+- Editor: the canvas grows when you draw past its edge (Options turns it off), a crop can be
+  adjusted before it is applied, four arrow styles, recent images, and your own tool shortcuts
+- Pins: size, opacity, corner of the screen, border and shadow, in Task Settings > Pin to Screen
+- Image Beautifier: your own picture or nothing as the background, fixed proportions such as 16:9,
+  inner padding, and evening out uneven edges. It remembers your settings
+- Video Converter: quality, width and frame rate
+- Color Picker: type a color in any format, and pick from the recent ones
+- Browser Extension, in Settings > General: "Upload with Captare" in the right-click menu of
+  Chrome, Edge, Brave, Firefox and others, for pictures, videos, links and selected text. Off by
+  default
+- Custom uploaders are made and changed in a form. The JSON is still there, one click away
+- 157 more image effects, with their options: frames and borders, film and print looks, glitches,
+  mosaics, warps, 3D turns, weather, neon, pencil and ink, Remove Background and more. ShareX
+  presets that use them can be imported
+- History notes the program and window title of each capture (Settings, History, can be turned
+  off): search and filter by them, and see which programs you capture most
+- Import a folder of pictures and videos into History; the files stay where they are
+- Edit an entry's type, destination and links by hand
+- More statistics: the last 12 months as a calendar, hours, weekdays and days in a row, also as a
+  picture to share
+- Stop one upload and let the others go on (in the sidebar)
+- History can hide entries whose file is missing, and remember the last search
+- Watch folders can have the settings of a hotkey each (destination, tasks, names) and list which
+  files count
+- Pictures uploaded as files, from a watch folder or the clipboard can go through the after-capture
+  tasks first (Task Settings, Uploads)
+- If the File Exists: keep both, ask, replace (the old file goes to the Recycle Bin) or don't save
+- Your own sounds for captures, finished tasks, actions and errors, each with its own switch
+- Choose the buttons of notifications, and Delete File as a button or click
+- Measure finds the edges of what is under the mouse: point at a button or a gap and its size shows
+- Hash Checker can compare two files
+- Tools have more options, and keep them: alignment, spacing, rows and background in Image
+  Combiner; depth, hidden files, sizes, full path and your own style sheet in Directory Indexer;
+  height, format and folder in Image Thumbnailer; separate pictures, random moments, file
+  details, spacing, shadow and border in Video Thumbnailer; compression, transparency, background
+  and file names in Image Converter; cropping, scale, quality and repeats in the GIF tools; an
+  output folder in Image Splitter
+- Home: a click can open the file, its folder, its link or the editor; names can be above the pictures or hidden; pictures dropped on another one open the Image Combiner
+- History menus: Show Upload Error, Show Response, and Open and Copy for a saved thumbnail
+- Running uploads show their speed, how long they have run and how long they still take
+- Uploads: name files by the file name pattern; share copied links; upload a list of a copied folder path
+- File names in another time zone, and `%t{40}` for the first 40 characters of the window title
+- Administrators can turn off uploads or updates for everyone on a computer (`DisableUploads`, `DisableUpdates`)
+
+### Improved
+
+- A new README with moving pictures of the main features, and docs for the portable copy, `--data-dir`
+  and the administrator settings
+- Discarding or restarting a recording asks on the bar first. Task Settings > Screen Recording
+  turns the question off
+- Captures of an HDR monitor keep their colors instead of coming out washed out (Windows)
+- Big files go to S3 in parts, so files over 5 GB work and a lost connection repeats one part
+  only
+
+### Fixed
+
+- Chinese names show all their characters on Windows, also when Captare is in another language
+- After an update Captare's window opens in front of the others, also when you kept working
+  while it was installed. It opened behind them. Only a full-screen program stays in front
+- Videos start playing at once in the previews. They showed a picture from their middle, jumped
+  to the first one, and stood still for a moment while the sound was started
+- The sound of recordings on Windows is in step with the picture. It came late by the time the
+  recorder took to start, often half a second or more, and later still after each pause. Sound
+  switched on during a recording came a little early
+- A recording that gives no picture within a few seconds of starting tries the next way of
+  recording on Windows, instead of ending
 
 ## 0.1.33 - 2026-12-23
 

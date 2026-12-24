@@ -43,6 +43,8 @@ pub enum TaskPage {
     Actions,
     /// Only in the window of the defaults: folders are watched whatever hotkey is used.
     WatchFolders,
+    /// Only in the window of the defaults: a pin has no hotkey's settings.
+    Pin,
 }
 
 impl TaskPage {
@@ -53,7 +55,7 @@ impl TaskPage {
         [
             (n_("Task"), &[Task, AfterCapture, AfterUpload, Destinations, Actions]),
             (n_("General"), &[Files, Notifications]),
-            (n_("Image"), &[Image, Effects]),
+            (n_("Image"), &[Image, Effects, Pin]),
             (n_("Capture"), &[Capture, Region, Recording, Scrolling, Ocr]),
             (n_("Upload"), &[Upload, WatchFolders]),
         ]
@@ -77,6 +79,7 @@ impl TaskPage {
             TaskPage::Upload => tr("Uploads"),
             TaskPage::Actions => tr("Actions"),
             TaskPage::WatchFolders => tr("Watch Folders"),
+            TaskPage::Pin => tr("Pin to Screen"),
         }
     }
 
@@ -98,6 +101,7 @@ impl TaskPage {
             TaskPage::Upload => "upload",
             TaskPage::Actions => "workflow",
             TaskPage::WatchFolders => "folder",
+            TaskPage::Pin => "pin",
         }
     }
 
@@ -105,7 +109,7 @@ impl TaskPage {
     fn group(self) -> Option<TaskGroup> {
         use TaskGroup as G;
         Some(match self {
-            TaskPage::Task | TaskPage::WatchFolders => return None,
+            TaskPage::Task | TaskPage::WatchFolders | TaskPage::Pin => return None,
             TaskPage::AfterCapture => G::AfterCapture,
             TaskPage::AfterUpload => G::AfterUpload,
             TaskPage::Destinations => G::Destinations,
@@ -127,7 +131,7 @@ impl TaskPage {
     fn shown(self, hotkey: bool) -> bool {
         match self {
             TaskPage::Task => hotkey,
-            TaskPage::WatchFolders => !hotkey,
+            TaskPage::WatchFolders | TaskPage::Pin => !hotkey,
             _ => true,
         }
     }
@@ -146,14 +150,17 @@ impl TaskPage {
                 .map(|a| tr(a.label()))
                 .chain([tr("Link Format"), tr("Notification Text"), tr("Rewrite Links Matching"), tr("Force HTTPS"), tr("Shorten Long Links"), tr("Share URL"), tr("Your Copy Formats")])
                 .collect(),
-            TaskPage::Destinations => vec![tr("Images"), tr("Text"), tr("Files"), tr("URL Shortener"), tr("Fallbacks When an Upload Fails")],
-            TaskPage::Files => vec![tr("Folder"), tr("Second Folder"), tr("Organize Folders"), tr("Subfolder"), tr("File Name"), tr("Next Counter Number")],
-            TaskPage::Notifications => vec![tr("Style"), tr("Position"), tr("Screen"), tr("Shown For"), tr("Fade Out"), tr("Width"), tr("Left Click"), tr("Right Click"), tr("Middle Click"), tr("Sounds")],
+            TaskPage::Destinations => vec![tr("Images"), tr("Text"), tr("Files"), tr("URL Shortener"), tr("By File Type"), tr("Fallbacks When an Upload Fails")],
+            TaskPage::Files => vec![tr("Folder"), tr("Second Folder"), tr("Organize Folders"), tr("Subfolder"), tr("File Name"), tr("If the File Exists"), tr("Next Counter Number")],
+            TaskPage::Notifications => vec![tr("Style"), tr("Position"), tr("Screen"), tr("Shown For"), tr("Fade Out"), tr("Width"), tr("Left Click"), tr("Right Click"), tr("Middle Click"), tr("Buttons"), tr("Sounds"), tr("Finished"), tr("Action"), tr("Error")],
             TaskPage::Image => vec![tr("Format"), tr("PNG Compression"), tr("JPEG Quality"), tr("Use Another Format for Large Images"), tr("Remove Private Metadata"), tr("Thumbnails")],
             TaskPage::Effects => vec![tr("Add Image Effects"), tr("Beautify Image"), tr("Effect Presets")],
-            TaskPage::Capture => vec![tr("Capture Delay"), tr("Show Mouse Cursor"), tr("Window Decorations"), tr("Window Shadow"), tr("Shutter Sound"), tr("Capture Animation"), tr("Resolution"), tr("Enlarge With"), tr("Custom Region"), tr("Auto Capture"), tr("What to Capture"), tr("Time Between Captures"), tr("Stop After"), tr("Wait for Uploads")],
+            TaskPage::Capture => vec![tr("Capture Delay"), tr("Show Mouse Cursor"), tr("Window Decorations"), tr("Window Shadow"), tr("Shutter Sound"), tr("Capture Animation"), tr("Resolution"), tr("Enlarge With"), tr("Custom Region"), tr("Window by Title"), tr("Transparent Windows"), tr("Auto Capture"), tr("What to Capture"), tr("Time Between Captures"), tr("Stop After"), tr("Wait for Uploads")],
             TaskPage::Region => vec![
                 tr("Snap Selection to Windows"),
+                tr("Snap Inside Windows"),
+                tr("Only the Monitor With the Mouse"),
+                tr("Mouse Buttons"),
                 tr("Capture on Mouse Release"),
                 tr("Annotation Toolbar"),
                 tr("Quick Action Toolbar"),
@@ -182,14 +189,23 @@ impl TaskPage {
                 tr("Frame Rate"),
                 tr("System Audio"),
                 tr("Microphone"),
+                tr("Output Device"),
+                tr("Microphone Device"),
+                tr("System Volume"),
+                tr("Microphone Volume"),
+                tr("Follow a Moving Window"),
+                tr("Ask Before Discarding"),
+                tr("Show the Webcam"),
+                tr("Webcam"),
                 tr("Animated Format"),
                 tr("Animated Frame Rate"),
             ],
-            TaskPage::Scrolling => vec![tr("Scroll Automatically"), tr("Start at the Top"), tr("Scroll Amount"), tr("Wait Between Frames"), tr("Use the Real Mouse Wheel"), tr("Most Frames"), tr("Show the Result First")],
+            TaskPage::Scrolling => vec![tr("Scroll Automatically"), tr("Start at the Top"), tr("Scroll Amount"), tr("Wait Between Frames"), tr("Scroll With"), tr("Use the Real Mouse Wheel"), tr("Most Frames"), tr("Show the Result First")],
             TaskPage::Ocr => vec![tr("Recognizer"), tr("Language"), tr("OCR Languages"), tr("Copy Text to Clipboard"), tr("Show Result Window"), tr("Single Line")],
-            TaskPage::Upload => vec![tr("Random File Names"), tr("Shorten Copied Links"), tr("Upload Clipboard Text as File")],
+            TaskPage::Upload => vec![tr("Random File Names"), tr("Shorten Copied Links"), tr("Upload Clipboard Text as File"), tr("After Capture Tasks for Picture Files"), tr("After Capture Tasks for Copied Pictures")],
             TaskPage::Actions => vec![tr("Program"), tr("Arguments"), tr("Add Action")],
-            TaskPage::WatchFolders => vec![tr("Add Folder…"), tr("Include Subfolders"), tr("Move to Screenshots Folder")],
+            TaskPage::WatchFolders => vec![tr("Add Folder…"), tr("Include Subfolders"), tr("Upload With"), tr("Move to Screenshots Folder")],
+            TaskPage::Pin => vec![tr("Size"), tr("Opacity"), tr("Opens In"), tr("Border"), tr("Shadow")],
         }
     }
 
@@ -257,6 +273,20 @@ pub struct TaskWindow {
     search: (u32, String),
     /// The title the window has.
     titled: String,
+    /// The sound devices and webcams, looked for when their list is opened.
+    speakers: Found,
+    cameras: Found,
+}
+
+/// Devices to choose from.
+#[derive(Default, Clone, PartialEq)]
+enum Found {
+    /// Not known yet.
+    #[default]
+    Looking,
+    None(String),
+    /// Whether it is a microphone, ID and name.
+    Some(Vec<(bool, String, String)>),
 }
 
 /// A folder setting (see [`TaskWindow::folder`]).
@@ -359,6 +389,8 @@ fn show(target: Target, page: Option<TaskPage>, search: Option<String>, cx: &mut
                 drafts: HashMap::new(),
                 search: (0, search.unwrap_or_default()),
                 titled,
+                speakers: Found::Looking,
+                cameras: Found::Looking,
             }
         })
     });
@@ -474,10 +506,43 @@ impl TaskWindow {
                     w.menu.close();
                 } else {
                     w.menu.show(which, Anchor::Point(ev.position()));
+                    w.look_for(which, cx);
                     w.focus.focus(window, cx);
                 }
                 cx.notify();
             }))
+    }
+
+    /// Find the devices the list `which` offers.
+    fn look_for(&mut self, which: menus::Pick, cx: &mut Context<Self>) {
+        use captare_capture::record::{SoundSource, sound_devices};
+        let camera = match which {
+            menus::Pick::Camera => true,
+            menus::Pick::Speaker | menus::Pick::Microphone => false,
+            _ => return,
+        };
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_spawn(async move {
+                let list = if camera {
+                    captare_capture::webcam::list().map(|v| v.into_iter().map(|c| (false, c.id, c.name)).collect::<Vec<_>>())
+                } else {
+                    sound_devices().map(|v| v.into_iter().map(|d| (d.source == SoundSource::Microphone, d.id, d.name)).collect())
+                };
+                match list {
+                    Ok(v) => Found::Some(v),
+                    Err(e) => {
+                        log::warn!("no list of {}: {e:#}", if camera { "webcams" } else { "sound devices" });
+                        Found::None(e.to_string())
+                    }
+                }
+            });
+            let found = found.await;
+            let _ = this.update(cx, |w, cx| {
+                *(if camera { &mut w.cameras } else { &mut w.speakers }) = found;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The switch between a hotkey's own settings and the defaults, above a page.

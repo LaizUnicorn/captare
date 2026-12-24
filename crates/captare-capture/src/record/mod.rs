@@ -47,6 +47,78 @@ pub enum SoundSource {
     Microphone,
 }
 
+/// Which devices the sound comes from, and how loud it is recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundOptions {
+    /// The output whose sound is recorded (empty: the default one), by [`SoundDevice::id`].
+    pub system_device: String,
+    /// The same for the microphone.
+    pub microphone_device: String,
+    /// In percent; 100 is as it is.
+    pub system_volume: u32,
+    pub microphone_volume: u32,
+}
+
+impl Default for SoundOptions {
+    fn default() -> Self {
+        SoundOptions { system_device: String::new(), microphone_device: String::new(), system_volume: 100, microphone_volume: 100 }
+    }
+}
+
+impl SoundOptions {
+    /// The device and volume (1 is as it is) of a source.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn of(&self, s: SoundSource) -> (&str, f64) {
+        let (device, volume) = match s {
+            SoundSource::System => (&self.system_device, self.system_volume),
+            SoundSource::Microphone => (&self.microphone_device, self.microphone_volume),
+        };
+        (device, volume.min(400) as f64 / 100.0)
+    }
+}
+
+/// A device sound can be recorded from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundDevice {
+    pub source: SoundSource,
+    pub id: String,
+    pub name: String,
+}
+
+/// The outputs and microphones there are now.
+pub fn sound_devices() -> Result<Vec<SoundDevice>> {
+    #[cfg(windows)]
+    {
+        wasapi::devices()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut c = Command::new(media()?);
+        c.arg("sounds").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let out = run_logged(&mut c)?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).lines().filter_map(device_line).collect())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Ok(Vec::new())
+    }
+}
+
+/// A line of `captare-media sounds`: output or input, ID, name.
+#[cfg(any(target_os = "linux", test))]
+fn device_line(line: &str) -> Option<SoundDevice> {
+    let mut parts = line.splitn(3, '\t');
+    let source = match parts.next()? {
+        "output" => SoundSource::System,
+        "input" => SoundSource::Microphone,
+        _ => return None,
+    };
+    Some(SoundDevice { source, id: parts.next()?.into(), name: parts.next()?.into() })
+}
+
 #[derive(Debug, Clone)]
 pub struct RecordingOptions {
     /// Logical region to record. `None` records the chosen monitor/window whole.
@@ -67,6 +139,15 @@ pub struct RecordingOptions {
     pub microphone: bool,
     /// The sound begins switched off (it can be switched on while recording).
     pub sound_off: bool,
+    /// The devices and volumes of the sound.
+    pub sound: SoundOptions,
+    /// Only the sound is recorded, into an M4A file.
+    pub audio_only: bool,
+    /// With `window`: this one ([`crate::WindowInfo::id`]) rather than the focused one, while
+    /// it is there.
+    pub window_id: Option<String>,
+    /// Windows: with `window`, the video stays on the window when it is moved.
+    pub follow_window: bool,
     /// Stop automatically after this many seconds (0 = unlimited).
     pub max_duration_secs: u32,
     /// How the pictures are enlarged (the screen's own pixels by default).
@@ -113,6 +194,10 @@ impl Default for RecordingOptions {
             system_audio: false,
             microphone: false,
             sound_off: false,
+            sound: SoundOptions::default(),
+            audio_only: false,
+            window_id: None,
+            follow_window: false,
             max_duration_secs: 0,
             upscale: Upscale::default(),
             output: PathBuf::from("recording.mp4"),
@@ -131,7 +216,7 @@ impl RecordingOptions {
     /// Whether the recording begins with sound.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn sound_on(&self) -> bool {
-        !self.sound_off && (self.system_audio || self.microphone)
+        !self.sound_off && (self.system_audio || self.microphone) || self.audio_only
     }
 }
 
@@ -149,7 +234,8 @@ pub(crate) fn is_animated_image(f: VideoFormat) -> bool {
 }
 
 /// Starts the recorder again into the given file (to resume after a pause).
-pub(crate) type Respawn = Box<dyn FnMut(&Path) -> Result<Child> + Send>;
+/// Starts another run; gives it with the time of its first picture.
+pub(crate) type Respawn = Box<dyn FnMut(&Path) -> Result<(Child, Instant)> + Send>;
 
 /// A running recording.
 pub struct Recorder {
@@ -238,6 +324,9 @@ impl Prepared {
 pub fn prepare(opts: &RecordingOptions) -> Result<Prepared> {
     #[cfg(target_os = "linux")]
     {
+        if opts.audio_only {
+            return Ok(Prepared::none());
+        }
         Ok(Prepared { cast: linux::prepare(opts)? })
     }
     #[cfg(not(target_os = "linux"))]
@@ -253,10 +342,28 @@ impl Recorder {
     }
 
     /// [`Recorder::start`] with what [`prepare`] got from the desktop.
-    pub fn start_prepared(opts: RecordingOptions, prepared: Prepared) -> Result<Recorder> {
+    pub fn start_prepared(mut opts: RecordingOptions, prepared: Prepared) -> Result<Recorder> {
+        if opts.audio_only {
+            // The pictures are black, small and thrown away: only their number counts, which
+            // keeps the sound in step across pauses.
+            opts = RecordingOptions { region: None, monitor: None, window: false, format: VideoFormat::Mp4, encoder: VideoEncoder::Software, codec: VideoCodec::H264, fps: 10, quality: 51, upscale: Upscale::default(), sound_off: false, ..opts };
+            let (system, microphone) = opts.sources();
+            let wanted = system as usize + microphone as usize;
+            let rec = Recorder::run(opts, prepared)?;
+            if rec.missing_sound.len() == wanted {
+                rec.abort();
+                bail!("no sound device works, so there is nothing to record");
+            }
+            return Ok(rec);
+        }
+        Recorder::run(opts, prepared)
+    }
+
+    fn run(opts: RecordingOptions, prepared: Prepared) -> Result<Recorder> {
         log::debug!(
             "starting a recording: {}, {:?} ({:?}, encoder {:?}), {} fps, quality {}, cursor: {}, system sound: {}, microphone: {}, at most {} s (0: no limit), to {}",
             match (&opts.region, &opts.monitor) {
+                _ if opts.audio_only => "only the sound".into(),
                 (Some(r), _) => format!("area {}", crate::util::rect_text(r)),
                 (None, _) if opts.window => "a window".into(),
                 (None, Some(m)) => format!("monitor {m}"),
@@ -402,15 +509,21 @@ impl Recorder {
         if self.respawn.is_none() {
             bail!("pausing is not supported here");
         }
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(windows)]
         if let Some(a) = &mut self.audio {
-            a.set_paused(true);
+            a.pause();
         }
         self.paused_at = Some(Instant::now());
         self.request_stop();
         if let Some(mut c) = self.procs.pop() {
             let ended = wait_writer(&mut c);
             self.note_end(ended);
+        }
+        #[cfg(windows)]
+        if let Some(a) = &mut self.audio {
+            // The sound of this part is made as long as its pictures.
+            let pictures = self.messages.as_deref().and_then(pictures_recorded);
+            a.part_recorded(pictures.map(|n| Duration::from_secs_f64(n as f64 / self.opts.fps as f64)));
         }
         log::info!("recording paused after {:.1} s", self.elapsed().as_secs_f64());
         Ok(())
@@ -438,24 +551,21 @@ impl Recorder {
         let first = self.segments.first().cloned().ok_or_else(|| anyhow!("no recording to resume"))?;
         let ext = first.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
         let seg = crate::util::runtime_dir()?.join(format!("rec-{}-seg{}.{ext}", self.id, self.segments.len() + 1));
-        let mut child = respawn(&seg)?;
-        // The sound resumes with the video.
-        #[cfg(any(windows, target_os = "linux"))]
-        if let Some(a) = &mut self.audio {
-            a.set_paused(false);
-        }
-        std::thread::sleep(Duration::from_millis(300));
-        if !matches!(child.try_wait(), Ok(None)) {
-            #[cfg(any(windows, target_os = "linux"))]
-            if let Some(a) = &mut self.audio {
-                a.set_paused(true);
+        let (child, since) = match respawn(&seg) {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = std::fs::remove_file(&seg);
+                return Err(e);
             }
-            let _ = std::fs::remove_file(&seg);
-            bail!("the recorder exited immediately");
+        };
+        // The sound resumes with the first picture.
+        #[cfg(windows)]
+        if let Some(a) = &mut self.audio {
+            a.resume(since);
         }
         self.procs.push(child);
         self.segments.push(seg);
-        self.paused_total += at.elapsed();
+        self.paused_total += since.saturating_duration_since(at);
         self.paused_at = None;
         log::info!("recording resumed after a pause of {:.1} s (part {})", at.elapsed().as_secs_f64(), self.segments.len());
         Ok(())
@@ -584,7 +694,7 @@ impl Recorder {
         let mut separate_sound = Vec::new();
         #[cfg(any(windows, target_os = "linux"))]
         if let Some(a) = self.audio.take() {
-            separate_sound = a.finish(&self.opts.output, self.opts.format)?;
+            separate_sound = a.finish(&self.opts.output, self.opts.format, self.opts.audio_only)?;
         }
         log::info!(
             "recording saved to {}: {} bytes, {recorded:.1} s (finished in {} ms)",
@@ -648,6 +758,13 @@ impl Drop for Recorder {
     }
 }
 
+/// The number of pictures the helper wrote, from its `messages` (its last line says it).
+#[cfg(windows)]
+fn pictures_recorded(messages: &Path) -> Option<u64> {
+    let text = std::fs::read_to_string(messages).ok()?;
+    text.lines().rev().find_map(|l| l.trim().strip_prefix("captare-media: ")?.strip_suffix(" pictures recorded")?.parse().ok())
+}
+
 /// Captare's media helper, which records, encodes and muxes.
 pub(crate) fn media() -> Result<PathBuf> {
     captare_core::programs::media().map_err(|e| anyhow!(e))
@@ -690,7 +807,7 @@ fn join_segments(parts: &[PathBuf], into: &Path, dir: &Path, id: &str) -> Result
 }
 
 /// Run a helper to its end, with the command line, time and result in the log.
-fn run_logged(c: &mut Command) -> Result<std::process::Output> {
+pub(crate) fn run_logged(c: &mut Command) -> Result<std::process::Output> {
     log::debug!("running {}", crate::util::command_text(c));
     let t = Instant::now();
     let out = c.output().with_context(|| format!("running {}", c.get_program().to_string_lossy()))?;
@@ -779,6 +896,16 @@ pub(crate) fn end_with_us(child: &Child) {
     }
 }
 
+/// Start a helper that ends with Captare too.
+pub(crate) fn end_child_with_us(mut c: Command) -> std::io::Result<Child> {
+    #[cfg(target_os = "linux")]
+    end_with_us(&mut c);
+    let child = c.spawn()?;
+    #[cfg(windows)]
+    end_with_us(&child);
+    Ok(child)
+}
+
 /// Let recorder processes still finishing their files go on after Captare quits (quitting
 /// gave up waiting for them). Only Windows ends them with Captare in a way that can be
 /// lifted; on Linux the recorder gets SIGTERM and still finishes its file.
@@ -856,6 +983,16 @@ mod tests {
         c.args(["-loglevel", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p"]).arg(path_arg(path));
         no_window(&mut c);
         c.status().ok()?.success().then_some(())
+    }
+
+    #[test]
+    fn sound_devices_and_volumes() {
+        let d = device_line("input\talsa_input.usb\tUSB\tMic").unwrap();
+        assert_eq!((d.source, d.id.as_str(), d.name.as_str()), (SoundSource::Microphone, "alsa_input.usb", "USB\tMic"));
+        assert_eq!(device_line("output\tx.monitor\tSpeakers").unwrap().source, SoundSource::System);
+        assert!(device_line("else\tx\ty").is_none() && device_line("input\tx").is_none());
+        let s = SoundOptions { microphone_device: "m".into(), microphone_volume: 9000, ..Default::default() };
+        assert_eq!((s.of(SoundSource::System), s.of(SoundSource::Microphone)), (("", 1.0), ("m", 4.0)));
     }
 
     #[test]

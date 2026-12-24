@@ -14,6 +14,7 @@ pub mod integrity;
 pub mod logs;
 pub mod naming;
 pub mod paths;
+pub mod policy;
 pub mod programs;
 pub mod result_format;
 pub mod search;

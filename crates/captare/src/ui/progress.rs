@@ -1,7 +1,7 @@
 //! Global progress of uploads and saves: the bar in the main window's sidebar (uploads),
 //! and a notification for what is expected to take a while.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,8 @@ struct Running {
     notify: Option<NotificationSettings>,
     /// It is in the notification.
     told: bool,
+    /// Set to stop this upload alone.
+    stop: Arc<AtomicBool>,
 }
 
 /// Each upload has its own entry: several running at once ("Simultaneous uploads") don't
@@ -281,7 +283,7 @@ fn left_text(left: Duration) -> Option<String> {
 fn add(host: Option<&str>, what: &str, notify: Option<NotificationSettings>) -> UploadId {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut r) = RUNNING.lock() {
-        r.push(Running { id, host: host.map(str::to_string), what: what.to_string(), done: 0, total: 0, begun: Instant::now(), notify, told: false });
+        r.push(Running { id, host: host.map(str::to_string), what: what.to_string(), done: 0, total: 0, begun: Instant::now(), notify, told: false, stop: Arc::default() });
     }
     UploadId(id)
 }
@@ -296,6 +298,56 @@ pub fn report(id: UploadId, done: u64, total: u64) {
         }
         (u.done, u.total) = (done, total);
     }
+}
+
+/// What stops this upload, looked at by the thread that sends it.
+pub fn stop_flag(id: UploadId) -> Arc<AtomicBool> {
+    RUNNING.lock().ok().and_then(|r| r.iter().find(|u| u.id == id.0).map(|u| u.stop.clone())).unwrap_or_default()
+}
+
+/// Stop one upload; the others go on.
+pub fn stop(id: UploadId) {
+    log::info!("stopping one upload");
+    stop_flag(id).store(true, Ordering::SeqCst);
+}
+
+/// One running upload, for the sidebar.
+pub struct Row {
+    pub id: UploadId,
+    pub what: String,
+    /// `None`: not known yet.
+    pub percent: Option<u8>,
+    /// Its speed, how long it has run and how long it still takes, as far as known.
+    pub times: String,
+    /// Told to stop, but not over yet.
+    pub stopping: bool,
+}
+
+/// "2.1 MB/s · 0:12 · About 20 s left"; nothing for the first moment.
+fn times(u: &Running, now: Instant) -> String {
+    let ran = now - u.begun;
+    if ran < FIRST_LOOK {
+        return String::new();
+    }
+    let mut out = Vec::new();
+    if u.done > 0 && u.done < u.total {
+        out.push(trf!("{size}/s", size = human_size((u.done as f64 / ran.as_secs_f64()) as u64)));
+    }
+    out.push(format!("{}:{:02}", ran.as_secs() / 60, ran.as_secs() % 60));
+    if u.total > 0 && u.done >= u.total {
+        out.push(tr("Waiting for the server").to_string());
+    }
+    out.extend(time_left(ran, u.done, u.total).and_then(left_text));
+    out.join(" · ")
+}
+
+pub fn uploads() -> Vec<Row> {
+    let r = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    r.iter()
+        .filter(|u| u.host.is_some())
+        .map(|u| Row { id: UploadId(u.id), what: u.what.clone(), times: times(u, now), percent: (u.total > 0).then(|| (u.done.min(u.total) as f64 / u.total as f64 * 100.0) as u8), stopping: u.stop.load(Ordering::SeqCst) })
+        .collect()
 }
 
 pub fn end(id: UploadId, cx: &mut App) {
@@ -384,6 +436,7 @@ mod tests {
             begun: now - Duration::from_secs(ran),
             notify: None,
             told: true,
+            stop: Arc::default(),
         };
         let mb = 1024 * 1024;
         let t = telling(&[u(Some("Imgur"), "a.mp4", 10 * mb, 40 * mb, 10)], now).unwrap();
@@ -408,7 +461,7 @@ mod tests {
     fn the_taskbar_shows_uploads_that_take_a_while() {
         let now = Instant::now();
         let long = now.checked_sub(Duration::from_secs(5)).unwrap_or(now);
-        let run = |host: Option<&str>, done, total, begun| Running { id: 1, host: host.map(Into::into), what: String::new(), done, total, begun, notify: None, told: false };
+        let run = |host: Option<&str>, done, total, begun| Running { id: 1, host: host.map(Into::into), what: String::new(), done, total, begun, notify: None, told: false, stop: Arc::default() };
         assert_eq!(mark(&[], now), Progress::None);
         assert_eq!(mark(&[run(Some("a"), 5, 10, now)], now), Progress::None, "over in a moment");
         assert_eq!(mark(&[run(None, 5, 10, long)], now), Progress::None, "a save");

@@ -2,6 +2,7 @@
 //! a local directory served by your own web server.
 
 use std::io::Read as _;
+use std::sync::atomic::AtomicBool;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
@@ -10,9 +11,9 @@ use captare_core::naming::{self, NameContext};
 use ureq::http::Method;
 
 use super::{base, failed, json_str, need};
-use crate::http::{pct, snippet, Request};
+use crate::http::{pct, snippet, Body, Monitor, Request, Response};
 use crate::sigv4::{self, Credentials};
-use crate::transfer::PartFile;
+use crate::transfer::{pause, PartFile};
 use crate::FieldKind::*;
 use crate::{has_fields, DataKind, SettingField, UploadContext, UploadData, UploadResult, Uploader};
 
@@ -40,6 +41,106 @@ pub(crate) fn encode_key(key: &str) -> String {
 // ------------------------------------------------------------------------------ S3
 
 pub struct S3;
+
+/// From this size on a file goes up in parts (a single request may have 5 GB at most).
+const S3_IN_PARTS_FROM: u64 = 64 << 20;
+
+/// 16 MB, or more so that a file has at most 10,000 parts.
+fn s3_part_size(size: u64) -> u64 {
+    (16u64 << 20).max(size.div_ceil(9_000).next_multiple_of(1 << 20))
+}
+
+/// Where an object goes, and what every request about it is signed with.
+struct S3Object<'a> {
+    creds: Credentials<'a>,
+    url: &'a str,
+    uri: &'a str,
+    host: String,
+}
+
+impl S3Object<'_> {
+    /// A signed request; `headers` are signed too.
+    fn request(&self, method: Method, query: &[(&str, &str)], headers: &[(&str, &str)], body: Vec<u8>) -> Request {
+        let now = chrono::Utc::now();
+        let (date, payload) = (now.format("%Y%m%dT%H%M%SZ").to_string(), sigv4::sha256_hex(&body));
+        let mut signed = vec![("host", self.host.as_str()), ("x-amz-content-sha256", &payload), ("x-amz-date", &date)];
+        signed.extend(headers);
+        let auth = sigv4::authorization(&self.creds, method.as_str(), self.uri, query, &signed, &payload, now);
+        let q = query.iter().map(|(k, v)| format!("{}={}", sigv4::uri_encode(k, false), sigv4::uri_encode(v, false))).collect::<Vec<_>>().join("&");
+        let req = Request::new(method, format!("{}?{q}", self.url)).header("Authorization", auth).body(Body::Bytes(body));
+        signed.iter().filter(|(k, _)| *k != "host").fold(req, |r, (k, v)| r.header(*k, *v))
+    }
+
+    /// Upload `data` in parts of `size` bytes. What was sent is given up when it fails, so
+    /// nothing is left behind that costs money.
+    fn in_parts(&self, ctx: &UploadContext, headers: &[(&str, &str)], data: &UploadData, size: u64) -> Result<Response> {
+        let r = ctx.send(self.request(Method::POST, &[("uploads", "")], headers, Vec::new()))?;
+        if !r.is_success() {
+            return Err(s3_error(&r));
+        }
+        let id = crate::syntax::xml_path(&r.body, "//UploadId").ok().filter(|i| !i.is_empty()).ok_or_else(|| anyhow!("S3: no upload was started: {}", snippet(&r.body)))?;
+        self.send_parts(ctx, &id, data, size).inspect_err(|e| {
+            // Not through `ctx`: after Cancel it sends nothing.
+            let quiet = AtomicBool::new(false);
+            let gone = ctx.http().and_then(|h| h.send(self.request(Method::DELETE, &[("uploadId", &id)], &[], Vec::new()), &Monitor { progress: &|_, _| {}, cancel: &quiet }));
+            match gone {
+                Ok(r) if r.is_success() || r.status == 404 => log::debug!("s3: the unfinished upload was removed after: {e:#}"),
+                Ok(r) => log::warn!("s3: the unfinished upload stays on the server (HTTP {})", r.status),
+                Err(d) => log::warn!("s3: the unfinished upload stays on the server: {d:#}"),
+            }
+        })
+    }
+
+    fn send_parts(&self, ctx: &UploadContext, id: &str, data: &UploadData, size: u64) -> Result<Response> {
+        let total = data.len().unwrap_or(0);
+        let stamp = data.stamp()?;
+        log::debug!("s3: sending {total} bytes in {} parts", total.div_ceil(size));
+        let (mut off, mut number, mut list) = (0, 1u32, String::new());
+        while off < total {
+            let len = size.min(total - off);
+            let mut tries = 0;
+            let tag = loop {
+                ctx.check_cancel()?;
+                let part = data.range(off, len)?;
+                // Changed since the first part: the parts would not belong together.
+                data.unchanged_since(stamp)?;
+                let progress = |sent: u64, _: u64| (ctx.progress)(off + sent.min(len), total);
+                let r = ctx.http()?.send(self.request(Method::PUT, &[("partNumber", &number.to_string()), ("uploadId", id)], &[], part), &Monitor { progress: &progress, cancel: ctx.cancel });
+                let e = match r {
+                    Ok(r) if r.is_success() => break r.header("etag").map(str::to_string).ok_or_else(|| anyhow!("S3: the server gave no ETag for part {number}"))?,
+                    Ok(r) => s3_error(&r),
+                    Err(e) => e,
+                };
+                if tries >= ctx.settings.retries || !crate::is_retryable(&e) {
+                    return Err(e);
+                }
+                tries += 1;
+                log::warn!("s3: part {number} failed, trying again ({tries}/{}): {e:#}", ctx.settings.retries);
+                pause(tries, ctx.cancel)?;
+            };
+            let tag = tag.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+            list.push_str(&format!("<Part><PartNumber>{number}</PartNumber><ETag>{tag}</ETag></Part>"));
+            off += len;
+            number += 1;
+            (ctx.progress)(off, total);
+        }
+        let body = format!("<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">{list}</CompleteMultipartUpload>");
+        let r = ctx.send(self.request(Method::POST, &[("uploadId", id)], &[], body.into_bytes()))?;
+        // It can fail after all with "200 OK".
+        if !r.is_success() || r.body.contains("<Error>") {
+            return Err(s3_error(&r));
+        }
+        Ok(r)
+    }
+}
+
+fn s3_error(resp: &Response) -> anyhow::Error {
+    let code = crate::syntax::xml_path(&resp.body, "//Message").unwrap_or_else(|_| snippet(&resp.body));
+    // Answered with 400 (or 200, at the end of an upload in parts), but only for now: too
+    // slow, or damaged on the way.
+    let again = resp.is_success() || resp.status == 400 && ["RequestTimeout", "BadDigest", "XAmzContentSHA256Mismatch", "IncompleteBody"].iter().any(|c| resp.body.contains(&format!("<Code>{c}<")));
+    failed(if again { 503 } else { resp.status }, format!("S3 upload failed (HTTP {}): {code}", resp.status))
+}
 
 impl Uploader for S3 {
     fn category(&self) -> crate::Category {
@@ -72,6 +173,9 @@ impl Uploader for S3 {
                 .default("0")
                 .help("Return a time-limited presigned GET link (max 604800 = 7 days) for private buckets."),
             SettingField::new("remove_extension", "Remove Extension from Object Name", Bool).default("false"),
+            SettingField::new("in_parts", "Upload Large Files in Parts", Bool)
+                .default("true")
+                .help("From 64 MB on. A lost connection then costs only one part, and files over 5 GB work. Turn it off for a server that can't do it."),
         ]
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
@@ -110,36 +214,16 @@ impl Uploader for S3 {
             None => parsed.host_str().unwrap_or_default().to_string(),
         };
 
-        let payload = match data {
-            UploadData::File { path, .. } => sigv4::sha256_file(path).context("hashing file")?,
-            UploadData::Bytes { data, .. } => sigv4::sha256_hex(data),
-            UploadData::Text { text, .. } => sigv4::sha256_hex(text.as_bytes()),
-            UploadData::Url(_) => bail!("S3 cannot store URLs"),
-        };
-        let now = chrono::Utc::now();
-        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
         let mime = data.mime().to_string();
-        let mut signed: Vec<(&str, String)> = vec![
-            ("content-type", mime.clone()),
-            ("host", host_header),
-            ("x-amz-content-sha256", payload.clone()),
-            ("x-amz-date", amz_date),
-        ];
+        let mut extra: Vec<(&str, &str)> = vec![("content-type", &mime)];
         if ctx.opt_bool("public_read", false) {
-            signed.push(("x-amz-acl", "public-read".into()));
+            extra.push(("x-amz-acl", "public-read"));
         }
         let sc = ctx.opt("storage_class");
         if !sc.trim().is_empty() {
-            signed.push(("x-amz-storage-class", sc.trim().to_string()));
+            extra.push(("x-amz-storage-class", sc.trim()));
         }
-        let hdrs: Vec<(&str, &str)> = signed.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let creds = Credentials { access_key: access, secret_key: secret, region: &region, service: "s3" };
-        let auth = sigv4::authorization(&creds, "PUT", &uri, &[], &hdrs, &payload, now);
-
-        let mut req = Request::put(url.clone()).header("Authorization", auth).body(data.as_body());
-        for (k, v) in signed.iter().filter(|(k, _)| *k != "host") {
-            req = req.header(*k, v.clone());
-        }
         log::debug!(
             "s3: storing {} in bucket {bucket} at {host} (region {region}, {}, {} access, storage class {})",
             enc,
@@ -147,12 +231,26 @@ impl Uploader for S3 {
             if ctx.opt_bool("public_read", false) { "public" } else { "default" },
             if sc.trim().is_empty() { "default" } else { sc.trim() }
         );
-        let resp = ctx.send(req)?;
+        let size = data.len().unwrap_or(0);
+        let resp = if size >= S3_IN_PARTS_FROM && ctx.opt_bool("in_parts", true) {
+            S3Object { creds: Credentials { ..creds }, url: &url, uri: &uri, host: host_header }.in_parts(ctx, &extra, data, s3_part_size(size))?
+        } else {
+            let payload = match data {
+                UploadData::File { path, .. } => sigv4::sha256_file(path).context("hashing file")?,
+                UploadData::Bytes { data, .. } => sigv4::sha256_hex(data),
+                UploadData::Text { text, .. } => sigv4::sha256_hex(text.as_bytes()),
+                UploadData::Url(_) => bail!("S3 cannot store URLs"),
+            };
+            let now = chrono::Utc::now();
+            let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+            let mut signed = vec![("host", host_header.as_str()), ("x-amz-content-sha256", &payload), ("x-amz-date", &amz_date)];
+            signed.extend(&extra);
+            let auth = sigv4::authorization(&creds, "PUT", &uri, &[], &signed, &payload, now);
+            let req = Request::put(url.clone()).header("Authorization", auth).body(data.as_body());
+            ctx.send(signed.iter().filter(|(k, _)| *k != "host").fold(req, |r, (k, v)| r.header(*k, *v)))?
+        };
         if !resp.is_success() {
-            let code = crate::syntax::xml_path(&resp.body, "//Message").unwrap_or_else(|_| snippet(&resp.body));
-            // Answered with 400, but only for now: too slow, or damaged on the way.
-            let again = resp.status == 400 && ["RequestTimeout", "BadDigest", "XAmzContentSHA256Mismatch", "IncompleteBody"].iter().any(|c| resp.body.contains(&format!("<Code>{c}<")));
-            return Err(failed(if again { 503 } else { resp.status }, format!("S3 upload failed (HTTP {}): {code}", resp.status)));
+            return Err(s3_error(&resp));
         }
         let public = ctx.opt("public_url");
         let expiry: u64 = ctx.opt("signed_url_expiry").trim().parse().unwrap_or(0);
@@ -408,5 +506,65 @@ mod tests {
         assert_eq!(object_key("a/../b/./c", "x y.png"), "a/b/c/x y.png");
         assert_eq!(encode_key("a b/c+d.png"), "a%20b/c%2Bd.png");
         assert_eq!(object_key("", "../../etc/passwd"), "_.._etc_passwd");
+    }
+}
+
+#[cfg(test)]
+mod part_tests {
+    use super::*;
+    use crate::mock::{Env, Reply, serve};
+
+    fn object(base: &str) -> (String, String) {
+        (format!("{base}/pics/big.bin"), base.trim_start_matches("http://").to_string())
+    }
+
+    #[test]
+    fn a_file_has_at_most_ten_thousand_parts() {
+        assert_eq!(s3_part_size(S3_IN_PARTS_FROM), 16 << 20);
+        for size in [200 << 30, 5u64 << 40] {
+            assert!(size.div_ceil(s3_part_size(size)) <= 10_000, "{size}");
+        }
+    }
+
+    #[test]
+    fn a_big_file_goes_up_in_parts() {
+        let (base, rx) = serve(6, {
+            let second = std::sync::atomic::AtomicU32::new(0);
+            move |r| match (r.method.as_str(), r.path.split_once('?').map_or("", |p| p.1)) {
+                ("POST", "uploads=") => Reply::ok("<InitiateMultipartUploadResult><UploadId>a+b/c</UploadId></InitiateMultipartUploadResult>"),
+                ("PUT", q) if q.starts_with("partNumber=2") && second.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => Reply { status: 503, headers: vec![], body: "<Error><Message>Slow Down</Message></Error>".into() },
+                ("PUT", _) => Reply { status: 200, headers: vec![("ETag".into(), "\"t\"".into())], body: String::new() },
+                _ => Reply::ok("<CompleteMultipartUploadResult/>"),
+            }
+        });
+        let env = Env::new();
+        let (url, host) = object(&base);
+        let o = S3Object { creds: Credentials { access_key: "A", secret_key: "S", region: "r", service: "s3" }, url: &url, uri: "/pics/big.bin", host };
+        let data = UploadData::Bytes { data: b"0123456789".to_vec().into(), name: "big.bin".into(), mime: "a/b".into() };
+        o.in_parts(&env.ctx(), &[("content-type", "a/b")], &data, 4).unwrap();
+        let got: Vec<_> = rx.iter().take(6).collect();
+        assert_eq!(got[0].header("content-type"), Some("a/b"));
+        let bodies: Vec<_> = got[1..5].iter().map(|r| String::from_utf8_lossy(&r.body).into_owned()).collect();
+        assert_eq!(bodies, ["0123", "4567", "4567", "89"], "the part that failed is sent again");
+        assert!(got[4].path.ends_with("?partNumber=3&uploadId=a%2Bb%2Fc"), "{}", got[4].path);
+        let end = String::from_utf8_lossy(&got[5].body).into_owned();
+        assert!(end.contains("<Part><PartNumber>3</PartNumber><ETag>&quot;t&quot;</ETag></Part></CompleteMultipartUpload>"), "{end}");
+    }
+
+    #[test]
+    fn an_upload_that_fails_leaves_nothing_behind() {
+        let (base, rx) = serve(3, |r| match r.method.as_str() {
+            "POST" => Reply::ok("<R><UploadId>x</UploadId></R>"),
+            "PUT" => Reply { status: 403, headers: vec![], body: "<Error><Message>Access Denied</Message></Error>".into() },
+            _ => Reply { status: 204, headers: vec![], body: String::new() },
+        });
+        let env = Env::new();
+        let (url, host) = object(&base);
+        let o = S3Object { creds: Credentials { access_key: "A", secret_key: "S", region: "r", service: "s3" }, url: &url, uri: "/pics/big.bin", host };
+        let data = UploadData::Bytes { data: b"0123456789".to_vec().into(), name: "big.bin".into(), mime: "a/b".into() };
+        let e = o.in_parts(&env.ctx(), &[], &data, 4).unwrap_err().to_string();
+        assert!(e.contains("Access Denied"), "{e}");
+        let got: Vec<_> = rx.iter().take(3).collect();
+        assert_eq!((got[2].method.as_str(), got[2].path.as_str()), ("DELETE", "/pics/big.bin?uploadId=x"));
     }
 }

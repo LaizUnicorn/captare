@@ -20,7 +20,7 @@ use windows::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
         System::{
-            Com::*, Diagnostics::Debug::MessageBeep, LibraryLoader::*, Ole::*, SystemServices::*,
+            Com::*, Diagnostics::Debug::MessageBeep, LibraryLoader::*, Memory::{GlobalLock, GlobalSize, GlobalUnlock}, Ole::*, SystemServices::*,
         },
         UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
@@ -83,6 +83,8 @@ pub struct WindowsWindowState {
     pub dragging: Cell<bool>,
     /// Captare: `press_frame` posted a press on the frame that is still to arrive.
     pub frame_press_posted: Cell<bool>,
+    /// Captare: files whose drag out of the window is about to start.
+    pub files_to_drag: RefCell<Vec<PathBuf>>,
 
     pub display: Cell<WindowsDisplay>,
     /// Flag to instruct the `VSyncProvider` thread to invalidate the directx devices
@@ -189,6 +191,7 @@ impl WindowsWindowState {
             nc_button_pressed: Cell::new(nc_button_pressed),
             dragging: Cell::new(false),
             frame_press_posted: Cell::new(false),
+            files_to_drag: RefCell::default(),
             display: Cell::new(display),
             fullscreen: Cell::new(fullscreen),
             initial_placement: Cell::new(initial_placement),
@@ -1093,6 +1096,31 @@ impl PlatformWindow for WindowsWindow {
         self.press_frame(HTCAPTION);
     }
 
+    // Captare: upstream can't drag files out of a window on Windows.
+    fn can_start_external_drag(&self) -> bool {
+        true
+    }
+
+    fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
+        let ExternalDragPayload::Files(files) = payload;
+        if files.entries().is_empty() {
+            return false;
+        }
+        *self.state.files_to_drag.borrow_mut() = files.entries().iter().map(|(p, _)| p.clone()).collect();
+        // Posted: the drag has a message loop of its own, which must not run inside the
+        // event that asks for it.
+        unsafe {
+            PostMessageW(
+                Some(self.0.hwnd),
+                WM_GPUI_DRAG_FILES,
+                WPARAM(self.0.validation_number),
+                LPARAM(0),
+            )
+        }
+        .log_err()
+        .is_some()
+    }
+
     // Captare: upstream has none, so a view's own resize grip did nothing on Windows.
     fn start_window_resize(&self, edge: ResizeEdge) {
         self.press_frame(match edge {
@@ -1293,6 +1321,90 @@ impl accesskit::ActionHandler for A11yActionHandler {
     }
 }
 
+static DROPPED_TEXT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn set_dropped_text(text: Option<String>) {
+    *DROPPED_TEXT.lock().unwrap_or_else(|e| e.into_inner()) = text;
+}
+
+/// Captare: the text of a drop that has no files (its [`ExternalPaths`] are empty), once.
+pub fn take_dropped_text() -> Option<String> {
+    DROPPED_TEXT.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Captare: the text a drag carries.
+fn text_of(data: &IDataObject) -> Option<String> {
+    let format = FORMATETC {
+        cfFormat: CF_UNICODETEXT.0,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as _,
+    };
+    unsafe {
+        if data.QueryGetData(&format) != S_OK {
+            return None;
+        }
+        let mut medium = data.GetData(&format).log_err()?;
+        let memory = medium.u.hGlobal;
+        let start = GlobalLock(memory) as *const u16;
+        let text = (!start.is_null()).then(|| {
+            // Up to the end mark, and never past the memory there is.
+            let units = std::slice::from_raw_parts(start, GlobalSize(memory) / 2);
+            String::from_utf16_lossy(units.split(|u| *u == 0).next().unwrap_or_default())
+        });
+        let _ = GlobalUnlock(memory);
+        ReleaseStgMedium(&mut medium);
+        text.filter(|t| !t.trim().is_empty())
+    }
+}
+
+/// Captare: the files as Explorer hands them out, in one or several folders.
+fn files_data_object(files: &[PathBuf]) -> Result<IDataObject> {
+    struct Pidls(Vec<*const Common::ITEMIDLIST>);
+    impl Drop for Pidls {
+        fn drop(&mut self) {
+            for p in &self.0 {
+                unsafe { CoTaskMemFree(Some(*p as *const _)) };
+            }
+        }
+    }
+    let mut pidls = Pidls(Vec::new());
+    for f in files {
+        let mut pidl = std::ptr::null_mut();
+        unsafe { SHParseDisplayName(&HSTRING::from(f.as_os_str()), None, &mut pidl, 0, None) }
+            .with_context(|| format!("{} can't be dragged", f.display()))?;
+        pidls.0.push(pidl);
+    }
+    let items = unsafe { SHCreateShellItemArrayFromIDLists(&pidls.0) }?;
+    Ok(unsafe { items.BindToHandler(None, &BHID_DataObject) }?)
+}
+
+impl WindowsWindowInner {
+    /// Captare: drag the waiting files until they are dropped or the drag is cancelled.
+    /// They are only ever offered as copies: no program may move the originals.
+    pub(crate) fn drag_files(&self) {
+        let files = std::mem::take(&mut *self.state.files_to_drag.borrow_mut());
+        if files.is_empty() {
+            return;
+        }
+        // The press belongs to the drag from here.
+        let _ = unsafe { ReleaseCapture() };
+        // Asked for the key itself, which is the other one with the buttons swapped.
+        let button = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        // Let go meanwhile: nothing is dragged.
+        if unsafe { GetAsyncKeyState(button.0 as i32) } < 0 {
+            files_data_object(&files)
+                .and_then(|data| Ok(unsafe { SHDoDragDrop(Some(self.hwnd), &data, None, DROPEFFECT_COPY) }?))
+                .log_err();
+        }
+        if let Some(mut func) = self.state.callbacks.input.take() {
+            func(PlatformInput::FileDrop(FileDropEvent::Ended));
+            self.state.callbacks.input.set(Some(func));
+        }
+    }
+}
+
 #[implement(IDropTarget)]
 struct WindowsDragDropHandler(pub Rc<WindowsWindowInner>);
 
@@ -1324,6 +1436,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 tymed: TYMED_HGLOBAL.0 as _,
             };
             let cursor_position = POINT { x: pt.x, y: pt.y };
+            set_dropped_text(None);
             if idata_obj.QueryGetData(&config as _) == S_OK {
                 *pdweffect = DROPEFFECT_COPY;
                 let Some(mut idata) = idata_obj.GetData(&config as _).log_err() else {
@@ -1354,6 +1467,17 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     paths: ExternalPaths(paths),
                 });
                 self.handle_drag_drop(input);
+            } else if let Some(text) = text_of(idata_obj) {
+                // Captare: text arrives as a drop without files; see `take_dropped_text`.
+                *pdweffect = DROPEFFECT_COPY;
+                set_dropped_text(Some(text));
+                let mut at = cursor_position;
+                ScreenToClient(self.0.hwnd, &mut at).ok().log_err();
+                let scale_factor = self.0.state.scale_factor.get();
+                self.handle_drag_drop(PlatformInput::FileDrop(FileDropEvent::Entered {
+                    position: logical_point(at.x as f32, at.y as f32, scale_factor),
+                    paths: ExternalPaths::default(),
+                }));
             } else {
                 *pdweffect = DROPEFFECT_NONE;
             }
