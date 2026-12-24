@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use captare_core::config::{VideoCodec, VideoEncoder, VideoFormat};
@@ -202,7 +202,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
     let mut last_err = anyhow!("nothing to record");
     for (source, hw) in attempts {
         let plan = Plan { source, hw, ..base.clone() };
-        let mut child = match spawn(&plan, &video_out) {
+        let mut run = match spawn(&plan, &video_out) {
             Ok(c) => c,
             Err(e) => {
                 log::debug!("{:?} did not start: {e:#}", plan.source);
@@ -210,23 +210,28 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
                 continue;
             }
         };
-        // The sound starts with the video, so the two stay in step.
+        // The sound devices open meanwhile; the sound counts from the first picture on.
         #[cfg(windows)]
-        let sound = (!animated).then(|| super::wasapi::AudioMux::start(video_out.clone(), opts.sources(), opts.sound.clone(), &id, opts.sound_on()));
-        std::thread::sleep(Duration::from_millis(500));
-        if !matches!(child.try_wait(), Ok(None)) {
-            let _ = child.kill();
-            let _ = child.wait();
-            #[cfg(windows)]
-            drop(sound);
-            let _ = std::fs::remove_file(&video_out);
-            last_err = anyhow!("{}", last_line(&plan.log));
-            log::info!("recording with {:?} failed ({last_err:#}); trying the next way", (&plan.source, plan.hw));
-            continue;
+        let mut sound = (!animated).then(|| super::wasapi::AudioMux::start(video_out.clone(), opts.sources(), opts.sound.clone(), &id, opts.sound_on()));
+        let since = match run.begun(&plan.log) {
+            Ok(t) => t,
+            Err(e) => {
+                #[cfg(windows)]
+                drop(sound);
+                let _ = std::fs::remove_file(&video_out);
+                last_err = e;
+                log::info!("recording with {:?} failed ({last_err:#}); trying the next way", (&plan.source, plan.hw));
+                continue;
+            }
+        };
+        #[cfg(windows)]
+        if let Some((audio, _)) = &mut sound {
+            audio.resume(since);
         }
         log::info!("recording with {:?}, encoder {}", plan.source, plan.hw.map(|h| h.name()).unwrap_or("software"));
-        let mut rec = Recorder::from_parts(vec![child], opts.clone(), intermediate.clone(), None, StopMode::Quit);
+        let mut rec = Recorder::from_parts(vec![run.child], opts.clone(), intermediate.clone(), None, StopMode::Quit);
         rec.id = id;
+        rec.started = since;
         rec.messages = Some(plan.log.clone());
         #[cfg(windows)]
         if let Some((audio, missing)) = sound {
@@ -234,7 +239,11 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
             rec.audio = Some(audio);
         }
         let again = plan.clone();
-        rec.set_respawn(video_out.clone(), Box::new(move |out: &Path| spawn(&again, out)));
+        rec.set_respawn(video_out.clone(), Box::new(move |out: &Path| {
+            let mut run = spawn(&again, out)?;
+            let since = run.begun(&again.log)?;
+            Ok((run.child, since))
+        }));
         rec.remove_at_end(plan.log.clone());
         return Ok(rec);
     }
@@ -513,17 +522,83 @@ fn command(p: &Plan, out: &Path) -> Result<Command> {
     Ok(c)
 }
 
+/// How long the first picture may take (the encoder starts first).
+#[cfg(windows)]
+const READY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The helper, started.
+struct Run {
+    child: Child,
+    /// The line it writes at the first picture.
+    #[cfg(windows)]
+    first: std::sync::mpsc::Receiver<String>,
+}
+
+impl Run {
+    /// Wait for the first picture and give its time. The helper is ended when none comes.
+    fn begun(&mut self, log: &Path) -> Result<Instant> {
+        #[cfg(windows)]
+        let r = match self.first.recv_timeout(READY_TIMEOUT) {
+            Ok(line) => return Ok(picture_time(&line)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(anyhow!("no picture in {} s", READY_TIMEOUT.as_secs())),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(anyhow!("{}", last_line(log))),
+        };
+        #[cfg(not(windows))]
+        let r = {
+            std::thread::sleep(Duration::from_millis(500));
+            if matches!(self.child.try_wait(), Ok(None)) {
+                return Ok(Instant::now());
+            }
+            Err(anyhow!("{}", last_line(log)))
+        };
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        r
+    }
+}
+
+/// The time in the helper's `recording <performance counter>`; now if it can't be told.
+#[cfg(windows)]
+fn picture_time(line: &str) -> Instant {
+    use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+    let (mut ticks, mut per_second) = (0i64, 0i64);
+    // SAFETY: both numbers are written.
+    let _ = unsafe { QueryPerformanceCounter(&mut ticks).and_then(|()| QueryPerformanceFrequency(&mut per_second)) };
+    let now = Instant::now();
+    let at = line.strip_prefix("recording ").and_then(|n| n.trim().parse::<i64>().ok()).unwrap_or(ticks);
+    let ago = ticks.saturating_sub(at).max(0) as f64 / per_second.max(1) as f64;
+    // Never longer ago than the wait was.
+    now.checked_sub(Duration::from_secs_f64(ago).min(READY_TIMEOUT)).unwrap_or(now)
+}
+
 /// Start the helper for `p`, writing `out`.
-fn spawn(p: &Plan, out: &Path) -> Result<Child> {
+fn spawn(p: &Plan, out: &Path) -> Result<Run> {
     let mut c = command(p, out)?;
     let log = std::fs::File::create(&p.log).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
-    c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log);
+    c.stdin(Stdio::piped()).stdout(if cfg!(windows) { Stdio::piped() } else { Stdio::null() }).stderr(log);
     no_window(&mut c);
     log::debug!("running {}", crate::util::command_text(&c));
-    let child = c.spawn().context("starting captare-media")?;
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut child = c.spawn().context("starting captare-media")?;
     #[cfg(windows)]
     super::end_with_us(&child);
-    Ok(child)
+    #[cfg(windows)]
+    let first = {
+        let stdout = child.stdout.take().context("no output from captare-media")?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new().name("captare-rec-ready".into()).spawn(move || {
+            use std::io::BufRead;
+            if let Some(Ok(line)) = std::io::BufReader::new(stdout).lines().next() {
+                let _ = tx.send(line);
+            }
+        })?;
+        rx
+    };
+    Ok(Run {
+        child,
+        #[cfg(windows)]
+        first,
+    })
 }
 
 fn last_line(log: &Path) -> String {
@@ -545,6 +620,24 @@ mod tests {
         // Another helper or a driver update: tested again.
         assert!(saved::parse(&text, "captare-media 1 3 10de:2204").is_empty());
         assert!(saved::parse("", "k").is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_first_pictures_time_comes_from_the_helper() {
+        let mut ticks = 0i64;
+        // SAFETY: the number is written.
+        unsafe { windows::Win32::System::Performance::QueryPerformanceCounter(&mut ticks) }.unwrap();
+        let at = Instant::now();
+        std::thread::sleep(Duration::from_millis(120));
+        let t = picture_time(&format!("recording {ticks}"));
+        let off = t.max(at) - t.min(at);
+        assert!(off < Duration::from_millis(5), "{off:?}");
+        // Not a time, or a wrong one: about now.
+        for line in ["", "recording x", "recording 9223372036854775807"] {
+            assert!(picture_time(line).elapsed() < Duration::from_millis(100), "{line}");
+        }
+        assert!(picture_time("recording -9223372036854775808").elapsed() < READY_TIMEOUT + Duration::from_secs(1));
     }
 
     #[test]

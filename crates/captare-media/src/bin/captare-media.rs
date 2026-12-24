@@ -205,7 +205,16 @@ fn record(args: &Args) -> Result<()> {
     let out = Output::scaled(&output, format, w, h, up, fps, encoder)?;
     static STOP: AtomicBool = AtomicBool::new(false);
     on_keys(&STOP, None);
-    match captare_media::capture::record(&source, args.get("cursor") != Some("0"), fps, out, &STOP) {
+    // Captare lines the sound up with the first picture: its time on the clock every program
+    // shares (std's `Instant` can't be passed on).
+    let mut started = || {
+        let mut now = 0i64;
+        // SAFETY: `now` is written.
+        let _ = unsafe { windows::Win32::System::Performance::QueryPerformanceCounter(&mut now) };
+        let mut o = std::io::stdout();
+        let _ = writeln!(o, "recording {now}").and_then(|()| o.flush());
+    };
+    match captare_media::capture::record(&source, args.get("cursor") != Some("0"), fps, out, &STOP, &mut started) {
         Ok(n) => {
             eprintln!("captare-media: {n} pictures recorded");
             Ok(())

@@ -115,8 +115,9 @@ impl Grabber {
 
 /// Record `source` into `out` at `fps` until `stop` is set; gives the number of pictures.
 /// The source is opened before anything is written, so a source that cannot be recorded
-/// fails at once (Captare then tries the next way of recording).
-pub fn record(source: &Source, cursor: bool, fps: u32, mut out: Output, stop: &AtomicBool) -> Result<u64> {
+/// fails at once (Captare then tries the next way of recording). `on_start` is called at the
+/// first picture's time.
+pub fn record(source: &Source, cursor: bool, fps: u32, mut out: Output, stop: &AtomicBool, on_start: &mut dyn FnMut()) -> Result<u64> {
     if fps == 0 || fps > 240 {
         bail!("{fps} frames a second is not possible");
     }
@@ -125,6 +126,7 @@ pub fn record(source: &Source, cursor: bool, fps: u32, mut out: Output, stop: &A
     g.grab(&mut buf, true)?;
     let period = Duration::from_secs_f64(1.0 / fps as f64);
     let start = Instant::now();
+    on_start();
     let mut k: u64 = 0;
     while !stop.load(Ordering::Relaxed) {
         let due = start + period.mul_f64(k as f64);

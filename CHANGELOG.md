@@ -126,6 +126,11 @@ About page and, when there is an update, in the update window.
   while it was installed. It opened behind them. Only a full-screen program stays in front
 - Videos start playing at once in the previews. They showed a picture from their middle, jumped
   to the first one, and stood still for a moment while the sound was started
+- The sound of recordings on Windows is in step with the picture. It came late by the time the
+  recorder took to start, often half a second or more, and later still after each pause. Sound
+  switched on during a recording came a little early
+- A recording that gives no picture within a few seconds of starting tries the next way of
+  recording on Windows, instead of ending
 
 ## 0.1.33 - 2026-12-23
 

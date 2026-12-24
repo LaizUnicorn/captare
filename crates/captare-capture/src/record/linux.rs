@@ -366,7 +366,7 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
             // The helper has its own copy of the remote.
             drop(remote);
             runs.push(sound);
-            Ok(child)
+            Ok((child, std::time::Instant::now()))
         }),
     );
     rec.remove_at_end(plan.log);
@@ -389,9 +389,6 @@ pub(crate) struct AudioMux {
 }
 
 impl AudioMux {
-    /// The helper's run ends with the pause and the next one starts its own sound files.
-    pub fn set_paused(&mut self, _paused: bool) {}
-
     pub fn is_on(&self) -> bool {
         self.on.load(Ordering::SeqCst)
     }

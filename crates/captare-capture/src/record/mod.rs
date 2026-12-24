@@ -234,7 +234,8 @@ pub(crate) fn is_animated_image(f: VideoFormat) -> bool {
 }
 
 /// Starts the recorder again into the given file (to resume after a pause).
-pub(crate) type Respawn = Box<dyn FnMut(&Path) -> Result<Child> + Send>;
+/// Starts another run; gives it with the time of its first picture.
+pub(crate) type Respawn = Box<dyn FnMut(&Path) -> Result<(Child, Instant)> + Send>;
 
 /// A running recording.
 pub struct Recorder {
@@ -508,15 +509,21 @@ impl Recorder {
         if self.respawn.is_none() {
             bail!("pausing is not supported here");
         }
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(windows)]
         if let Some(a) = &mut self.audio {
-            a.set_paused(true);
+            a.pause();
         }
         self.paused_at = Some(Instant::now());
         self.request_stop();
         if let Some(mut c) = self.procs.pop() {
             let ended = wait_writer(&mut c);
             self.note_end(ended);
+        }
+        #[cfg(windows)]
+        if let Some(a) = &mut self.audio {
+            // The sound of this part is made as long as its pictures.
+            let pictures = self.messages.as_deref().and_then(pictures_recorded);
+            a.part_recorded(pictures.map(|n| Duration::from_secs_f64(n as f64 / self.opts.fps as f64)));
         }
         log::info!("recording paused after {:.1} s", self.elapsed().as_secs_f64());
         Ok(())
@@ -544,24 +551,21 @@ impl Recorder {
         let first = self.segments.first().cloned().ok_or_else(|| anyhow!("no recording to resume"))?;
         let ext = first.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
         let seg = crate::util::runtime_dir()?.join(format!("rec-{}-seg{}.{ext}", self.id, self.segments.len() + 1));
-        let mut child = respawn(&seg)?;
-        // The sound resumes with the video.
-        #[cfg(any(windows, target_os = "linux"))]
-        if let Some(a) = &mut self.audio {
-            a.set_paused(false);
-        }
-        std::thread::sleep(Duration::from_millis(300));
-        if !matches!(child.try_wait(), Ok(None)) {
-            #[cfg(any(windows, target_os = "linux"))]
-            if let Some(a) = &mut self.audio {
-                a.set_paused(true);
+        let (child, since) = match respawn(&seg) {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = std::fs::remove_file(&seg);
+                return Err(e);
             }
-            let _ = std::fs::remove_file(&seg);
-            bail!("the recorder exited immediately");
+        };
+        // The sound resumes with the first picture.
+        #[cfg(windows)]
+        if let Some(a) = &mut self.audio {
+            a.resume(since);
         }
         self.procs.push(child);
         self.segments.push(seg);
-        self.paused_total += at.elapsed();
+        self.paused_total += since.saturating_duration_since(at);
         self.paused_at = None;
         log::info!("recording resumed after a pause of {:.1} s (part {})", at.elapsed().as_secs_f64(), self.segments.len());
         Ok(())
@@ -752,6 +756,13 @@ impl Drop for Recorder {
             let _ = std::fs::remove_file(p);
         }
     }
+}
+
+/// The number of pictures the helper wrote, from its `messages` (its last line says it).
+#[cfg(windows)]
+fn pictures_recorded(messages: &Path) -> Option<u64> {
+    let text = std::fs::read_to_string(messages).ok()?;
+    text.lines().rev().find_map(|l| l.trim().strip_prefix("captare-media: ")?.strip_suffix(" pictures recorded")?.parse().ok())
 }
 
 /// Captare's media helper, which records, encodes and muxes.
