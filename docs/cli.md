@@ -98,3 +98,30 @@ wait for it. The install folder (`%LOCALAPPDATA%\Programs\Captare`) isn't added 
 add it to type just `captare`, or run `captare.com` by its full path.
 The packages and `scripts/install.sh` install the completions and the manual: `man captare`, plus a
 page for every command (`man captare-capture`, `man captare-history-list`, …).
+
+## Portable Copy and Separate Folders
+
+- **Settings > General > Portable Copy** makes a folder with Captare in it. A `Captare Data`
+  folder beside the program holds its settings, history and captures, so the whole folder can
+  move to a USB stick. Saved passwords work only on the computer and account they were typed on.
+- `captare --data-dir FOLDER` keeps everything in that folder instead of the usual ones. It
+  runs beside your normal Captare. Give the same `--data-dir` to every command meant for it:
+
+```sh
+captare --data-dir ~/captare-work
+captare --data-dir ~/captare-work history list
+```
+
+## For Administrators
+
+Uploads and updates can be turned off for everyone on a computer. The settings then show that
+an administrator turned them off, and can't turn them on again.
+
+- **Windows:** DWORD values of `1` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Captare`:
+  `DisableUploads`, `DisableUpdates`.
+- **Linux:** the file `/etc/captare/policy.toml`:
+
+```toml
+DisableUploads = true
+DisableUpdates = true
+```

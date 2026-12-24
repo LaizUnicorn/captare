@@ -111,6 +111,8 @@ About page and, when there is an update, in the update window.
 
 ### Improved
 
+- A new README with moving pictures of the main features, and docs for the portable copy, `--data-dir`
+  and the administrator settings
 - Discarding or restarting a recording asks on the bar first. Task Settings > Screen Recording
   turns the question off
 - Captures of an HDR monitor keep their colors instead of coming out washed out (Windows)
