@@ -16,7 +16,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::{c_build, nasm, Target};
+use crate::{c_build, nasm, sanitized, Target};
 
 /// libs.mk's ASM_INCLUDES: listed among the sources but only ever %included.
 const ASM_INCLUDES: &[&str] = &["third_party/x86inc/x86inc.asm", "vpx_ports/x86_abi_support.asm", "vpx_dsp/x86/bitdepth_conversion_sse2.asm"];
@@ -25,7 +25,7 @@ const ASM_INCLUDES: &[&str] = &["third_party/x86inc/x86inc.asm", "vpx_ports/x86_
 fn os_lines(t: &Target) -> Vec<(&'static str, &'static str)> {
     let posix = !t.windows();
     let b = |v: bool| if v { "1" } else { "0" };
-    vec![
+    let mut lines = vec![
         ("INLINE", if t.msvc() { "__inline" } else { "inline" }),
         ("HAVE_PTHREAD_H", b(posix)),
         // vpx_thread.c only names threads on glibc / bionic / Apple.
@@ -33,7 +33,12 @@ fn os_lines(t: &Target) -> Vec<(&'static str, &'static str)> {
         ("HAVE_UNISTD_H", b(!t.msvc())),
         ("CONFIG_GCC", b(!t.msvc())),
         ("CONFIG_MSVS", b(t.msvc())),
-    ]
+    ];
+    if std::env::var_os("CARGO_FEATURE_FUZZING").is_some() {
+        // A quick run: a few bytes can ask for the largest picture.
+        lines.extend([("DECODE_WIDTH_LIMIT", "1024"), ("DECODE_HEIGHT_LIMIT", "1024")]);
+    }
+    lines
 }
 
 /// Which group of compiler flags a libvpx C file needs, from its name.
@@ -148,6 +153,8 @@ pub fn build(t: &Target) {
         }
     }
 
+    sanitized(&mut base);
+
     // One build per flag group; all objects go into one archive.
     let mut objs: Vec<PathBuf> = Vec::new();
     let mut groups: Vec<&'static str> = Vec::new();
@@ -189,6 +196,7 @@ pub fn build(t: &Target) {
 
     let mut sb = c_build(t);
     sb.include(&cfgdir).include(&src).file(Path::new(env!("CARGO_MANIFEST_DIR")).join("shim/vpx.c"));
+    sanitized(&mut sb);
     println!("cargo:rerun-if-changed=shim/vpx.c");
     println!("cargo:rerun-if-changed=shim/picture.h");
     objs.extend(sb.compile_intermediates());

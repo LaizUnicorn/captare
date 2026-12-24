@@ -200,6 +200,14 @@ mod wic {
     }
 }
 
+/// Reads the colour boxes of a HEIC or AVIF file, for the fuzz tests.
+#[cfg(all(target_os = "linux", feature = "fuzzing"))]
+pub(crate) fn heif_boxes(file: &[u8]) {
+    if let Some(i) = heif_colour::info(file) {
+        let _ = heif_colour::ffmpeg_colour(&i);
+    }
+}
+
 /// WIC's AV1 and HEVC decoders don't always use the colour matrix FFmpeg uses (this Windows
 /// decodes every 8-bit AVIF as BT.709, and HEIF with an unspecified matrix as BT.709 where
 /// FFmpeg and libheif take BT.601). The file's colour signalling is read here the way FFmpeg
@@ -208,10 +216,11 @@ mod wic {
 /// picture of known Y'CbCr (so a Windows that fixes this isn't corrected twice), and where the
 /// two differ the pixels are turned back into Y'CbCr with WIC's matrix and out again with the
 /// file's.
-#[cfg(windows)]
+#[cfg(any(windows, feature = "fuzzing"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod heif_colour {
-    use std::path::Path;
-    use std::sync::OnceLock;
+    #[cfg(windows)]
+    use std::{path::Path, sync::OnceLock};
 
     use crate::colour::{Av1Decoder, ContainerColour, stream_colour_with};
     use crate::types::{Codec, Rational, Track, TrackKind};
@@ -408,7 +417,7 @@ mod heif_colour {
     }
 
     /// FFmpeg's matrix and range for the file's primary picture.
-    fn ffmpeg_colour(i: &Info) -> crate::colour::Colour {
+    pub(super) fn ffmpeg_colour(i: &Info) -> crate::colour::Colour {
         let track = Track {
             codec: if i.av1 { Codec::Av1 } else { Codec::Hevc },
             kind: TrackKind::Video { width: 0, height: 0, frame_rate: None },
@@ -460,6 +469,7 @@ mod heif_colour {
         }
     }
 
+    #[cfg(windows)]
     /// Which of BT.601 and BT.709 WIC decoded `p` with (as an AVColorSpace: 6 or 1); `None`
     /// when it can't read it or the colour matches neither.
     fn seen(p: &Probe) -> Option<u8> {
@@ -476,6 +486,7 @@ mod heif_colour {
         })
     }
 
+    #[cfg(windows)]
     /// Each probe is decoded at most once per process.
     fn seen_once(cell: &'static OnceLock<Option<u8>>, p: &Probe) -> Option<u8> {
         *cell.get_or_init(|| {
@@ -485,6 +496,7 @@ mod heif_colour {
         })
     }
 
+    #[cfg(windows)]
     /// The matrix WIC used for a picture like `i`, when it isn't the one FFmpeg uses.
     fn wic_matrix(i: &Info, file_matrix: u8) -> Option<Matrix> {
         static AV1_8_SEEN: OnceLock<Option<u8>> = OnceLock::new();
@@ -506,6 +518,7 @@ mod heif_colour {
         (used != want).then_some(used)
     }
 
+    #[cfg(windows)]
     /// Re-do WIC's colour conversion of `path`'s pixels with FFmpeg's matrix, where they differ.
     pub(super) fn correct(path: &Path, px: &mut [u8]) {
         let Ok(meta) = std::fs::metadata(path) else { return };

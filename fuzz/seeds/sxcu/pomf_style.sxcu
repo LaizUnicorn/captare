@@ -1,0 +1,11 @@
+{
+  "Version": "13.7.0",
+  "Name": "Pomf style",
+  "DestinationType": "ImageUploader, TextUploader, FileUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "https://example.com/upload.php",
+  "Body": "MultipartFormData",
+  "FileFormName": "files[]",
+  "URL": "{json:files[0].url}",
+  "ErrorMessage": "{json:description}"
+}

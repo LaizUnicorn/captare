@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::{Target, c_build};
+use crate::{Target, c_build, sanitized};
 
 /// The libde265 release in third_party/codecs/libde265: bump it with the submodule.
 const RELEASE: (u8, u8, u8) = (1, 1, 3);
@@ -121,6 +121,7 @@ pub fn build(t: &Target) {
         if t.windows() {
             b.include(root.join("extra"));
         }
+        sanitized(b);
     };
     let mut objs = Vec::new();
     let mut cpp = c_build(t);

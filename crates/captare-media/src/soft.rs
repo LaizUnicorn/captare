@@ -16,7 +16,7 @@ use crate::demux::mpeg_video::{Guess, MpegVideo, Stamp};
 use crate::{mpeg4, mpeg12};
 use crate::types::{Codec, PixelFormat, Rational, Track, TrackKind, VideoFrame, annexb_nals, length_nals};
 
-enum Dec {
+pub(crate) enum Dec {
     Vpx(vpx::Decoder),
     /// And the sequence header of the file's own header, given before the first packet.
     Av1(dav1d::Decoder, Vec<u8>),
@@ -31,7 +31,7 @@ enum Dec {
 
 impl Dec {
     /// `codec` is FFmpeg's name, `tag` the file's own.
-    fn new(codec: &str, tag: &str, header: &[u8]) -> Result<Option<Dec>> {
+    pub(crate) fn new(codec: &str, tag: &str, header: &[u8]) -> Result<Option<Dec>> {
         Ok(Some(match codec {
             "vp8" => Dec::Vpx(vpx::Decoder::new(vpx::Codec::Vp8)?),
             "vp9" => Dec::Vpx(vpx::Decoder::new(vpx::Codec::Vp9)?),
@@ -49,7 +49,7 @@ impl Dec {
     }
 
     /// The beginning of the file, of a part of its edit list, or the place a seek landed on.
-    fn start(&mut self) {
+    pub(crate) fn start(&mut self) {
         let given = match self {
             Dec::Vpx(_) => Ok(()),
             Dec::Av1(d, header) => {
@@ -75,7 +75,7 @@ impl Dec {
         }
     }
 
-    fn decode(&mut self, data: &[u8], id: i64, out: &mut Vec<captare_codecs::Picture>) -> Result<()> {
+    pub(crate) fn decode(&mut self, data: &[u8], id: i64, out: &mut Vec<captare_codecs::Picture>) -> Result<()> {
         match self {
             // FFmpeg takes one picture a packet, the last.
             Dec::Vpx(d) => out.extend(d.decode(data, id)?.into_iter().next_back()),
@@ -94,7 +94,7 @@ impl Dec {
         Ok(())
     }
 
-    fn finish(&mut self, out: &mut Vec<captare_codecs::Picture>) -> Result<()> {
+    pub(crate) fn finish(&mut self, out: &mut Vec<captare_codecs::Picture>) -> Result<()> {
         match self {
             Dec::Vpx(_) => Ok(()),
             Dec::Av1(d, _) => d.finish(out),

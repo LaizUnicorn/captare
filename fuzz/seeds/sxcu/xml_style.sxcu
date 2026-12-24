@@ -1,0 +1,11 @@
+{
+  "Version": "14.0.1",
+  "Name": "XML host",
+  "DestinationType": "ImageUploader",
+  "RequestURL": "https://example.com/api/upload.xml",
+  "Body": "MultipartFormData",
+  "FileFormName": "media",
+  "URL": "{xml:/rsp/image/url}",
+  "ThumbnailURL": "{xml://thumb/@href}",
+  "DeletionURL": "{xml:/rsp/image/delete}"
+}

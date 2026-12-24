@@ -163,6 +163,19 @@ pub fn nasm(t: &Target, objdir: &Path, files: &[(PathBuf, Vec<String>)], flags: 
     objs
 }
 
+/// Compiles a decoder for a fuzz test with the sanitizer `cargo fuzz` builds the Rust code with
+/// (only the nightly compiler says which), and so that the fuzzer sees which code an input
+/// reaches. Nothing in other builds.
+pub fn sanitized(b: &mut cc::Build) {
+    println!("cargo:rerun-if-env-changed=CARGO_CFG_SANITIZE");
+    let Ok(kinds) = std::env::var("CARGO_CFG_SANITIZE") else { return };
+    for kind in kinds.split(',').filter(|k| matches!(*k, "address" | "thread" | "memory")) {
+        b.flag(format!("-fsanitize={kind}"));
+        // (Clang's; GCC has no such coverage.)
+        b.flag_if_supported("-fsanitize=fuzzer-no-link").flag("-fno-omit-frame-pointer").flag("-gline-tables-only").opt_level(2);
+    }
+}
+
 /// A C build with the settings every library shares.
 pub fn c_build(t: &Target) -> cc::Build {
     let mut b = cc::Build::new();

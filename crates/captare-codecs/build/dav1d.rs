@@ -6,7 +6,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::{Target, c_build, nasm};
+use crate::{Target, c_build, nasm, sanitized};
 
 /// The dav1d release in third_party/codecs/dav1d: bump it with the submodule.
 const RELEASE: &str = "1.5.5";
@@ -115,6 +115,7 @@ pub fn build(t: &Target) {
             base.flag("-fno-align-functions");
         }
     }
+    sanitized(&mut base);
     let mut objs: Vec<PathBuf> = Vec::new();
     let mut b = base.clone();
     let add = |b: &mut cc::Build, f: PathBuf| {

@@ -129,6 +129,10 @@ About page and, when there is an update, in the update window.
 - The sound of recordings on Windows is in step with the picture. It came late by the time the
   recorder took to start, often half a second or more, and later still after each pause. Sound
   switched on during a recording came a little early
+- Damaged MP4, MPEG and AC-3 files could end the helper that reads videos, or keep it busy
+  without end
+- A regular expression in a custom uploader or a JSON path that calls itself could keep Captare
+  busy without end, and a huge group number in one could end it. Both now give an error
 - A recording that gives no picture within a few seconds of starting tries the next way of
   recording on Windows, instead of ending
 

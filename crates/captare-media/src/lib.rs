@@ -59,4 +59,7 @@ pub mod record;
 #[cfg(all(test, feature = "worker"))]
 mod x264_banner;
 
+#[cfg(all(target_os = "linux", feature = "fuzzing"))]
+pub mod fuzzing;
+
 pub use types::*;

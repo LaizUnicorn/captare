@@ -10,6 +10,7 @@
 #include "vpx/vpx_decoder.h"
 #include "vpx/vp8cx.h"
 #include "vpx/vp8dx.h"
+#include "vpx_config.h"
 #include "picture.h"
 
 /* libvpxenc.c / libvpxdec.c: MAX_VPX_THREADS */
@@ -161,6 +162,7 @@ void cvpx_enc_close(cvpx_enc *c)
 typedef struct cvpx_dec {
     vpx_codec_ctx_t ctx;
     vpx_codec_iter_t iter;
+    int vp8;
 } cvpx_dec;
 
 cvpx_dec *cvpx_dec_open(int vp8, int threads, char *err, int errlen)
@@ -174,6 +176,7 @@ cvpx_dec *cvpx_dec_open(int vp8, int threads, char *err, int errlen)
         free(c);
         return NULL;
     }
+    c->vp8 = vp8;
     return c;
 }
 
@@ -181,6 +184,14 @@ cvpx_dec *cvpx_dec_open(int vp8, int threads, char *err, int errlen)
 int cvpx_dec_decode(cvpx_dec *c, const uint8_t *data, size_t size, char *err, int errlen)
 {
     c->iter = NULL;
+#if DECODE_WIDTH_LIMIT < 16384
+    /* Fuzz tests: VP8 has no limit of its own. */
+    vpx_codec_stream_info_t si = { sizeof(si) };
+    if (c->vp8 && data && vpx_codec_peek_stream_info(vpx_codec_vp8_dx(), data, (unsigned int)size, &si) == VPX_CODEC_OK && (si.w > DECODE_WIDTH_LIMIT || si.h > DECODE_HEIGHT_LIMIT)) {
+        snprintf(err, errlen, "libvpx: too large");
+        return -1;
+    }
+#endif
     if (vpx_codec_decode(&c->ctx, data, (unsigned int)size, NULL, 0) != VPX_CODEC_OK) {
         enc_err(&c->ctx, "failed to decode frame", err, errlen);
         return -1;

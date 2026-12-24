@@ -29,6 +29,19 @@ mod tests {
     use super::{any::Demuxer, es};
     use crate::filter::reftool::ffmpeg;
 
+    /// Files that once broke a reader (`fuzz/found`): the fuzz tests run them too, but not for
+    /// every change.
+    #[test]
+    fn found_files_are_harmless() {
+        let dir = tempfile::tempdir().unwrap();
+        for target in ["demux", "streams", "pictures"] {
+            let Ok(files) = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/found").join(target)) else { continue };
+            for f in files {
+                read(&f.unwrap().path(), &dir.path().join("out.mp4"));
+            }
+        }
+    }
+
     /// Everything that reads files, by itself or for a cut or a join.
     fn read(path: &Path, out: &Path) {
         let go = AtomicBool::new(false);

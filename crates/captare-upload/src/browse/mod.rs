@@ -35,6 +35,15 @@ mod taken;
 mod webdav;
 mod xml;
 
+/// Reads a listing, for the fuzz tests.
+#[cfg(feature = "fuzzing")]
+pub fn xml_listing(text: &str) {
+    if let Ok(x) = xml::Xml::parse(text) {
+        let root = x.root();
+        let _ = (root.text_of("Name"), root.all("Contents").count());
+    }
+}
+
 use azure::*;
 use b2::*;
 use dropbox::*;
