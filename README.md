@@ -304,7 +304,10 @@ Captare doesn't collect anything, and has nothing to collect it with.
   mlkem768x25519; servers that don't support it yet fall back to X25519.
 - **Network Access Only When You Ask for It:** uploading or shortening to a destination
   you chose, browsing your remote storage, fetching a URL you gave it, or describing an
-  image with an AI model you configured yourself (with your own key, or a local model).
+  image with an AI model you configured yourself: OpenAI, Anthropic, Google DeepMind,
+  Microsoft, NVIDIA, Meta, Amazon Web Services, xAI, Mistral AI or DeepSeek with your own
+  key, or a model on your computer or in your network (Ollama, LM Studio or any
+  OpenAI-compatible server).
 - **Your Data Stays on Your Computer:** settings in `~/.config/captare/config.toml` (under
   `%APPDATA%` on Windows), passwords and API keys in a separate `secrets.toml` that only
   you can read (encrypted for your account on Windows; the command line never prints

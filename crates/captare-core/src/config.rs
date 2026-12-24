@@ -2052,16 +2052,31 @@ impl Default for BackupSettings {
     }
 }
 
-/// AI image analysis provider settings. The API key lives in [`Secrets`] as `"ai.api_key"`.
+/// AI image analysis provider settings (see [`crate::ai_providers`]). The API keys live in
+/// [`Secrets`] as `"ai.<provider>.api_key"`, one saved by an earlier version as `"ai.api_key"`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiSettings {
-    /// `"openai_compatible"` or `"anthropic"`.
+    /// Id of one of [`crate::ai_providers::PROVIDERS`] or of a `custom` one.
     pub provider: String,
     pub base_url: String,
     pub model: String,
     pub prompt: String,
+    /// Longest answer.
     pub max_tokens: u32,
+    /// What a model that thinks before it answers may use for that, on top of `max_tokens`.
+    pub thinking_tokens: u32,
+    /// Amazon Bedrock's region.
+    pub aws_region: String,
+    /// Sign in to Amazon Bedrock with an access key instead of a Bedrock API key.
+    pub aws_access_key: bool,
+    /// The provider the key `"ai.api_key"` of an earlier version belongs to (empty: the
+    /// one in use).
+    pub old_key_provider: String,
+    /// Providers the user added.
+    pub custom: Vec<crate::ai_providers::CustomProvider>,
+    /// Address and model last used with the providers that aren't in use now.
+    pub saved: BTreeMap<String, crate::ai_providers::AiChoice>,
 }
 
 impl AiSettings {
@@ -2071,16 +2086,12 @@ impl AiSettings {
 
     /// Default base URL for a provider.
     pub fn default_base_url(provider: &str) -> &'static str {
-        if provider == Self::ANTHROPIC { "https://api.anthropic.com" } else { "https://api.openai.com/v1" }
+        crate::ai_providers::find(provider).map_or("", |p| p.base_url)
     }
 
     /// Default model for a provider.
     pub fn default_model(provider: &str) -> &'static str {
-        if provider == Self::ANTHROPIC { "claude-haiku-5-5" } else { "gpt-4o-mini" }
-    }
-
-    pub fn is_anthropic(&self) -> bool {
-        self.provider == Self::ANTHROPIC
+        crate::ai_providers::find(provider).map_or("", |p| p.model)
     }
 }
 
@@ -2092,6 +2103,12 @@ impl Default for AiSettings {
             model: Self::default_model(Self::OPENAI).into(),
             prompt: Self::DEFAULT_PROMPT.into(),
             max_tokens: 800,
+            thinking_tokens: 8000,
+            aws_region: "us-east-1".into(),
+            aws_access_key: false,
+            old_key_provider: String::new(),
+            custom: Vec::new(),
+            saved: BTreeMap::new(),
         }
     }
 }
@@ -2494,10 +2511,25 @@ impl Config {
                 notes.push(format!("api_base override for {id} was dropped"));
             }
         }
-        if has_secret("ai") && (self.ai.base_url != current.ai.base_url || self.ai.provider != current.ai.provider) {
-            self.ai.base_url = current.ai.base_url.clone();
-            self.ai.provider = current.ai.provider.clone();
-            notes.push("image analysis keeps its current provider and address (it has a saved API key)".into());
+        // Every address a saved key could be sent to stays what it is now.
+        if has_secret("ai") {
+            let (new, cur) = (&mut self.ai, &current.ai);
+            let imported_provider = new.provider.clone();
+            let addresses = |a: &AiSettings| -> BTreeMap<String, String> { a.saved.iter().map(|(id, c)| (id.clone(), c.base_url.clone())).collect() };
+            if new.base_url != cur.base_url
+                || new.provider != cur.provider
+                || new.aws_region != cur.aws_region
+                || new.old_key_provider != cur.old_key_provider
+                || new.custom != cur.custom
+                || addresses(new) != addresses(cur)
+            {
+                let kept = cur.clone();
+                *new = AiSettings { prompt: std::mem::take(&mut new.prompt), max_tokens: new.max_tokens, thinking_tokens: new.thinking_tokens, model: std::mem::take(&mut new.model), ..kept };
+                if new.provider != imported_provider {
+                    new.model = cur.model.clone();
+                }
+                notes.push("image analysis keeps its current providers and addresses (it has a saved API key)".into());
+            }
         }
         // Archiving deletes the originals: never to archives only someone else can open, nor
         // on destinations the user didn't choose.

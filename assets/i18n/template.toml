@@ -1280,7 +1280,7 @@
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
 "Date" = "Date"
 
-# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploader_form.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_remote/browser.rs
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploader_form.rs, crates/captare/src/ui/task_settings/actions.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_remote/analyze.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Name" = "Name"
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/overlay/toolbar.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, crates/captare/src/ui/tools_remote/browser.rs, captare-core: image effect parameter (Image Effects)
@@ -3355,7 +3355,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "1 Year" = "1 Year"
 
-# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/options.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, captare-upload: uploader setting (Destination Settings)
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/options.rs, crates/captare/src/ui/tools_extra/ops.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_remote/analyze.rs, captare-upload: uploader setting (Destination Settings)
 "Format" = "Format"
 
 # crates/captare/src/ui/main_window/pages/archive.rs
@@ -7892,16 +7892,28 @@
 "Captured Region" = "Captured Region"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Custom Provider" = "Custom Provider"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Settings saved" = "Settings saved"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "API key removed" = "API key removed"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Provider removed" = "Provider removed"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Choose or capture an image first" = "Choose or capture an image first"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Set an API key in the settings below first (nothing has been sent)" = "Set an API key in the settings below first (nothing has been sent)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Set the address in the settings below first (nothing has been sent)" = "Set the address in the settings below first (nothing has been sent)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model in the settings below first (nothing has been sent)" = "Choose a model in the settings below first (nothing has been sent)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Sending image to {host}…" = "Sending image to {host}…"
@@ -7914,9 +7926,6 @@
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Capture Region…" = "Capture Region…"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"OpenAI-compatible" = "OpenAI-compatible"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "default model" = "default model"
@@ -7934,22 +7943,103 @@
 "The description will appear here." = "The description will appear here."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"•••••••• (stored - type to replace)" = "•••••••• (stored - type to replace)"
+"Prompt" = "Prompt"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Paste your API key" = "Paste your API key"
+"OpenAI-compatible" = "OpenAI-compatible"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"On This Computer or in Your Network" = "On This Computer or in Your Network"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Other Providers" = "Other Providers"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Add Custom Provider" = "Add Custom Provider"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Name of your deployment" = "Name of your deployment"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model or type its name" = "Choose a model or type its name"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Show Models" = "Show Models"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Loading the models…" = "Loading the models…"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Cannot load the models: {error}" = "Cannot load the models: {error}"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "Use the name you gave your deployment. These are the usual names of the models that can read pictures."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Built-in list of the models that can read pictures. With an API key, Captare loads the current one." = "Built-in list of the models that can read pictures. With an API key, Captare loads the current one."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"No model that can read pictures was found. You can still type a name." = "No model that can read pictures was found. You can still type a name."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Not in the list: the name is used as you typed it." = "Not in the list: the name is used as you typed it."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"If the server says which models can read pictures, only those are listed." = "If the server says which models can read pictures, only those are listed."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Only models that can read pictures are listed." = "Only models that can read pictures are listed."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Load the List Again" = "Load the List Again"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "AI Image Analysis Settings" = "AI Image Analysis Settings"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Provider" = "Provider"
+
+# crates/captare/src/ui/tools_remote/analyze.rs, captare-upload: uploader setting (Destination Settings)
+"API Key" = "API Key"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Access Key" = "Access Key"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"AWS Region" = "AWS Region"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Sign In With" = "Sign In With"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Base URL" = "Base URL"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Model" = "Model"
+"•••••••• (stored - type to replace)" = "•••••••• (stored - type to replace)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs, captare-upload: uploader setting (Destination Settings)
+"Access Key ID" = "Access Key ID"
+
+# crates/captare/src/ui/tools_remote/analyze.rs, captare-upload: uploader setting (Destination Settings)
+"Secret Access Key" = "Secret Access Key"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Paste your secret access key" = "Paste your secret access key"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Session Token (only for temporary keys)" = "Session Token (only for temporary keys)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"API key (only if your server asks for one)" = "API key (only if your server asks for one)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "API key (stored in secrets.toml, never in the config)" = "API key (stored in secrets.toml, never in the config)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Paste your API key" = "Paste your API key"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Model" = "Model"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Save Settings" = "Save Settings"
@@ -7958,13 +8048,13 @@
 "Remove Key" = "Remove Key"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key." = "Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key."
+"Remove Provider" = "Remove Provider"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key." = "Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key."
+"Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Prompt" = "Prompt"
+"Privacy: your image and prompt are sent to {host} when you click Analyze, never before. Opening the list of models only asks for that list." = "Privacy: your image and prompt are sent to {host} when you click Analyze, never before. Opening the list of models only asks for that list."
 
 # crates/captare/src/ui/tools_remote/browser.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Remote Storage Browser" = "Remote Storage Browser"
@@ -10313,9 +10403,6 @@
 "URL Prefix for Relative Results" = "URL Prefix for Relative Results"
 
 # captare-upload: uploader setting (Destination Settings)
-"API Key" = "API Key"
-
-# captare-upload: uploader setting (Destination Settings)
 "Expiration (seconds, 60-15552000, optional)" = "Expiration (seconds, 60-15552000, optional)"
 
 # captare-upload: uploader setting (Destination Settings)
@@ -10425,12 +10512,6 @@
 
 # captare-upload: uploader setting (Destination Settings)
 "Bucket" = "Bucket"
-
-# captare-upload: uploader setting (Destination Settings)
-"Access Key ID" = "Access Key ID"
-
-# captare-upload: uploader setting (Destination Settings)
-"Secret Access Key" = "Secret Access Key"
 
 # captare-upload: uploader setting (Destination Settings)
 "Object Path" = "Object Path"

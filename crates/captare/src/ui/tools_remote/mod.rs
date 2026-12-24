@@ -4,8 +4,8 @@
 //!   delete and upload files on configured destinations that support listing
 //!   (see [`captare_upload::browse`]).
 //! * **Analyze image** (ShareX "Analyze image"): opt-in description of an image by a
-//!   user-configured AI provider (see [`captare_upload::ai`]). Nothing is sent unless an
-//!   API key is configured and the user asks for it.
+//!   user-configured AI provider (see [`captare_upload::ai`]). Nothing is sent unless one
+//!   is configured and the user asks for it.
 //!
 //! All network and file IO runs on the background executor.
 
@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use captare_core::ai_providers;
 use captare_core::config::{AiSettings, Secrets, UploadSettings};
 use captare_upload::browse::{self, RemoteEntry};
 use captare_upload::{Registry, UploadContext, UploadData};
@@ -33,7 +34,6 @@ pub use analyze::{analyze_image, open_analyze};
 pub use browser::{open_remote_browser, pick_folder};
 
 use crate::ui::dialogs::IMAGE_FILTER;
-const SECRET_KEY: &str = "ai.api_key";
 
 use crate::ui::window::tool_window_options as window_options;
 

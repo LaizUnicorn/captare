@@ -7928,12 +7928,6 @@
 "Remove Key" = "키 제거"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key." = "개인 정보: 분석을 클릭하면 이미지와 프롬프트가 구성된 제공자에게 전송됩니다. 그 전에는 아무것도 전송되지 않으며, API 키가 없으면 전혀 전송되지 않습니다."
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key." = "개인 정보: 분석을 클릭하면 이미지와 프롬프트가 {host}(으)로 전송됩니다. 그 전에는 아무것도 전송되지 않으며, API 키가 없으면 전혀 전송되지 않습니다."
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Prompt" = "프롬프트"
 
 # crates/captare/src/ui/tools_remote/browser.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -10905,3 +10899,90 @@
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "예: https://polr.example.com"
+
+# Analyze Image: AI providers
+"API key (only if your server asks for one)" = "API 키(서버에서 요구하는 경우에만)"
+
+"AWS Region" = "AWS 리전"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Access Key" = "액세스 키"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Add Custom Provider" = "사용자 지정 공급자 추가"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Built-in list of the models that can read pictures. With an API key, Captare loads the current one." = "이미지를 읽을 수 있는 모델의 내장 목록입니다. API 키가 있으면 Captare가 최신 목록을 불러옵니다."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Cannot load the models: {error}" = "모델을 불러올 수 없습니다: {error}"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model in the settings below first (nothing has been sent)" = "먼저 아래 설정에서 모델을 선택하세요(아무것도 전송되지 않았습니다)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model or type its name" = "모델을 선택하거나 이름을 입력하세요"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Custom Provider" = "사용자 지정 공급자"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Load the List Again" = "목록 다시 불러오기"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Loading the models…" = "모델을 불러오는 중…"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Name of your deployment" = "배포 이름"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"No model that can read pictures was found. You can still type a name." = "이미지를 읽을 수 있는 모델을 찾지 못했습니다. 이름을 직접 입력할 수 있습니다."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Not in the list: the name is used as you typed it." = "목록에 없습니다. 입력한 이름을 그대로 사용합니다."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"On This Computer or in Your Network" = "이 컴퓨터 또는 네트워크"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Only models that can read pictures are listed." = "이미지를 읽을 수 있는 모델만 표시됩니다."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"If the server says which models can read pictures, only those are listed." = "서버가 이미지를 읽을 수 있는 모델을 알려 주면 해당 모델만 표시됩니다."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Other Providers" = "기타 공급자"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Paste your secret access key" = "비밀 액세스 키를 붙여넣으세요"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "개인정보: 이미지와 프롬프트는 분석을 클릭할 때만 설정된 공급자에게 전송되며 그 전에는 전송되지 않습니다."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Privacy: your image and prompt are sent to {host} when you click Analyze, never before. Opening the list of models only asks for that list." = "개인정보: 이미지와 프롬프트는 분석을 클릭할 때만 {host}(으)로 전송되며 그 전에는 전송되지 않습니다. 모델 목록을 열면 그 목록만 요청합니다."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Provider" = "공급자"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Provider removed" = "공급자를 제거했습니다"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Remove Provider" = "공급자 제거"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Session Token (only for temporary keys)" = "세션 토큰(임시 키에만 필요)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Set the address in the settings below first (nothing has been sent)" = "먼저 아래 설정에서 주소를 지정하세요(아무것도 전송되지 않았습니다)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Show Models" = "모델 표시"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Sign In With" = "로그인 방법"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "배포에 지정한 이름을 사용하세요. 다음은 이미지를 읽을 수 있는 모델의 일반적인 이름입니다."
+

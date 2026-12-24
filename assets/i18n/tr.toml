@@ -7928,12 +7928,6 @@
 "Remove Key" = "Anahtarı kaldır"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key." = "Gizlilik: Analiz et'e tıkladığınızda görüntü ve istem yapılandırılmış sağlayıcıya gönderilir. Bundan önce hiçbir şey gönderilmez; API anahtarı olmadan da hiçbir şey gönderilmez."
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key." = "Gizlilik: Analiz et'e tıkladığınızda görüntü ve istem şuraya gönderilir: {host}. Bundan önce hiçbir şey gönderilmez; API anahtarı olmadan da hiçbir şey gönderilmez."
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Prompt" = "İstem"
 
 # crates/captare/src/ui/tools_remote/browser.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
@@ -10905,3 +10899,90 @@
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://polr.example.com" = "ör. https://polr.example.com"
+
+# Analyze Image: AI providers
+"API key (only if your server asks for one)" = "API anahtarı (yalnızca sunucunuz isterse)"
+
+"AWS Region" = "AWS Bölgesi"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Access Key" = "Erişim Anahtarı"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Add Custom Provider" = "Özel Sağlayıcı Ekle"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Built-in list of the models that can read pictures. With an API key, Captare loads the current one." = "Resimleri okuyabilen modellerin yerleşik listesi. Bir API anahtarıyla Captare güncel listeyi yükler."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Cannot load the models: {error}" = "Modeller yüklenemiyor: {error}"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model in the settings below first (nothing has been sent)" = "Önce aşağıdaki ayarlardan bir model seçin (hiçbir şey gönderilmedi)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model or type its name" = "Bir model seçin veya adını yazın"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Custom Provider" = "Özel Sağlayıcı"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Load the List Again" = "Listeyi Yeniden Yükle"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Loading the models…" = "Modeller yükleniyor…"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Name of your deployment" = "Dağıtımınızın adı"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"No model that can read pictures was found. You can still type a name." = "Resimleri okuyabilen bir model bulunamadı. Yine de bir ad yazabilirsiniz."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Not in the list: the name is used as you typed it." = "Listede yok: ad, yazdığınız gibi kullanılır."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"On This Computer or in Your Network" = "Bu Bilgisayarda veya Ağınızda"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Only models that can read pictures are listed." = "Yalnızca resimleri okuyabilen modeller listelenir."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"If the server says which models can read pictures, only those are listed." = "Sunucu hangi modellerin resimleri okuyabildiğini bildirirse yalnızca onlar listelenir."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Other Providers" = "Diğer Sağlayıcılar"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Paste your secret access key" = "Gizli erişim anahtarınızı yapıştırın"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "Gizlilik: Resminiz ve isteminiz, Analiz Et'e tıkladığınızda ayarlı sağlayıcıya gönderilir, asla daha önce değil."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Privacy: your image and prompt are sent to {host} when you click Analyze, never before. Opening the list of models only asks for that list." = "Gizlilik: Resminiz ve isteminiz, Analiz Et'e tıkladığınızda {host} adresine gönderilir, asla daha önce değil. Model listesini açmak yalnızca o listeyi ister."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Provider" = "Sağlayıcı"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Provider removed" = "Sağlayıcı kaldırıldı"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Remove Provider" = "Sağlayıcıyı Kaldır"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Session Token (only for temporary keys)" = "Oturum Belirteci (yalnızca geçici anahtarlar için)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Set the address in the settings below first (nothing has been sent)" = "Önce aşağıdaki ayarlarda adresi belirleyin (hiçbir şey gönderilmedi)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Show Models" = "Modelleri Göster"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Sign In With" = "Oturum Açma Yöntemi"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "Dağıtımınıza verdiğiniz adı kullanın. Bunlar, resimleri okuyabilen modellerin olağan adlarıdır."
+
