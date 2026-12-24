@@ -5311,10 +5311,91 @@
 "Remove Key" = "Rimuovi chiave"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key." = "Privacy: quando fai clic su Analizza, l'immagine e il prompt vengono inviati al provider configurato. Prima non viene inviato nulla, e senza una chiave API non viene inviato niente."
+"API key (only if your server asks for one)" = "Chiave API (solo se il server la richiede)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key." = "Privacy: quando fai clic su Analizza, l'immagine e il prompt vengono inviati a {host}. Prima non viene inviato nulla, e senza una chiave API non viene inviato niente."
+"AWS Region" = "Regione AWS"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Access Key" = "Chiave di accesso"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Add Custom Provider" = "Aggiungi provider personalizzato"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Built-in list of the models that can read pictures. With an API key, Captare loads the current one." = "Elenco integrato dei modelli che possono leggere le immagini. Con una chiave API, Captare carica quello attuale."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Cannot load the models: {error}" = "Impossibile caricare i modelli: {error}"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model in the settings below first (nothing has been sent)" = "Scegli prima un modello nelle impostazioni qui sotto (non è stato inviato nulla)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model or type its name" = "Scegli un modello o digitane il nome"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Custom Provider" = "Provider personalizzato"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Load the List Again" = "Ricarica l'elenco"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Loading the models…" = "Caricamento dei modelli…"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Name of your deployment" = "Nome della tua distribuzione"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"No model that can read pictures was found. You can still type a name." = "Nessun modello in grado di leggere le immagini trovato. Puoi comunque digitare un nome."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Not in the list: the name is used as you typed it." = "Non è nell'elenco: il nome viene usato così come l'hai digitato."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"On This Computer or in Your Network" = "Su questo computer o nella tua rete"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Only models that can read pictures are listed." = "Sono elencati solo i modelli che possono leggere le immagini."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"If the server says which models can read pictures, only those are listed." = "Se il server indica quali modelli possono leggere le immagini, vengono elencati solo quelli."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Other Providers" = "Altri provider"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Paste your secret access key" = "Incolla la tua chiave di accesso segreta"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "Privacy: l'immagine e il prompt vengono inviati al provider configurato quando fai clic su Analizza, mai prima."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Privacy: your image and prompt are sent to {host} when you click Analyze, never before. Opening the list of models only asks for that list." = "Privacy: l'immagine e il prompt vengono inviati a {host} quando fai clic su Analizza, mai prima. L'apertura dell'elenco dei modelli richiede solo quell'elenco."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Provider" = "Provider"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Provider removed" = "Provider rimosso"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Remove Provider" = "Rimuovi provider"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Session Token (only for temporary keys)" = "Token di sessione (solo per chiavi temporanee)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Set the address in the settings below first (nothing has been sent)" = "Imposta prima l'indirizzo nelle impostazioni qui sotto (non è stato inviato nulla)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Show Models" = "Mostra modelli"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Sign In With" = "Accedi con"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "Usa il nome che hai dato alla tua distribuzione. Questi sono i nomi abituali dei modelli che possono leggere le immagini."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Prompt" = "Prompt"

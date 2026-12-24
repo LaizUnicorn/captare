@@ -5311,10 +5311,91 @@
 "Remove Key" = "キーを削除"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key." = "プライバシー: 「分析」をクリックすると、画像とプロンプトが設定済みのプロバイダーに送信されます。それまでは何も送信されず、API キーがなければ一切送信されません。"
+"API key (only if your server asks for one)" = "API キー（サーバーが求める場合のみ）"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key." = "プライバシー: 「分析」をクリックすると、画像とプロンプトが {host} に送信されます。それまでは何も送信されず、API キーがなければ一切送信されません。"
+"AWS Region" = "AWS リージョン"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Access Key" = "アクセスキー"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Add Custom Provider" = "カスタムプロバイダーを追加"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Built-in list of the models that can read pictures. With an API key, Captare loads the current one." = "画像を読み取れるモデルの内蔵リストです。API キーがあれば、Captare が最新のリストを読み込みます。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Cannot load the models: {error}" = "モデルを読み込めません: {error}"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model in the settings below first (nothing has been sent)" = "先に下の設定でモデルを選んでください（何も送信されていません）"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model or type its name" = "モデルを選ぶか、名前を入力"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Custom Provider" = "カスタムプロバイダー"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Load the List Again" = "リストを再読み込み"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Loading the models…" = "モデルを読み込み中…"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Name of your deployment" = "デプロイの名前"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"No model that can read pictures was found. You can still type a name." = "画像を読み取れるモデルが見つかりませんでした。名前を入力することはできます。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Not in the list: the name is used as you typed it." = "リストにありません。入力した名前がそのまま使われます。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"On This Computer or in Your Network" = "このコンピューターまたはネットワーク内"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Only models that can read pictures are listed." = "画像を読み取れるモデルだけが表示されます。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"If the server says which models can read pictures, only those are listed." = "画像を読み取れるモデルをサーバーが示す場合は、それらだけが表示されます。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Other Providers" = "その他のプロバイダー"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Paste your secret access key" = "シークレットアクセスキーを貼り付け"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "プライバシー: 画像とプロンプトは「分析」をクリックしたときに設定済みのプロバイダーへ送信され、それより前に送信されることはありません。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Privacy: your image and prompt are sent to {host} when you click Analyze, never before. Opening the list of models only asks for that list." = "プライバシー: 画像とプロンプトは「分析」をクリックしたときに {host} へ送信され、それより前に送信されることはありません。モデルのリストを開くと、そのリストだけを問い合わせます。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Provider" = "プロバイダー"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Provider removed" = "プロバイダーを削除しました"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Remove Provider" = "プロバイダーを削除"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Session Token (only for temporary keys)" = "セッショントークン（一時的なキーの場合のみ）"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Set the address in the settings below first (nothing has been sent)" = "先に下の設定でアドレスを指定してください（何も送信されていません）"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Show Models" = "モデルを表示"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Sign In With" = "サインイン方法"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "デプロイに付けた名前を使ってください。これらは画像を読み取れるモデルの一般的な名前です。"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Prompt" = "プロンプト"

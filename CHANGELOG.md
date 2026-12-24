@@ -3,6 +3,26 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Added
+
+- Analyze Image has its own entries for OpenAI, Anthropic, Google DeepMind, Microsoft, NVIDIA, Meta,
+  Amazon Web Services, xAI, Mistral AI and DeepSeek, each with the models that can read pictures.
+  Captare loads a provider's current list with your key, so new models appear on their own
+- Every provider keeps its own API key, address and model. Amazon Web Services works with a Bedrock
+  API key or with an access key
+- Ollama, LM Studio and your own providers (Add Custom Provider), on this computer, in your network
+  or on the internet. Local ones need no key
+- What you set up before stays as it is, under OpenAI-compatible or Anthropic
+
+### Improved
+
+- Analyze Image says what is wrong when a provider refuses: the key, the model, too many requests,
+  no credit left, or a model that can't read pictures
+- Models that think before they answer get extra room for it (`ai.thinking_tokens`), so they no
+  longer run out before the description
+
 ## 0.1.33 - 2026-12-23
 
 ### Added
