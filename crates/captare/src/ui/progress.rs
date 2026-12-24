@@ -251,7 +251,7 @@ fn telling(r: &[Running], now: Instant) -> Option<Told> {
     let known: Vec<_> = r.iter().filter(|u| u.total > 0).collect();
     let (done, total) = known.iter().fold((0u64, 0u64), |(d, t), u| (d.saturating_add(u.done.min(u.total)), t.saturating_add(u.total)));
     // All of it sent: waiting for the server has no number.
-    let fraction = (total > 0 && done < total).then(|| (done as f64 / total as f64) as f32);
+    let fraction = (total > 0 && done < total).then_some((done as f64 / total as f64) as f32);
     // Work that runs side by side is done when the slowest is.
     let left = known.iter().filter_map(|u| time_left(now - u.begun, u.done, u.total)).max();
     let mut line = Vec::new();
