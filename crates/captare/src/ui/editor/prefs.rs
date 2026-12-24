@@ -205,10 +205,17 @@ impl Prefs {
 
     /// Write in the background; failures are only logged.
     pub(super) fn save(&self) {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let Ok(json) = serde_json::to_vec_pretty(self) else {
             return;
         };
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         std::thread::spawn(move || {
+            let _lock = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            if SEQ.load(std::sync::atomic::Ordering::SeqCst) != seq {
+                return;
+            }
             let p = path();
             if let Some(dir) = p.parent() {
                 let _ = std::fs::create_dir_all(dir);

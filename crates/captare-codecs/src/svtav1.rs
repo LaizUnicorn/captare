@@ -214,7 +214,11 @@ impl Encoder {
         }
         for i in 0..3 {
             let (w, rows) = if i == 0 { (self.width as usize, self.height as usize) } else { (self.width.div_ceil(2) as usize, self.height.div_ceil(2) as usize) };
-            if strides[i] < w || planes[i].len() < strides[i] * (rows - 1) + w {
+            if strides[i] < w || strides[i] > i32::MAX as usize {
+                bail!("SVT-AV1: bad stride {} for plane {i}", strides[i]);
+            }
+            let needed = strides[i].checked_mul(rows - 1).and_then(|v| v.checked_add(w)).ok_or_else(|| anyhow::anyhow!("SVT-AV1: plane {i} size overflow"))?;
+            if planes[i].len() < needed {
                 bail!("SVT-AV1: plane {i} is too small");
             }
         }

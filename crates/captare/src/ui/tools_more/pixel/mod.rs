@@ -127,6 +127,7 @@ pub(super) struct PixelEditor {
     grid: bool,
     /// Tile grid every N pixels (0 = off).
     tile: u32,
+    load_gen: u64,
     stroke: Option<Stroke>,
     /// Last pencil point, for Shift+click lines.
     last_point: Option<Px>,
@@ -210,6 +211,7 @@ impl PixelEditor {
             mirror_y: false,
             fill_mode: FillMode::Contiguous,
             tolerance: 0,
+            load_gen: 0,
             history: History::default(),
             zoom: 16.0,
             pan: (0.0, 0.0),
@@ -311,11 +313,16 @@ impl PixelEditor {
     }
 
     fn load(&mut self, p: PathBuf, cx: &mut Context<Self>) {
+        self.load_gen = self.load_gen.wrapping_add(1);
+        let generation = self.load_gen;
         self.status = tr("Loading…").into();
         cx.spawn(async move |this, cx| {
             let p2 = p.clone();
             let r = cx.background_spawn(async move { captare_image::encode::open(&p2) }).await;
             let _ = this.update(cx, |v, cx| {
+                if v.load_gen != generation {
+                    return;
+                }
                 match r {
                     Ok(img) if img.width() <= MAX_SIDE && img.height() <= MAX_SIDE => {
                         v.status = format!("{} × {}", img.width(), img.height());
@@ -340,9 +347,14 @@ impl PixelEditor {
         let Some((p, img)) = self.large.take() else {
             return;
         };
+        self.load_gen = self.load_gen.wrapping_add(1);
+        let generation = self.load_gen;
         cx.spawn(async move |this, cx| {
             let out = cx.background_spawn(async move { captare_image::encode::thumbnail(&img, side, side) }).await;
             let _ = this.update(cx, |v, cx| {
+                if v.load_gen != generation {
+                    return;
+                }
                 v.status = trf!("Downscaled to {w} × {h}", w = out.width(), h = out.height());
                 // Not the file's picture any more: Save must not shrink the original.
                 let name = format!("{}_{}x{}", stem_of(Some(&p), "pixel-art"), out.width(), out.height());

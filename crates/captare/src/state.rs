@@ -43,15 +43,16 @@ impl AppState {
     pub fn update_config(cx: &mut App, f: impl FnOnce(&mut Config)) {
         let st = cx.global_mut::<AppState>();
         let before = log::log_enabled!(log::Level::Info).then(|| st.config.clone());
+        let logging_before = st.config.logging.clone();
         let integrity_before = st.config.integrity.clone();
         f(&mut st.config);
         let integrity_after = (st.config.integrity != integrity_before).then(|| st.config.integrity.clone());
+        if st.config.logging != logging_before {
+            captare_core::logs::configure(st.config.logging.clone());
+        }
         if let Some(b) = before {
             for c in st.config.changes_from(&b) {
                 log::info!("setting changed: {c}");
-            }
-            if st.config.logging != b.logging {
-                captare_core::logs::configure(st.config.logging.clone());
             }
         }
         // Before the file is written: a camera in use is let go at once.

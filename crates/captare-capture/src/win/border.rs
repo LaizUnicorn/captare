@@ -5,8 +5,8 @@ use std::sync::{Mutex, PoisonError};
 use super::*;
 use windows::Win32::Foundation::{GetLastError, SetLastError, WIN32_ERROR};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SW_RESTORE, SWP_FRAMECHANGED, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowLongW, ShowWindow, WINDOW_LONG_PTR_INDEX, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE,
-    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    IsZoomed, SW_RESTORE, SWP_FRAMECHANGED, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowLongW, ShowWindow, WINDOW_LONG_PTR_INDEX, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
+    WS_EX_STATICEDGE, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
 
 /// How a window was before its border went.
@@ -66,7 +66,7 @@ pub fn set_borderless(id: &str, on: bool, keep_taskbar: bool) -> Result<()> {
     }
     // SAFETY: plain calls on a window that may close at any time, which gives errors.
     unsafe {
-        if IsIconic(h).as_bool() {
+        if IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);
         }
         let place = |r: Rect| SetWindowPos(h, None, r.x, r.y, r.w, r.h, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE).context("moving the window");

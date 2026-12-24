@@ -112,8 +112,9 @@ impl Uploader for Imgur {
 /// The ID in the album setting, which may be the album's address (`…/a/AbCdE12`, or
 /// `…/a/some-title-AbCdE12`).
 fn imgur_album(s: &str) -> Result<Option<String>> {
-    let last = s.trim().trim_end_matches('/').rsplit('/').next().unwrap_or_default();
-    let id = last.split(['?', '#']).next().unwrap_or_default().rsplit('-').next().unwrap_or_default();
+    let base = s.trim().split(['?', '#']).next().unwrap_or_default();
+    let last = base.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    let id = last.rsplit('-').next().unwrap_or_default();
     if id.is_empty() {
         return Ok(None);
     }

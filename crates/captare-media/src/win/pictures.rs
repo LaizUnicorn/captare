@@ -307,7 +307,7 @@ impl StreamPictures {
                 self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)?;
                 self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0)?;
             }
-            return given.and_then(|()| self.collect()).or_else(|e| self.pass_over(e));
+            return given.and_then(|()| self.collect().map(|_| ())).or_else(|e| self.pass_over(e));
         };
         if let Some(s) = &mut self.stored {
             if data.is_empty() {
@@ -373,7 +373,7 @@ impl StreamPictures {
             buf.SetCurrentLength(data.len() as u32)?;
             let s = MFCreateSample()?;
             s.AddBuffer(&buf)?;
-            let at = time.map(|t| (t * 1e7).round() as i64 + EARLY);
+            let at = time.map(|t| ((t * 1e7).round() as i64).saturating_add(EARLY));
             self.key.get_or_insert(at);
             if let Some(t) = at {
                 s.SetSampleTime(t)?;
@@ -387,11 +387,9 @@ impl StreamPictures {
         loop {
             // SAFETY: valid decoder and sample.
             match unsafe { self.mft.ProcessInput(0, &s, 0) } {
-                Ok(()) => return self.collect(),
+                Ok(()) => return self.collect().map(|_| ()),
                 Err(e) if e.code() == MF_E_NOTACCEPTING => {
-                    let before = self.ready.list.len();
-                    self.collect()?;
-                    if self.ready.list.len() == before {
+                    if !self.collect()? {
                         bail!("the decoder takes nothing more");
                     }
                 }
@@ -415,9 +413,11 @@ impl StreamPictures {
         Ok(())
     }
 
-    /// Takes every picture that is done.
-    fn collect(&mut self) -> Result<()> {
+    /// Takes every picture that is done. Returns whether any output sample was produced
+    /// (including open-GOP frames that were skipped).
+    fn collect(&mut self) -> Result<bool> {
         let mut changes = 0;
+        let mut got = false;
         loop {
             // SAFETY: the output buffer and sample are valid for the call.
             unsafe {
@@ -435,7 +435,7 @@ impl StreamPictures {
                 drop(ManuallyDrop::take(&mut b[0].pEvents));
                 match r {
                     Ok(()) => {}
-                    Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(()),
+                    Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(got),
                     Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
                         changes += 1;
                         if changes > 8 {
@@ -446,7 +446,8 @@ impl StreamPictures {
                     }
                     Err(e) => return Err(e).context("decoding"),
                 }
-                let Some(sample) = sample else { return Ok(()) };
+                let Some(sample) = sample else { return Ok(got) };
+                got = true;
                 // (Without one it counts from 0.)
                 let told = sample.GetSampleTime().ok().filter(|t| *t > EARLY / 2);
                 let at = told;
@@ -465,7 +466,7 @@ impl StreamPictures {
                 let mb = sample.ConvertToContiguousBuffer()?;
                 let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
                 mb.Lock(&mut p, None, Some(&mut len))?;
-                let data = std::slice::from_raw_parts(p, len as usize).to_vec();
+                let data = if p.is_null() || len == 0 { Vec::new() } else { std::slice::from_raw_parts(p, len as usize).to_vec() };
                 mb.Unlock()?;
                 let need = self.now.stride as usize * self.now.coded_height as usize * 3 / 2;
                 if data.len() < need {

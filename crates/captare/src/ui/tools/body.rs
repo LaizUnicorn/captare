@@ -788,7 +788,7 @@ impl ToolView {
         let settings = AppState::config(cx).upload.clone();
         self.job(
             cx,
-            move |cancel| download(&url, &settings, &cancel),
+            move |cancel| download(&url, &settings, &cancel, true),
             |v, path, cx| {
                 // Cancelled just as it ended. (The upload has its own notifications.)
                 if v.s.cancel.load(Ordering::Relaxed) {

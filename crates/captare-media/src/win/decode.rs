@@ -1329,7 +1329,10 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
             f.read_exact(&mut b).ok()?;
             break (pos + head, b);
         }
-        pos += size;
+        pos = pos.checked_add(size)?;
+        if pos > len {
+            return None;
+        }
     };
     fn boxes(b: &[u8]) -> Vec<(&[u8], &[u8])> {
         let mut out = Vec::new();
@@ -1339,12 +1342,13 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
             let kind = &b[i + 4..i + 8];
             let mut head = 8;
             if size == 1 && i + 16 <= b.len() {
-                size = u64::from_be_bytes(b[i + 8..i + 16].try_into().unwrap()) as usize;
+                let Ok(s) = usize::try_from(u64::from_be_bytes(b[i + 8..i + 16].try_into().unwrap())) else { break };
+                size = s;
                 head = 16;
             } else if size == 0 {
                 size = b.len() - i;
             }
-            if size < head || i + size > b.len() {
+            if size < head || i.checked_add(size).is_none_or(|end| end > b.len()) {
                 break;
             }
             out.push((kind, &b[i + head..i + size]));
@@ -1372,7 +1376,7 @@ fn mp4_edits(path: &std::path::Path) -> Option<Edits> {
         let Some(mdia) = child(trak, b"mdia") else { continue };
         let Some(hdlr) = child(mdia, b"hdlr") else { continue };
         let Some(mdhd) = child(mdia, b"mdhd") else { continue };
-        let handler = hdlr.get(8..12)?;
+        let Some(handler) = hdlr.get(8..12) else { continue };
         let timescale = if mdhd.first() == Some(&1) { u32::from_be_bytes(mdhd.get(20..24)?.try_into().ok()?) } else { u32::from_be_bytes(mdhd.get(12..16)?.try_into().ok()?) };
         if timescale == 0 {
             continue;

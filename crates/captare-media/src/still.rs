@@ -395,7 +395,7 @@ mod heif_colour {
                 let len = if len_size > 0 { be(d, o, len_size)? } else { 0 };
                 o += len_size;
                 if id == item as u64 {
-                    out.push((base + off, len));
+                    out.push((base.checked_add(off)?, len));
                 }
             }
             if id == item as u64 {

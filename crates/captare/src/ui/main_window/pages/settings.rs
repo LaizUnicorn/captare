@@ -1244,6 +1244,7 @@ impl MainWindow {
                                     let st = AppState::get(cx);
                                     let notes = c.sanitize_import(&st.config, &|id| st.secrets.has_any_for(id));
                                     let before = AppState::config(cx).clone();
+                                    c.load_error = before.load_error.clone();
                                     AppState::update_config(cx, |cfg| *cfg = c);
                                     crate::app::apply_config(&before, cx);
                                     let body = if notes.is_empty() { String::new() } else { trf!("Please review: {notes}", notes = notes.join("; ")) };

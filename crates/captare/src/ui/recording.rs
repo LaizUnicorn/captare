@@ -786,6 +786,9 @@ fn restart(cx: &mut App) {
     }
     let Some(g) = take_recording(cx) else { return };
     let (t, Some(o)) = (g.task.unwrap_or_else(Task::start), g.origin) else { return };
+    if STARTING.swap(true, Ordering::SeqCst) {
+        return log::info!("{t}restart skipped: another recording is already starting");
+    }
     log::info!("{t}recording discarded, to start again");
     let slot = AppState::get(cx).recorder.clone();
     let (workflow, output) = (g.workflow, g.output);
@@ -798,7 +801,10 @@ fn restart(cx: &mut App) {
         })
         .await;
         drop(output);
-        cx.update(|cx| begin(o.gif, o.target, Some(o.area), workflow, None, false, cx));
+        cx.update(|cx| {
+            STARTING.store(false, Ordering::SeqCst);
+            begin(o.gif, o.target, Some(o.area), workflow, None, false, cx);
+        });
     })
     .detach();
 }
@@ -1034,7 +1040,7 @@ impl Bar {
         }
         let Some(k) = bar_key(ev.keystroke.key.as_str()) else { return };
         log::info!("recording bar key: {k:?}");
-        // The question takes the keys: Enter (or the same key again) does it, any other keeps.
+        // The question takes the keys: Enter (or R again for restart) does it; Esc and any other key keep the recording.
         if let Some(ask) = self.ask.take() {
             cx.notify();
             cx.stop_propagation();

@@ -3196,16 +3196,16 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 return;
                             };
                             let mut state = client.borrow_mut();
-                            if paths.is_empty() {
-                                crate::set_dropped_text(Some(text));
-                            }
                             let input = state.drag.complete_uri_read(
                                 uri_read_generation,
                                 data_offer,
                                 drag_window,
                                 position,
-                                gpui::ExternalPaths(paths),
+                                gpui::ExternalPaths(paths.clone()),
                             );
+                            if input.is_some() && paths.is_empty() {
+                                crate::set_dropped_text(Some(text));
+                            }
 
                             drop(state);
                             if let Some((drag_window, input)) = input {

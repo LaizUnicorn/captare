@@ -136,7 +136,7 @@ impl TrayMenu {
     #[cfg(windows)]
     fn fit(&self, window: &mut Window, cx: &App) {
         use windows::Win32::Foundation::{HWND, RECT};
-        use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
+        use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
         let h = level_height(self.menu, &self.path, cx).min(self.max_h);
         let Some(hwnd) = crate::ui::overlay::win32_handle(window) else { return };
         let s = window.scale_factor();
@@ -151,20 +151,14 @@ impl TrayMenu {
         if taller.abs() <= 1 {
             return;
         }
-        // gpui resizes (keeping the top left corner) so it draws at the new size; a menu
-        // above the taskbar then moves up to keep its bottom edge.
-        window.resize(gpui::size(px(self.menu.width()), px(h)));
-        if self.upward {
-            let hwnd = hwnd.0 as isize;
-            // Later, like gpui's own resizing: Windows tells the window at once, while the
-            // app is busy here.
-            cx.spawn(async move |_| {
-                // SAFETY: moves a window of this process; a closed one only fails.
-                unsafe {
-                    let _ = SetWindowPos(HWND(hwnd as *mut _), None, r.left, r.top - taller, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-                }
-            })
-            .detach();
+        // Resize and (when anchored above the taskbar) move in a single atomic call so
+        // rapid submenu switches can never read a stale `r.top`.
+        let outer_w = r.right - r.left;
+        let outer_h = (r.bottom - r.top) + taller;
+        let top = if self.upward { r.bottom - outer_h } else { r.top };
+        // SAFETY: moves and resizes a window of this process; a closed one only fails.
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, r.left, top, outer_w, outer_h, SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
 
@@ -214,14 +208,19 @@ impl Render for TrayMenu {
         }
         window_root(&t)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|v, ev: &gpui::KeyDownEvent, window, cx| match ev.keystroke.key.as_str() {
-                "escape" if !v.path.is_empty() => {
-                    let mut p = v.path.clone();
-                    p.pop();
-                    v.go(p, window, cx);
+            .on_key_down(cx.listener(|v, ev: &gpui::KeyDownEvent, window, cx| {
+                if ev.is_held {
+                    return;
                 }
-                "escape" => TrayMenu::close(window),
-                _ => {}
+                match ev.keystroke.key.as_str() {
+                    "escape" if !v.path.is_empty() => {
+                        let mut p = v.path.clone();
+                        p.pop();
+                        v.go(p, window, cx);
+                    }
+                    "escape" => TrayMenu::close(window),
+                    _ => {}
+                }
             }))
             .border_1()
             .border_color(t.border)

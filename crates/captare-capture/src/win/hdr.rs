@@ -116,10 +116,17 @@ fn grab(adapter: &IDXGIAdapter, output: &IDXGIOutput, white: f32, rotation: DXGI
                 dup.ReleaseFrame()?;
                 continue;
             };
-            let tex: ID3D11Texture2D = res.cast()?;
+            let tex: ID3D11Texture2D = match res.cast() {
+                Ok(t) => t,
+                Err(e) => {
+                    let _ = dup.ReleaseFrame();
+                    return Err(e.into());
+                }
+            };
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             tex.GetDesc(&mut desc);
             if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
+                let _ = dup.ReleaseFrame();
                 bail!("unexpected pixel format {:?}", desc.Format);
             }
             let staging = D3D11_TEXTURE2D_DESC { Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, MiscFlags: 0, MipLevels: 1, ArraySize: 1, ..desc };

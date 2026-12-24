@@ -476,14 +476,14 @@ impl HistoryWindow {
             }
             Some(Ok(st)) => st,
         };
-        let bar_row = |label: String, n: u64, max: u64| {
+        let bar_row = |section: &str, label: String, n: u64, max: u64| {
             let frac = if max == 0 { 0.0 } else { n as f32 / max as f32 };
             div()
                 .flex()
                 .items_center()
                 .gap_3()
                 .h(px(24.0))
-                .child(div().id(ElementId::Name(format!("hw-bar-{label}").into())).w(px(140.0)).flex_none().truncate().text_sm().tooltip(text_tooltip(label.clone())).child(label))
+                .child(div().id(ElementId::Name(format!("hw-bar-{section}-{label}").into())).w(px(140.0)).flex_none().truncate().text_sm().tooltip(text_tooltip(label.clone())).child(label))
                 .child(div().flex_1().h(px(10.0)).rounded_full().bg(with_alpha(t.border, 0.4)).child(div().h_full().rounded_full().bg(t.accent).w(gpui::relative(frac.max(0.01)))))
                 .child(div().w(px(48.0)).flex_none().text_right().text_sm().text_color(t.text_muted).child(n.to_string()))
         };
@@ -494,14 +494,14 @@ impl HistoryWindow {
             kinds = kinds.child(muted(tr("No entries yet."), t));
         }
         for (k, n) in &st.by_kind {
-            kinds = kinds.child(bar_row(kind_label(*k).to_string(), *n, max_kind));
+            kinds = kinds.child(bar_row("kind", kind_label(*k).to_string(), *n, max_kind));
         }
         let mut hosts = card(Some(tr("By Host")), t);
         if st.by_host.is_empty() {
             hosts = hosts.child(muted(tr("No uploads yet."), t));
         }
         for (h, n) in st.by_host.iter().take(12) {
-            hosts = hosts.child(bar_row(h.clone(), *n, max_host));
+            hosts = hosts.child(bar_row("host", h.clone(), *n, max_host));
         }
         let max_ext = st.by_extension.iter().map(|(_, n)| *n).max().unwrap_or(0);
         let mut exts = card(Some(tr("By File Type")), t);
@@ -509,7 +509,7 @@ impl HistoryWindow {
             exts = exts.child(muted(tr("No files yet."), t));
         }
         for (e, n) in st.by_extension.iter().take(12) {
-            exts = exts.child(bar_row(format!(".{e}"), *n, max_ext));
+            exts = exts.child(bar_row("ext", format!(".{e}"), *n, max_ext));
         }
         let mut programs = card(Some(tr("By Program")), t);
         if st.by_program.is_empty() {
@@ -517,7 +517,7 @@ impl HistoryWindow {
         }
         let max_program = st.by_program.iter().map(|(_, n)| *n).max().unwrap_or(0);
         for (p, n) in st.by_program.iter().take(12) {
-            programs = programs.child(bar_row(p.clone(), *n, max_program));
+            programs = programs.child(bar_row("prog", p.clone(), *n, max_program));
         }
         // Last 30 days as a column chart.
         let today = Local::now().date_naive();
@@ -552,7 +552,7 @@ impl HistoryWindow {
         let mut weekdays = card(Some(tr("By Weekday")), t);
         let max_weekday = st.by_weekday.iter().copied().max().unwrap_or(0);
         for (d, n) in picture::weekdays(today).into_iter().zip(st.by_weekday) {
-            weekdays = weekdays.child(bar_row(d.format("%A").to_string(), n, max_weekday));
+            weekdays = weekdays.child(bar_row("day", d.format("%A").to_string(), n, max_weekday));
         }
         // The last 12 months, a column per week.
         let weeks = picture::weeks(&st.by_day, today);

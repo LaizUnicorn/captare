@@ -131,6 +131,12 @@
 "Hotkeys disabled" = "Hotkeys disabled"
 
 # crates/captare/src/app.rs
+"Workflow \"{name}\" is turned off" = "Workflow \"{name}\" is turned off"
+
+# crates/captare/src/app.rs
+"Turn it back on in Workflows." = "Turn it back on in Workflows."
+
+# crates/captare/src/app.rs
 "Workflow \"{name}\" can't run" = "Workflow \"{name}\" can't run"
 
 # crates/captare/src/app.rs
@@ -222,6 +228,12 @@
 
 # crates/captare/src/backup.rs
 "Backup Made" = "Backup Made"
+
+# crates/captare/src/browser.rs
+"Uploads are turned off" = "Uploads are turned off"
+
+# crates/captare/src/browser.rs
+"Only pictures can be sent from a data: link" = "Only pictures can be sent from a data: link"
 
 # crates/captare/src/browser.rs
 "Only web links (http and https) can be sent to Captare" = "Only web links (http and https) can be sent to Captare"
@@ -788,10 +800,10 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "Settings"
 
-# crates/captare/src/pipeline.rs, crates/captare/src/updater.rs
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/tools_remote/analyze.rs, crates/captare/src/updater.rs
 "The administrator of this computer turned it off." = "The administrator of this computer turned it off."
 
-# crates/captare/src/pipeline.rs
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/tools_remote/analyze.rs
 "Turn it back on in Settings, under Uploads & Privacy." = "Turn it back on in Settings, under Uploads & Privacy."
 
 # crates/captare/src/pipeline.rs
@@ -946,6 +958,9 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/task_windows.rs
 "Uploaded to {host}" = "Uploaded to {host}"
+
+# crates/captare/src/pipeline.rs, crates/captare/src/ui/tools_remote/analyze.rs
+"Uploads are turned off." = "Uploads are turned off."
 
 # crates/captare/src/pipeline.rs
 "Shared with {service}" = "Shared with {service}"

@@ -207,7 +207,8 @@ pub fn set_auto_capture(want: Option<bool>, workflow: Option<String>, cx: &mut A
                 cx.update(|cx| cx.refresh_windows());
                 break;
             }
-            cx.background_executor().timer(std::time::Duration::from_secs_f32(ac.interval_secs.max(1.0))).await;
+            let wait = if ac.interval_secs.is_finite() { ac.interval_secs.clamp(1.0, 86_400.0) } else { 5.0 };
+            cx.background_executor().timer(std::time::Duration::from_secs_f32(wait)).await;
         }
     })
     .detach();

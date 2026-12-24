@@ -206,7 +206,8 @@ impl HwEncoder {
             out.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, 1 << 32 | 1)?;
             out.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
             // Required by some encoders even in quality mode; not used for rate control there.
-            out.SetUINT32(&MF_MT_AVG_BITRATE, (s.width * s.height * s.fps / 4).max(1_000_000))?;
+            let bitrate = (u64::from(s.width) * u64::from(s.height) * u64::from(s.fps) / 4).clamp(1_000_000, u32::MAX as u64) as u32;
+            out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
             out.SetUINT32(&MF_MT_MPEG2_PROFILE, if s.hevc { 1 } else { eAVEncH264VProfile_High.0 as u32 })?;
             self.mft.SetOutputType(0, &out, 0).with_context(|| format!("{} refused {}x{} at {} fps", self.name, s.width, s.height, s.fps))?;
             let mut chosen = None;

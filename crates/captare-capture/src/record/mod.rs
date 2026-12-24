@@ -534,7 +534,11 @@ impl Recorder {
         if let Some(text) = self.messages.as_ref().and_then(|p| std::fs::read(p).ok()).map(|b| crate::util::last_lines(&String::from_utf8_lossy(&b)))
             && !text.is_empty()
         {
-            log::warn!("the recorder's last messages: {text}");
+            if matches!(ended, Some(st) if st.success()) {
+                log::debug!("the recorder's last messages: {text}");
+            } else {
+                log::warn!("the recorder's last messages: {text}");
+            }
         }
         let why = match ended {
             Some(st) if st.success() => return,

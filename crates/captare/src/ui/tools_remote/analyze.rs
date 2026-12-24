@@ -9,6 +9,10 @@ pub async fn analyze_image(png: Vec<u8>, cx: &mut gpui::AsyncApp) -> anyhow::Res
         let st = AppState::get(cx);
         (st.config.ai.clone(), st.secrets.get(SECRET_KEY).map(str::to_string), st.config.upload.clone())
     });
+    if http.off() {
+        let how = if captare_core::policy::get().no_uploads { tr("The administrator of this computer turned it off.") } else { tr("Turn it back on in Settings, under Uploads & Privacy.") };
+        anyhow::bail!("{} {how}", tr("Uploads are turned off."));
+    }
     let Some(key) = key else {
         anyhow::bail!("{}", tr("AI image analysis is not configured: set an API key in Tools → Analyze Image…"));
     };
@@ -252,6 +256,13 @@ impl Analyze {
         };
         let settings = self.current_settings(cx);
         let http = AppState::config(cx).upload.clone();
+        if http.off() {
+            let how = if captare_core::policy::get().no_uploads { tr("The administrator of this computer turned it off.") } else { tr("Turn it back on in Settings, under Uploads & Privacy.") };
+            self.error = true;
+            self.status = format!("{} {how}", tr("Uploads are turned off."));
+            cx.notify();
+            return;
+        }
         let prompt = settings.prompt.clone();
         let host = host_of(&settings.base_url);
         self.busy = true;

@@ -161,6 +161,9 @@ fn record(args: &Args) -> Result<()> {
         other => bail!("unknown source {other}"),
     };
     let fps = args.num("fps", 30.0)?.round() as u32;
+    if !(1..=240).contains(&fps) {
+        bail!("--fps: must be between 1 and 240");
+    }
     let quality = args.num("quality", 23.0)?.clamp(0.0, 63.0) as u32;
     let format = match args.get("format").unwrap_or("mp4") {
         "mp4" => Format::Mp4 { faststart: false },

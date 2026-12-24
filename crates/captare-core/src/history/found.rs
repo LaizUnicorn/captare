@@ -70,7 +70,7 @@ impl History {
             let paths = text_index::PATHS;
             let mut known = tx.prepare_cached(&format!(
                 "SELECT EXISTS (SELECT 1 FROM history WHERE file_path=?1 COLLATE {paths}) OR EXISTS (SELECT 1 FROM history WHERE found_path=?1 COLLATE {paths})
-                     OR (NOT ?3 AND EXISTS (SELECT 1 FROM left_out WHERE mark=?2)) OR EXISTS (SELECT 1 FROM archive_files WHERE archive=?1)"
+                     OR (NOT ?3 AND EXISTS (SELECT 1 FROM left_out WHERE mark=?2)) OR EXISTS (SELECT 1 FROM archive_files WHERE archive=?1 COLLATE {paths})"
             ))?;
             let mut add = tx.prepare_cached("INSERT INTO history (kind, created, found_path, file_name, size, imported) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
             // Found before: from now on it is there because the user wants it.

@@ -50,7 +50,7 @@ pub struct Dda {
     pub device: ID3D11Device,
     pub context: ID3D11DeviceContext,
     output: IDXGIOutput1,
-    dup: IDXGIOutputDuplication,
+    dup: Option<IDXGIOutputDuplication>,
     area: Area,
     draw_mouse: bool,
     /// The area of the last desktop picture (BGRA, on the graphics card).
@@ -136,7 +136,7 @@ impl Dda {
             device,
             context,
             output,
-            dup,
+            dup: Some(dup),
             area,
             draw_mouse,
             frame,
@@ -156,23 +156,27 @@ impl Dda {
     pub fn acquire(&mut self, timeout_ms: u32) -> Result<Acquired> {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut res: Option<IDXGIResource> = None;
+        let dup = self.dup.as_ref().ok_or_else(|| anyhow!("Desktop Duplication is not active"))?;
         // SAFETY: valid duplication and out pointers.
-        match unsafe { self.dup.AcquireNextFrame(timeout_ms, &mut info, &mut res) } {
+        match unsafe { dup.AcquireNextFrame(timeout_ms, &mut info, &mut res) } {
             Ok(()) => {}
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(Acquired::Same),
             Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
-                // A mode change, a secure desktop, a full-screen switch: start over, keep the
-                // last picture meanwhile (as ddagrab does).
+                // A mode change, a secure desktop, a full-screen switch: release the old
+                // duplication before making a new one (Windows refuses two at once).
                 log::debug!("Desktop Duplication lost access ({e}); starting it again");
+                self.dup = None;
                 // SAFETY: valid output and device.
-                self.dup = unsafe { self.output.DuplicateOutput(&self.device) }.context("restarting Desktop Duplication")?;
+                self.dup = Some(unsafe { self.output.DuplicateOutput(&self.device) }.context("restarting Desktop Duplication")?);
                 return Ok(Acquired::Same);
             }
             Err(e) => return Err(e).context("Desktop Duplication"),
         }
         let r = self.take(&info, res);
         // SAFETY: a frame was acquired above.
-        let _ = unsafe { self.dup.ReleaseFrame() };
+        if let Some(dup) = &self.dup {
+            let _ = unsafe { dup.ReleaseFrame() };
+        }
         r
     }
 
@@ -190,7 +194,9 @@ impl Dda {
             let mut buf = vec![0u8; info.PointerShapeBufferSize as usize];
             let (mut needed, mut shape) = (0u32, DXGI_OUTDUPL_POINTER_SHAPE_INFO::default());
             // SAFETY: the buffer has the size given.
-            if unsafe { self.dup.GetFramePointerShape(buf.len() as u32, buf.as_mut_ptr().cast(), &mut needed, &mut shape) }.is_ok() {
+            if let Some(dup) = &self.dup
+                && unsafe { dup.GetFramePointerShape(buf.len() as u32, buf.as_mut_ptr().cast(), &mut needed, &mut shape) }.is_ok()
+            {
                 self.pointer.shape = buf;
                 self.pointer.info = shape;
                 changed |= self.draw_mouse;

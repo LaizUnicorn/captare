@@ -1802,12 +1802,15 @@ impl WaylandWindowStatePtr {
             .iter()
             .copied()
             .filter_map(|size| {
+                if size <= 0 {
+                    return None;
+                }
                 let mem = memfd::MemfdOptions::new()
                     .allow_sealing(true)
                     .create(format!("icon-{size}x{size}"))
                     .ok()?;
 
-                let buffer_len = size * size * mem::size_of::<Rgba<u8>>() as i32;
+                let buffer_len = size.checked_mul(size)?.checked_mul(mem::size_of::<Rgba<u8>>() as i32)?;
                 mem.as_file()
                     .set_len(u64::try_from(buffer_len).ok()?)
                     .ok()?;
@@ -1829,6 +1832,7 @@ impl WaylandWindowStatePtr {
                     &state.globals.qh,
                     (),
                 );
+                pool.destroy();
 
                 let mut image = image::imageops::resize(
                     &squared,
@@ -1845,7 +1849,7 @@ impl WaylandWindowStatePtr {
                 }
                 let image = image.into_raw_bgra();
 
-                fd.write_all(&image).unwrap();
+                fd.write_all(&image).ok()?;
 
                 Some((buffer, fd))
             })

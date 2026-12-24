@@ -280,6 +280,9 @@ impl Editor {
                 if self.doc.shapes.get(index).is_some_and(|s| *s == *from) {
                     // Moved back to where it started: no change, no undo step.
                     self.history.pop();
+                    if let Some(f) = self.drag_future.take() {
+                        self.future = f;
+                    }
                     self.end_live_now();
                 } else {
                     self.grow_canvas();
@@ -577,9 +580,8 @@ impl Editor {
         }
     }
 
-    /// End what is being typed or cropped, before something else is done with the image.
+    /// End what is being typed, before something else is done with the image.
     pub(super) fn finish_text(&mut self, cx: &mut Context<Self>) {
-        self.apply_crop(cx);
         let Some((index, at, state)) = self.text_edit.take() else {
             return;
         };

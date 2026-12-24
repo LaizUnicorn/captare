@@ -416,7 +416,7 @@ pub fn flush_edits(cx: &mut App) {
     }
     crate::app::report_save(&AppState::config(cx).save(), cx);
     let saved = AppState::get(cx).secrets.save();
-    crate::app::report_save(&saved, cx);
+    crate::app::report_save_secrets(&saved, cx);
     crate::app::sync_tray(cx);
 }
 
@@ -659,7 +659,7 @@ pub(crate) fn ask_delete_file(file: PathBuf, cx: &mut App) {
         let ids = cx.background_spawn(async move { hist.lock().ok().and_then(|h| h.ids_for_file(&f).ok()).unwrap_or_default() }).await;
         // Without an entry only the file goes (no entry has the number 0).
         let ids = if ids.is_empty() { vec![0] } else { ids };
-        cx.update(|cx| delete_entries(ids.into_iter().map(|id| (id, Some(file.clone()))).collect(), cx));
+        cx.update(|cx| delete_entries(ids.into_iter().enumerate().map(|(i, id)| (id, (i == 0).then(|| file.clone()))).collect(), cx));
     })
     .detach();
 }

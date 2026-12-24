@@ -1894,9 +1894,9 @@ impl Frames {
                 }
             } else if h[..2] == stream && matches!(&h[2..4], b"dc" | b"db") {
                 let mut start = Vec::new();
-                (&mut self.f).take(size.min(1 << 12)).read_to_end(&mut start)?;
+                let limit = if self.more.avc.is_some() { size.min(MOST as u64 * 32) } else { size.min(1 << 12) };
+                (&mut self.f).take(limit).read_to_end(&mut start)?;
                 if let Some((len, _)) = &self.more.avc {
-                    start.resize(size.min(MOST as u64 * 32) as usize, 0);
                     start = crate::avc::packet_as_stream(&start, *len, &[], false);
                 }
                 // (0xB3 starts an MPEG sequence, and a picture of type 1 is an I-picture.)

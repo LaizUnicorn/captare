@@ -133,14 +133,19 @@ impl NativeBackend {
             && policy == SoftwareAdapterPolicy::Require
             && std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_none()
         {
+            struct RestoreEnv;
+            impl Drop for RestoreEnv {
+                fn drop(&mut self) {
+                    // SAFETY: restores the variable even if instance creation panics.
+                    unsafe { std::env::remove_var("LIBGL_ALWAYS_SOFTWARE") };
+                }
+            }
             // SAFETY: only set while Captare asks for CPU rendering, on the thread that
             // opens windows; the GL driver reads it on this thread during EGL
             // initialization. Rust's own environment access is synchronized.
             unsafe { std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1") };
-            let instance = self.instance(display);
-            // SAFETY: as above.
-            unsafe { std::env::remove_var("LIBGL_ALWAYS_SOFTWARE") };
-            return instance;
+            let _restore = RestoreEnv;
+            return self.instance(display);
         }
         let _ = policy;
         self.instance(display)

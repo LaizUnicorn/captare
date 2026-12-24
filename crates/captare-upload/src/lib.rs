@@ -283,7 +283,7 @@ pub fn is_unusable_answer(e: &anyhow::Error) -> bool {
 /// 4xx answer (the same request gets the same answer). Errors without a known status
 /// (network failures, most built-in uploaders' own messages) are tried again.
 pub fn is_retryable(e: &anyhow::Error) -> bool {
-    if is_cancelled(e) || is_refused(e) || is_unusable_answer(e) {
+    if is_cancelled(e) || is_refused(e) || is_unusable_answer(e) || is_disabled(e) {
         return false;
     }
     match e.downcast_ref::<HttpStatus>() {

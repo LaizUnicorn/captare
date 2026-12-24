@@ -1315,7 +1315,7 @@ impl<R: Read> MkvReader<R> {
                 self.queue.push_back((Packet { track: ti, pts, dts: pts, duration, keyframe, data: out }, extra));
             }
             if let Some(tc) = timecode {
-                timecode = (lace_duration != 0).then_some(tc + lace_duration);
+                timecode = (lace_duration != 0).then_some(tc.saturating_add(lace_duration));
             }
         }
         Ok(())
@@ -1695,7 +1695,7 @@ fn hevc_sps_vui(hvcc: &[u8]) -> Option<HevcVui> {
     }
     g.ue()?;
     g.ue()?;
-    let log2_max_poc_lsb = g.ue()? + 4;
+    let log2_max_poc_lsb = g.ue()?.checked_add(4)?;
     if log2_max_poc_lsb > 16 {
         return None;
     }
@@ -2024,6 +2024,15 @@ fn parse_tags(data: &[u8]) -> Vec<RawTag> {
 
 /// `matroska_convert_tag`.
 fn convert_simpletag(data: &[u8], prefix: Option<&str>, out: &mut Vec<(String, String)>) {
+    convert_simpletag_inner(data, prefix, out, 0);
+}
+
+fn convert_simpletag_inner(data: &[u8], prefix: Option<&str>, out: &mut Vec<(String, String)>, depth: usize) {
+    const MAX_DEPTH: usize = 16;
+    const MAX_TAGS: usize = 10_000;
+    if depth >= MAX_DEPTH || out.len() >= MAX_TAGS {
+        return;
+    }
     let mut name = None;
     let mut string = String::new();
     let mut lang = "und".to_string();
@@ -2051,14 +2060,20 @@ fn convert_simpletag(data: &[u8], prefix: Option<&str>, out: &mut Vec<(String, S
     if def != 0 || lang.is_none() {
         set_tag(out, &key, &string);
         for s in &subs {
-            convert_simpletag(s, Some(&key), out);
+            if out.len() >= MAX_TAGS {
+                return;
+            }
+            convert_simpletag_inner(s, Some(&key), out, depth + 1);
         }
     }
     if let Some(l) = lang {
         let k = format!("{key}-{l}");
         set_tag(out, &k, &string);
         for s in &subs {
-            convert_simpletag(s, Some(&k), out);
+            if out.len() >= MAX_TAGS {
+                return;
+            }
+            convert_simpletag_inner(s, Some(&k), out, depth + 1);
         }
     }
 }

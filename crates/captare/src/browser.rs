@@ -82,8 +82,14 @@ fn read_message(r: &mut impl Read) -> anyhow::Result<Option<Vec<u8>>> {
 fn hand_over(ask: Ask) -> anyhow::Result<()> {
     let command = match ask {
         // A picture that is part of the page's own text.
-        Ask::UploadLink(u) if u.starts_with("data:") => {
+        Ask::UploadLink(u) if u.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:")) => {
+            if captare_core::Config::load().upload.off() {
+                bail!("{}", tr("Uploads are turned off"));
+            }
             let (bytes, mime) = data_url(&u)?;
+            if !mime.to_ascii_lowercase().starts_with("image/") {
+                bail!("{}", tr("Only pictures can be sent from a data: link"));
+            }
             Command::UploadPaths { paths: vec![crate::ui::tools::keep_download("image", &bytes, Some(&mime))?], workflow: None }
         }
         Ask::UploadLink(u) | Ask::Shorten(u) if !crate::pipeline::url_like(&u) => bail!("{}", tr("Only web links (http and https) can be sent to Captare")),
@@ -95,10 +101,13 @@ fn hand_over(ask: Ask) -> anyhow::Result<()> {
 /// The content of a `data:` address, and its type.
 fn data_url(u: &str) -> anyhow::Result<(Vec<u8>, String)> {
     use base64::Engine;
-    let (head, body) = u.strip_prefix("data:").and_then(|r| r.split_once(',')).context("not a data: address")?;
-    let Some(mime) = head.strip_suffix(";base64") else { bail!("{}", tr("This picture can't be read from the page")) };
-    let body: String = body.replace("%2B", "+").replace("%2F", "/").replace("%3D", "=");
-    let bytes = base64::engine::general_purpose::STANDARD.decode(body.trim()).context("the page's picture can't be read")?;
+    let rest = u.get(5..).filter(|_| u.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:"))).context("not a data: address")?;
+    let (head, body) = rest.split_once(',').context("not a data: address")?;
+    let Some(mime) = head.len().checked_sub(7).filter(|&i| head.is_char_boundary(i) && head[i..].eq_ignore_ascii_case(";base64")).map(|i| &head[..i]) else {
+        bail!("{}", tr("This picture can't be read from the page"));
+    };
+    let body: String = body.replace("%2B", "+").replace("%2F", "/").replace("%3D", "=").chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(body).context("the page's picture can't be read")?;
     Ok((bytes, mime.split(';').next().unwrap_or_default().to_string()))
 }
 

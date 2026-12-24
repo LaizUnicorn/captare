@@ -81,7 +81,7 @@ impl Render for Welcome {
         let root = window_root(&t)
             .track_focus(&self.focus)
             .on_key_down(|ev: &gpui::KeyDownEvent, window, _| {
-                if matches!(ev.keystroke.key.as_str(), "escape" | "enter") {
+                if !ev.is_held && matches!(ev.keystroke.key.as_str(), "escape" | "enter") {
                     window.remove_window();
                 }
             })

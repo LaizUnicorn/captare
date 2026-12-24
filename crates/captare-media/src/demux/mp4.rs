@@ -745,13 +745,13 @@ impl<R: Read + Seek> Mp4Reader<R> {
                 let dur = to_samples(duration).max(frame_size);
                 let end_sample = sample.saturating_add(dur);
                 if codec == Codec::Opus && sample < t.last_discard {
-                    opus_end = Some(t.first_discard - sample);
+                    opus_end = Some(t.first_discard.saturating_sub(sample));
                 }
                 // movenc only uses it when the stream has a frame size, which after
                 // avformat_find_stream_info is the case for AAC, MP3 and AC-3, not Opus: report it
                 // for those only, so a remux matches `ffmpeg -c copy`
                 if frame_size > 0 && dur > 0 && end_sample >= t.first_discard && sample < t.last_discard {
-                    discard_padding = (end_sample - t.first_discard).min(dur).clamp(0, u32::MAX as i64) as u32;
+                    discard_padding = end_sample.saturating_sub(t.first_discard).min(dur).clamp(0, u32::MAX as i64) as u32;
                 }
             }
         }
@@ -759,7 +759,7 @@ impl<R: Read + Seek> Mp4Reader<R> {
         let disposable = t.sdtp.get(t.current - 1).is_some_and(|&f| (f >> 2) & 3 == 2);
         self.last = (s.part, s.discard);
         self.opus_discard = match (opus_end, crate::mux::ogg::opus_packet_samples(&data)) {
-            (Some(end), Some(n)) => (n as i64 - end).clamp(0, n as i64) as u32,
+            (Some(end), Some(n)) => (n as i64).saturating_sub(end).clamp(0, n as i64) as u32,
             _ => 0,
         };
         let extra = PacketExtra { discard_padding: (discard_padding > 0).then_some(discard_padding), disposable, hidden: s.discard };
@@ -1154,7 +1154,7 @@ fn parse_stbl(d: &[u8], t: &mut Trak, brands: Brands) -> Result<()> {
                     }
                     current = current.saturating_add((dur as i64).saturating_mul(count as i64));
                     if current > corrected {
-                        let drift = (current - corrected) / count.max(1) as i64;
+                        let drift = current.saturating_sub(corrected) / count.max(1) as i64;
                         let correction = if dur as i64 > drift { drift as u32 } else { dur.saturating_sub(1) };
                         current = current.saturating_sub((correction as i64).saturating_mul(count as i64));
                         dur -= correction;
@@ -1643,7 +1643,7 @@ fn build_index(t: &mut Trak, movie_ts: i64, file_size: u64) {
                     (spf, bpf)
                 } else if spf > 1 {
                     let s = ((1024 / spf) * spf).min(chunk_samples);
-                    (s, (s / spf) * bpf)
+                    (s, (s / spf).saturating_mul(bpf))
                 } else {
                     let s = chunk_samples.min(1024);
                     (s, s.saturating_mul(t.sample_size))

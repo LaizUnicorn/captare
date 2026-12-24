@@ -71,7 +71,18 @@ fn parse_value(s: &str) -> toml::Value {
 }
 
 /// Folder and file settings, by their last name part.
-const PATH_SETTINGS: [&str; 5] = ["output_dir", "screenshots_dir", "path", "key_file", "folder"];
+const PATH_SETTINGS: [&str; 10] = [
+    "output_dir",
+    "screenshots_dir",
+    "second_dir",
+    "path",
+    "key_file",
+    "folder",
+    "capture_file",
+    "finished_file",
+    "action_file",
+    "error_file",
+];
 
 /// A folder or file typed for `key` as the app needs it: `~` expanded and a relative path
 /// made full from the current folder (the app runs elsewhere, so it would mean another
@@ -141,8 +152,27 @@ pub fn set_value(config: &Config, key: &str, raw: &str) -> anyhow::Result<Config
     // Unknown keys are silently ignored when loading: make sure the value is really used.
     let back = to_value(&new)?;
     let used = lookup(&back, &path);
+    // A field cleared to its default/empty may be omitted by `skip_serializing_if`.
+    if used.is_none() && existing.is_some() {
+        return Ok(new);
+    }
+    const SKIPPED_DEFAULTS: &[&str] = &[
+        "output.second_dir",
+        "general.file_manager",
+        "general.sounds.capture_file",
+        "general.sounds.finished_file",
+        "general.sounds.action_file",
+        "general.sounds.error_file",
+        "archive.last_run",
+        "backup.last_run",
+        "task.window_filename_template",
+        "notifications.buttons",
+    ];
+    if used.is_none() && SKIPPED_DEFAULTS.contains(&key) {
+        return Ok(new);
+    }
     // An empty list may be left out of the file.
-    if used.is_none() && value.as_array().is_some_and(|a| a.is_empty()) && (matches!(existing, Some(toml::Value::Array(_))) || set_value(config, key, "[\"x\"]").is_ok()) {
+    if used.is_none() && value.as_array().is_some_and(|a| a.is_empty()) && set_value(config, key, "[\"x\"]").is_ok() {
         return Ok(new);
     }
     if !used.is_some_and(|b| same_value(b, &value)) {

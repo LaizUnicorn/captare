@@ -649,7 +649,6 @@ impl WindowsWindow {
     /// (`HTCAPTION` moves it, an edge resizes it). That message isn't given to GPUI again
     /// (see `handle_nc_mouse_down_msg`).
     fn press_frame(&self, part: u32) {
-        self.state.dragging.set(true);
         let mut at = POINT::default();
         let _ = unsafe { GetCursorPos(&mut at) };
         let at = (at.x as u16 as u32) | ((at.y as u16 as u32) << 16);
@@ -663,7 +662,9 @@ impl WindowsWindow {
                 LPARAM(at as i32 as isize),
             )
         };
-        self.state.frame_press_posted.set(posted.log_err().is_some());
+        let ok = posted.log_err().is_some();
+        self.state.dragging.set(ok);
+        self.state.frame_press_posted.set(ok);
     }
 }
 
@@ -1346,14 +1347,25 @@ fn text_of(data: &IDataObject) -> Option<String> {
             return None;
         }
         let mut medium = data.GetData(&format).log_err()?;
+        if medium.tymed != TYMED_HGLOBAL.0 as u32 {
+            ReleaseStgMedium(&mut medium);
+            return None;
+        }
         let memory = medium.u.hGlobal;
+        if memory.is_invalid() {
+            ReleaseStgMedium(&mut medium);
+            return None;
+        }
         let start = GlobalLock(memory) as *const u16;
-        let text = (!start.is_null()).then(|| {
+        let text = if !start.is_null() {
             // Up to the end mark, and never past the memory there is.
             let units = std::slice::from_raw_parts(start, GlobalSize(memory) / 2);
-            String::from_utf16_lossy(units.split(|u| *u == 0).next().unwrap_or_default())
-        });
-        let _ = GlobalUnlock(memory);
+            let s = String::from_utf16_lossy(units.split(|u| *u == 0).next().unwrap_or_default());
+            let _ = GlobalUnlock(memory);
+            Some(s)
+        } else {
+            None
+        };
         ReleaseStgMedium(&mut medium);
         text.filter(|t| !t.trim().is_empty())
     }
@@ -1443,6 +1455,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     return Ok(());
                 };
                 if idata.u.hGlobal.is_invalid() {
+                    ReleaseStgMedium(&mut idata);
                     return Ok(());
                 }
                 let hdrop = HDROP(idata.u.hGlobal.0);
@@ -1520,6 +1533,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
+        set_dropped_text(None);
         unsafe {
             self.0.drop_target_helper.DragLeave().log_err();
         }
