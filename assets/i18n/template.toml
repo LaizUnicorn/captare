@@ -788,7 +788,7 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/recording.rs
 "Record" = "Record"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/sidebar.rs, crates/captare/src/ui/task_settings/pages.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/sidebar.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/pixel/panels.rs
 "Stop" = "Stop"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs
@@ -7048,7 +7048,7 @@
 # crates/captare/src/ui/tools/options.rs
 "Max Height (px, 0 = Any)" = "Max Height (px, 0 = Any)"
 
-# crates/captare/src/ui/tools/options.rs
+# crates/captare/src/ui/tools/options.rs, crates/captare/src/ui/tools_more/pixel/panels.rs
 "Frames" = "Frames"
 
 # crates/captare/src/ui/tools/options.rs
@@ -7898,6 +7898,9 @@
 "Select (M) · Drag Inside to Move" = "Select (M) · Drag Inside to Move"
 
 # crates/captare/src/ui/tools_more/pixel/mod.rs
+"Export GIF" = "Export GIF"
+
+# crates/captare/src/ui/tools_more/pixel/mod.rs
 "New {w} × {h} canvas" = "New {w} × {h} canvas"
 
 # crates/captare/src/ui/tools_more/pixel/mod.rs
@@ -8022,6 +8025,30 @@
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: image effect parameter (Image Effects)
 "Layers" = "Layers"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"New Frame" = "New Frame"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Duplicate Frame" = "Duplicate Frame"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Delete Frame" = "Delete Frame"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Move Frame Earlier" = "Move Frame Earlier"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Move Frame Later" = "Move Frame Later"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Onion Skin" = "Onion Skin"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Play" = "Play"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Export GIF…" = "Export GIF…"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "New Canvas" = "New Canvas"
