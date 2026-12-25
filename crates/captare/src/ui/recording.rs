@@ -453,13 +453,13 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
             cx.update(|cx| {
                 reused_cam = take_preview_cam(cx);
                 for h in &pre_borders {
-                    let _ = h.update(cx, |b, window, cx| {
+                    let _ = h.update(cx, |b, _window, cx| {
                         b.pre = false;
                         b.waiting = true;
                         b.editable = None;
                         b.drag = None;
                         #[cfg(windows)]
-                        if let Some(hwnd) = crate::ui::overlay::win32_handle(window) {
+                        if let Some(hwnd) = crate::ui::overlay::win32_handle(_window) {
                             captare_capture::set_frame_interactive(hwnd, false);
                         }
                         cx.notify();
