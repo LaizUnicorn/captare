@@ -217,6 +217,17 @@ impl Session {
             RegionClick::Nothing => {}
             RegionClick::Back => self.step_back(cx),
             RegionClick::Cancel => self.cancel(cx),
+            RegionClick::SwapToolType => {
+                if self.annotating() {
+                    self.tool = if self.tool == ATool::Select { ATool::Rectangle } else { ATool::Select };
+                    cx.notify();
+                }
+            }
+            RegionClick::CaptureSelection => {
+                if self.selection.is_some() {
+                    self.finish(QuickAction::Default, cx);
+                }
+            }
             _ if !regions || self.dragging() => {}
             _ => {
                 if let Some(r) = area {
@@ -654,7 +665,11 @@ impl Session {
             self.follow_edges();
             return cx.notify();
         }
-        if dy > 0.0 {
+        let resize_mode = (self.settings.magnifier_scroll == captare_core::config::MagnifierScroll::Resize) ^ (ev.modifiers.control || ev.modifiers.platform);
+        if resize_mode {
+            let cur = self.settings.magnifier_pixels.clamp(5, 41) | 1;
+            self.settings.magnifier_pixels = if dy > 0.0 { (cur + 2).min(41) } else { cur.saturating_sub(2).max(5) };
+        } else if dy > 0.0 {
             self.magnifier_zoom = (self.magnifier_zoom + 2).min(40);
         } else if dy < 0.0 {
             self.magnifier_zoom = self.magnifier_zoom.saturating_sub(2).max(4);

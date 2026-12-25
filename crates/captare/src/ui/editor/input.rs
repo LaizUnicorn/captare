@@ -397,6 +397,10 @@ impl Editor {
             "n" if ctrl => self.open_dialog(Dialog::NewImage),
             "o" if ctrl => self.action_open(cx),
             "r" if ctrl && m.shift => self.apply_image_op(ImageOp::RotateRight, cx),
+            "f" if ctrl && m.shift => self.apply_image_op(ImageOp::Flatten, cx),
+            "h" if ctrl => {
+                self.show_toolbars = !self.show_toolbars;
+            }
             "home" => self.reorder(Order::Top, cx),
             "end" => self.reorder(Order::Bottom, cx),
             "pageup" => self.reorder(Order::Up, cx),

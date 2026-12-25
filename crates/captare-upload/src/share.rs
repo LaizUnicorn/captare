@@ -94,9 +94,41 @@ pub fn share_url(service: &str, url: &str) -> Option<String> {
     })
 }
 
+/// Build a share URL from a user-defined template (e.g. `https://example.com/share?u={url}`
+/// or `https://example.com/share?u=$url$`). Both the template and `url` must use `http`/`https`.
+pub fn share_custom(template: &str, url: &str) -> Option<String> {
+    let tmpl = template.trim();
+    if tmpl.is_empty() || (!tmpl.contains("{url}") && !tmpl.contains("$url$")) {
+        return None;
+    }
+    let parsed_url = url::Url::parse(url).ok()?;
+    if !matches!(parsed_url.scheme(), "http" | "https") {
+        return None;
+    }
+    let encoded = pct(url);
+    let out = tmpl.replace("{url}", &encoded).replace("$url$", &encoded);
+    let parsed_out = url::Url::parse(&out).ok()?;
+    matches!(parsed_out.scheme(), "http" | "https").then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_share_template() {
+        assert_eq!(
+            share_custom("https://share.example/post?u={url}", "https://i.example/a b.png").unwrap(),
+            "https://share.example/post?u=https%3A%2F%2Fi.example%2Fa%20b.png"
+        );
+        assert_eq!(
+            share_custom("https://share.example/post?u=$url$", "https://i.example/x.png").unwrap(),
+            "https://share.example/post?u=https%3A%2F%2Fi.example%2Fx.png"
+        );
+        assert!(share_custom("javascript:alert({url})", "https://i.example/x.png").is_none());
+        assert!(share_custom("https://share.example/no-placeholder", "https://i.example/x.png").is_none());
+        assert!(share_custom("https://share.example/?u={url}", "javascript:alert(1)").is_none());
+    }
 
     #[test]
     fn encodes() {

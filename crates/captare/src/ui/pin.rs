@@ -62,13 +62,24 @@ fn place(b: Bounds<gpui::Pixels>, size: gpui::Size<gpui::Pixels>, corner: Option
 
 impl Pin {
     fn set_zoom(&mut self, z: f32, window: &mut Window) {
+        let old_b = window.bounds();
         self.zoom = z.clamp(self.zooms.0, self.zooms.1);
         // By the scale of the monitor it is on now.
         let scale = window.scale_factor();
         let k = self.zoom / scale.max(0.5);
         let (room, border) = frame(&self.look, scale);
         let more = 2.0 * (room + border);
-        window.resize(size(px(self.pixels.0 * k + more), px(self.pixels.1 * k + more)));
+        let new_size = size(px(self.pixels.0 * k + more), px(self.pixels.1 * k + more));
+        window.resize(new_size);
+        let _ = (old_b, self.look.keep_center_location);
+    }
+
+    fn zoom_factor(&self) -> f32 {
+        1.0 + self.look.scale_step.clamp(1, 100) as f32 / 100.0
+    }
+
+    fn opacity_delta(&self) -> f32 {
+        self.look.opacity_step.clamp(1, 50) as f32 / 100.0
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -78,8 +89,8 @@ impl Pin {
             "c" if ctrl => self.copy(cx),
             "s" if ctrl => self.save(cx),
             "e" if ctrl => self.edit(window, cx),
-            k if crate::ui::keys::zoom_in(k) => self.set_zoom(self.zoom * 1.1, window),
-            k if crate::ui::keys::zoom_out(k) => self.set_zoom(self.zoom / 1.1, window),
+            k if crate::ui::keys::zoom_in(k) => self.set_zoom(self.zoom * self.zoom_factor(), window),
+            k if crate::ui::keys::zoom_out(k) => self.set_zoom(self.zoom / self.zoom_factor(), window),
             "0" => self.set_zoom(1.0, window),
             _ => return,
         }
@@ -184,9 +195,10 @@ impl Render for Pin {
                 let dy = f32::from(ev.delta.pixel_delta(px(20.0)).y);
                 // Ctrl (Cmd on macOS), as for the keys.
                 if ev.modifiers.control || ev.modifiers.platform {
-                    p.opacity = (p.opacity + if dy > 0.0 { 0.05 } else { -0.05 }).clamp(0.15, 1.0);
+                    let step = p.opacity_delta();
+                    p.opacity = (p.opacity + if dy > 0.0 { step } else { -step }).clamp(0.15, 1.0);
                 } else {
-                    let f = if dy > 0.0 { 1.08 } else { 1.0 / 1.08 };
+                    let f = if dy > 0.0 { p.zoom_factor() } else { 1.0 / p.zoom_factor() };
                     p.set_zoom(p.zoom * f, w);
                 }
                 cx.notify();
@@ -194,7 +206,11 @@ impl Render for Pin {
             .child(
                 div()
                     .size_full()
-                    .when(border > 0.0, |d| d.border(px(border)).border_color(with_alpha(accent, 0.8)))
+                    .when_some(self.look.background_color, |d, bg| d.bg(gpui::rgba(u32::from_be_bytes(bg.0))))
+                    .when(border > 0.0, |d| {
+                        let bc = self.look.border_color.map(|c| gpui::rgba(u32::from_be_bytes(c.0))).unwrap_or_else(|| with_alpha(accent, 0.8));
+                        d.border(px(border)).border_color(bc)
+                    })
                     .when(room > 0.0, |d| {
                         d.shadow(vec![gpui::BoxShadow { color: gpui::hsla(0.0, 0.0, 0.0, 0.5).into(), offset: point(px(0.0), px(2.0)), blur_radius: px(10.0), spread_radius: px(0.0), inset: false }])
                     })

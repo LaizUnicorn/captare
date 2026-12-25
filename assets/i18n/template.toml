@@ -776,7 +776,7 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/actions_toolbar.rs
 "Edit Buttons…" = "Edit Buttons…"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/csd.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/uploader_prompt.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/csd.rs, crates/captare/src/ui/debug.rs, crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/task_windows.rs, crates/captare/src/ui/uploader_prompt.rs
 "Close" = "Close"
 
 # crates/captare/src/menu_model.rs
@@ -1554,7 +1554,7 @@
 # crates/captare/src/ui/editor/dialogs.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Scale" = "Scale"
 
-# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: ImageEffect::name (Image Effects)
+# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: ImageEffect::name (Image Effects)
 "Resize" = "Resize"
 
 # crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/tools_more/pixel/panels.rs
@@ -1575,7 +1575,7 @@
 # crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools/options.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Left" = "Left"
 
-# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools/options.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/tools/monitor_test.rs, crates/captare/src/ui/tools/options.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_extra/ui.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Background" = "Background"
 
 # crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/effects.rs
@@ -1732,6 +1732,12 @@
 "Sharpen" = "Sharpen"
 
 # crates/captare/src/ui/editor/menus.rs
+"Background Settings…" = "Background Settings…"
+
+# crates/captare/src/ui/editor/menus.rs
+"Flatten Image" = "Flatten Image"
+
+# crates/captare/src/ui/editor/menus.rs
 "Image Effect Presets" = "Image Effect Presets"
 
 # crates/captare/src/ui/editor/menus.rs
@@ -1772,6 +1778,9 @@
 
 # crates/captare/src/ui/editor/menus.rs
 "Show FPS" = "Show FPS"
+
+# crates/captare/src/ui/editor/menus.rs
+"Show Toolbars (Ctrl+H)" = "Show Toolbars (Ctrl+H)"
 
 # crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/editor/render.rs, captare-core: image effect parameter (Image Effects)
 "Show Grid" = "Show Grid"
@@ -2019,7 +2028,7 @@
 # crates/captare/src/ui/editor/panels.rs
 "Dash Dot Dot" = "Dash Dot Dot"
 
-# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/tools_extra/panels.rs, captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/tools_extra/panels.rs, captare-core: image effect parameter (Image Effects)
 "Corner Radius" = "Corner Radius"
 
 # crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/tools_extra/panels.rs, crates/captare/src/ui/tools_more/gif.rs
@@ -2186,6 +2195,18 @@
 
 # crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/overlay/view.rs
 "Type text · Ctrl+Enter to finish" = "Type text · Ctrl+Enter to finish"
+
+# crates/captare/src/ui/editor/render.rs, captare-core: image effect parameter (Image Effects), captare-tools: monitor test pattern (Monitor Test)
+"Gradient" = "Gradient"
+
+# crates/captare/src/ui/editor/render.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
+"Padding" = "Padding"
+
+# crates/captare/src/ui/editor/render.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/options.rs, captare-core: image effect parameter (Image Effects)
+"Shadow" = "Shadow"
+
+# crates/captare/src/ui/editor/render.rs
+"Apply Background" = "Apply Background"
 
 # crates/captare/src/ui/effects.rs, crates/captare/src/ui/tools_extra/mod.rs
 "Indigo" = "Indigo"
@@ -5845,9 +5866,6 @@
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Opens In" = "Opens In"
 
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools/options.rs, captare-core: image effect parameter (Image Effects)
-"Shadow" = "Shadow"
-
 # crates/captare/src/ui/task_settings/mod.rs
 "Task Settings for {hotkey}" = "Task Settings for {hotkey}"
 
@@ -5898,6 +5916,12 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Capture the Last Region" = "Capture the Last Region"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Swap Select / Rectangle Tool" = "Swap Select / Rectangle Tool"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Capture the Current Selection" = "Capture the Current Selection"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "What this hotkey does" = "What this hotkey does"
@@ -6337,6 +6361,27 @@
 # crates/captare/src/ui/task_settings/pages.rs
 "How dark the area outside the selection gets" = "How dark the area outside the selection gets"
 
+# crates/captare/src/ui/task_settings/pages.rs
+"Dim Outside Selection Only" = "Dim Outside Selection Only"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Turn off to clear dimming once a selection box is active" = "Turn off to clear dimming once a selection box is active"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Center Crosshair" = "Center Crosshair"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Screen Crosshair" = "Screen Crosshair"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Custom Info Text" = "Custom Info Text"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Template: $x, $y, $r, $g, $b, $hex, $HEX, $n" = "Template: $x, $y, $r, $g, $b, $hex, $HEX, $n"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Info Text Format" = "Info Text Format"
+
 # crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Right Button" = "Right Button"
 
@@ -6362,6 +6407,21 @@
 "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier"
 
 # crates/captare/src/ui/task_settings/pages.rs
+"Magnifier Size" = "Magnifier Size"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"0 sizes automatically from pixels × zoom" = "0 sizes automatically from pixels × zoom"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Magnifier Scroll Action" = "Magnifier Scroll Action"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Hold Ctrl to flip between Zoom and Resize" = "Hold Ctrl to flip between Zoom and Resize"
+
+# crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
+"Zoom" = "Zoom"
+
+# crates/captare/src/ui/task_settings/pages.rs
 "Copy Format" = "Copy Format"
 
 # crates/captare/src/ui/task_settings/pages.rs
@@ -6375,6 +6435,18 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "In a small window over what is recorded; drag it where you want it" = "In a small window over what is recorded; drag it where you want it"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Width (%)" = "Width (%)"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"0 uses fixed Size above" = "0 uses fixed Size above"
+
+# crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
+"Margin" = "Margin"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"0 uses the camera default" = "0 uses the camera default"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Seconds before recording starts; the bar can cancel it" = "Seconds before recording starts; the bar can cancel it"
@@ -6459,6 +6531,21 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "On Wayland the desktop decides" = "On Wayland the desktop decides"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Zoom Step" = "Zoom Step"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Percent change per mouse wheel step" = "Percent change per mouse wheel step"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Opacity Step" = "Opacity Step"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Percent change per Ctrl+wheel step" = "Percent change per Ctrl+wheel step"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"High-Quality Scaling" = "High-Quality Scaling"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Windows OCR is built in; Tesseract must be installed and knows more languages" = "Windows OCR is built in; Tesseract must be installed and knows more languages"
@@ -8575,9 +8662,6 @@
 # captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Skew" = "Skew"
 
-# captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
-"Padding" = "Padding"
-
 # captare-core: ImageEffect::name (Image Effects)
 "Border (Advanced)" = "Border (Advanced)"
 
@@ -9214,9 +9298,6 @@
 # captare-core: image effect parameter (Image Effects)
 "Use Gradient" = "Use Gradient"
 
-# captare-core: image effect parameter (Image Effects), captare-tools: monitor test pattern (Monitor Test)
-"Gradient" = "Gradient"
-
 # captare-core: image effect parameter (Image Effects)
 "Tile" = "Tile"
 
@@ -9228,9 +9309,6 @@
 
 # captare-core: image effect parameter (Image Effects)
 "Placement" = "Placement"
-
-# captare-core: image effect parameter (Image Effects)
-"Margin" = "Margin"
 
 # captare-core: image effect parameter (Image Effects)
 "Size Mode" = "Size Mode"
@@ -10200,9 +10278,6 @@
 
 # captare-core: image effect parameter (Image Effects)
 "Segments" = "Segments"
-
-# captare-core: image effect parameter (Image Effects)
-"Zoom" = "Zoom"
 
 # captare-core: image effect parameter (Image Effects)
 "Smudge" = "Smudge"

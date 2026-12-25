@@ -41,6 +41,7 @@ pub const AWS: &str = "aws";
 pub const XAI: &str = "xai";
 pub const MISTRAL: &str = "mistral";
 pub const DEEPSEEK: &str = "deepseek";
+pub const OPENROUTER: &str = "openrouter";
 pub const OPENAI: &str = "openai";
 pub const OLLAMA: &str = "ollama";
 pub const LM_STUDIO: &str = "lmstudio";
@@ -61,6 +62,7 @@ pub const PROVIDERS: &[Provider] = &[
     cloud(XAI, "xAI", "https://api.grok.com/v1", "grok-4.7", Format::Responses),
     cloud(MISTRAL, "Mistral AI", "https://api.mistral.ai/v1", "mistral-small-2603", Format::Chat),
     cloud(DEEPSEEK, "DeepSeek", "https://api.deepseek.com", "deepseek-flash", Format::Chat),
+    cloud(OPENROUTER, "OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini", Format::Chat),
     Provider { id: OLLAMA, name: "Ollama", base_url: "http://localhost:11434/v1", model: "", format: Format::Chat, local: true },
     Provider { id: LM_STUDIO, name: "LM Studio", base_url: "http://localhost:1234/v1", model: "", format: Format::Chat, local: true },
     // Before the providers had entries of their own, this was the one for all of them.

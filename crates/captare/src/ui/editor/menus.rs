@@ -153,7 +153,13 @@ impl Editor {
             .child(op("op-inshadow", "shadow", tr("Inner Shadow"), "", ImageOp::InnerShadow, cx))
             .child(op("op-gray", "palette", tr("Grayscale"), "", ImageOp::Grayscale, cx))
             .child(op("op-inv", "palette", tr("Invert Colors"), "", ImageOp::Invert, cx))
-            .child(op("op-sharp", "effects", tr("Sharpen"), "", ImageOp::Sharpen, cx));
+            .child(op("op-sharp", "effects", tr("Sharpen"), "", ImageOp::Sharpen, cx))
+            .child(item("op-bgpanel", "palette", tr("Background Settings…"), "", theme).on_click(cx.listener(|e, _, _, cx| {
+                e.menu = None;
+                e.show_bg_panel = !e.show_bg_panel;
+                cx.notify();
+            })))
+            .child(op("op-flatten", "combine", tr("Flatten Image"), "Ctrl+Shift+F", ImageOp::Flatten, cx));
         if !presets.is_empty() {
             right = right.child(heading(tr("Image Effect Presets"), theme));
             for (i, name) in presets.into_iter().enumerate() {
@@ -208,6 +214,10 @@ impl Editor {
                 cx.notify();
             })))
             .child(toggle("o-fps", tr("Show FPS"), p.show_fps, |p| p.show_fps = !p.show_fps, cx))
+            .child(check("o-bars", tr("Show Toolbars (Ctrl+H)"), self.show_toolbars, theme).on_click(cx.listener(|e, _, _, cx| {
+                e.show_toolbars = !e.show_toolbars;
+                cx.notify();
+            })))
             .child(heading(tr("Grid"), theme))
             .child(toggle("o-grid", tr("Show Grid"), p.show_grid, |p| p.show_grid = !p.show_grid, cx))
             .child(toggle("o-snap", tr("Snap to Grid"), p.snap_to_grid, |p| p.snap_to_grid = !p.snap_to_grid, cx))

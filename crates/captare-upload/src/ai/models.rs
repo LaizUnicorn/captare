@@ -291,6 +291,15 @@ pub fn built_in(provider: &str) -> &'static [&'static str] {
         ],
         // https://api-docs.deepseek.com
         providers::DEEPSEEK => &["deepseek-flash"],
+        // https://openrouter.ai/models (popular vision models; live list loads with a key)
+        providers::OPENROUTER => &[
+            "openai/gpt-4o-mini",
+            "openai/gpt-4o",
+            "anthropic/claude-sonnet-4.5",
+            "google/gemini-2.5-flash",
+            "x-ai/grok-4",
+            "qwen/qwen2.5-vl-72b-instruct",
+        ],
         _ => &[],
     }
 }

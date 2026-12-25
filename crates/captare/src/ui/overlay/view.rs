@@ -73,7 +73,7 @@ impl Render for OverlayView {
         };
         let fade = open_t * (1.0 - close_t);
         let ants_phase = since_open * ANTS_SPEED;
-        let dim = with_alpha(gpui::rgb(0x000000), s.settings.dim_opacity * fade);
+        let dim = with_alpha(gpui::rgb(0x000000), if s.selection.is_some() && !s.settings.dim_all_except_selection { 0.0 } else { s.settings.dim_opacity * fade });
         let mode = s.mode;
         let selection = s.selection;
         let hovered = s.hovered_window.and_then(|i| s.windows.get(i)).map(|w| RectF::from_rect(w.logical));
@@ -95,7 +95,7 @@ impl Render for OverlayView {
         // draws the part of them over its monitor.
         let show_cross = mode != OverlayMode::Transparent
             && !s.closing
-            && s.settings.show_crosshair
+            && (s.settings.show_crosshair || s.settings.show_screen_crosshair || s.settings.show_center_crosshair)
             && s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).is_some()
             && mode != OverlayMode::Window
             && (selection.is_none() || matches!(s.drag, Some(Drag::New { .. })));
@@ -497,8 +497,24 @@ impl Render for OverlayView {
                 && (mode == OverlayMode::ColorPicker || (selection.is_none() && !dragging))
                 && let Some(c) = center_color
             {
-                let text = format!("{}, {}  #{:02X}{:02X}{:02X}", cursor.0.floor() as i32, cursor.1.floor() as i32, c[0], c[1], c[2]);
-                let mag_size = mag_px as f32 * mag_zoom as f32;
+                let (cx_i, cy_i) = (cursor.0.floor() as i32, cursor.1.floor() as i32);
+                let text = if s.settings.use_custom_info_text && !s.settings.custom_info_text.trim().is_empty() {
+                    let hex_upper = format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
+                    let hex_lower = format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+                    s.settings
+                        .custom_info_text
+                        .replace("$x", &cx_i.to_string())
+                        .replace("$y", &cy_i.to_string())
+                        .replace("$r", &c[0].to_string())
+                        .replace("$g", &c[1].to_string())
+                        .replace("$b", &c[2].to_string())
+                        .replace("$HEX", &hex_upper)
+                        .replace("$hex", &hex_lower)
+                        .replace("$n", "\n")
+                } else {
+                    format!("{cx_i}, {cy_i}  #{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+                };
+                let mag_size = if s.settings.magnifier_size > 0 { s.settings.magnifier_size.clamp(50, 500) as f32 } else { mag_px as f32 * mag_zoom as f32 };
                 let (lx, ly) = mag_origin(cur_local, mag_size, view);
                 let swatch = div().size(px(10.0)).rounded_sm().bg(gpui::rgb(u32::from_be_bytes([0, c[0], c[1], c[2]])));
                 root = root

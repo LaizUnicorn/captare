@@ -2205,7 +2205,7 @@ impl Render for OptionMenu {
                     }
                 }
                 list = list.child(sep()).child(header(tr("Volume")));
-                for vol in [50u32, 100, 150, 200] {
+                for vol in [50u32, 100, 150, 200, 300, 400] {
                     let wf_c = wf.clone();
                     list = list.child(row(format!("opt-vol-{vol}"), format!("{vol}%"), cur_vol == vol).on_click(move |_, _, cx| {
                         let wf = wf_c.clone();
