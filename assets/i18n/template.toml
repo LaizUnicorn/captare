@@ -5878,7 +5878,7 @@
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "After Capture Tasks for Copied Pictures" = "After Capture Tasks for Copied Pictures"
 
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: ImageEffect::name (Image Effects), captare-core: image effect parameter (Image Effects)
 "Opacity" = "Opacity"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -8000,6 +8000,30 @@
 "Right Button Uses the Secondary Color · Middle-Drag Pans · Ctrl+Scroll Zooms · [ ] Brush Size" = "Right Button Uses the Secondary Color · Middle-Drag Pans · Ctrl+Scroll Zooms · [ ] Brush Size"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
+"New Layer" = "New Layer"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Duplicate Layer" = "Duplicate Layer"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Delete Layer" = "Delete Layer"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Move Layer Up" = "Move Layer Up"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Move Layer Down" = "Move Layer Down"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Merge" = "Merge"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
+"Flatten" = "Flatten"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: image effect parameter (Image Effects)
+"Layers" = "Layers"
+
+# crates/captare/src/ui/tools_more/pixel/panels.rs
 "New Canvas" = "New Canvas"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
@@ -9885,9 +9909,6 @@
 
 # captare-core: image effect parameter (Image Effects)
 "Line Thickness" = "Line Thickness"
-
-# captare-core: image effect parameter (Image Effects)
-"Layers" = "Layers"
 
 # captare-core: image effect parameter (Image Effects)
 "Facet Size" = "Facet Size"

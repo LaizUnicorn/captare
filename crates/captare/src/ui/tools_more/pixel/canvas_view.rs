@@ -56,17 +56,17 @@ impl PixelEditor {
                     self.push_undo();
                     let color = self.color_for(secondary);
                     let (mode, tol) = (self.fill_mode, self.tolerance);
-                    let n = self.canvas.as_mut().map(|c| draw::flood_fill(c, p.0, p.1, color, mode, tol)).unwrap_or(0);
+                    let n = self.active_image_mut().map(|c| draw::flood_fill(c, p.0, p.1, color, mode, tol)).unwrap_or(0);
                     if n == 0 {
                         self.history.drop_last();
                     }
                     self.use_color(color);
-                    self.invalidate();
+                    self.recomposite();
                 }
             }
             Tool::Pencil | Tool::Eraser | Tool::Dither | Tool::Line | Tool::Rect | Tool::Ellipse => {
                 self.push_undo();
-                let snapshot = self.canvas.clone().unwrap_or_default();
+                let snapshot = self.active_image().cloned().unwrap_or_default();
                 // Shift+click continues a straight line from the last pencil point.
                 let start = match (self.tool, ev.modifiers.shift, self.last_point) {
                     (Tool::Pencil | Tool::Eraser | Tool::Dither, true, Some(lp)) => lp,
@@ -108,7 +108,7 @@ impl PixelEditor {
         let Some(s) = self.stroke.as_mut() else {
             return;
         };
-        let Some(c) = self.canvas.as_mut() else {
+        let Some(c) = self.layers.as_mut().map(layers::LayerStack::active_image_mut) else {
             return;
         };
         if reset {
@@ -116,7 +116,7 @@ impl PixelEditor {
         }
         draw::plot(c, &pts, color);
         s.last = p;
-        self.invalidate();
+        self.recomposite();
     }
 
     fn dragging(&self) -> bool {
@@ -170,7 +170,7 @@ impl PixelEditor {
         self.panning = None;
         if let Some(s) = self.stroke.take() {
             // Nothing changed (e.g. a click outside the canvas): drop the undo step.
-            if self.canvas.as_ref() == Some(&s.snapshot) {
+            if self.active_image() == Some(&s.snapshot) {
                 self.history.drop_last();
             }
             if matches!(self.tool, Tool::Pencil | Tool::Eraser | Tool::Dither) {
