@@ -26,7 +26,7 @@ use crate::ui::widgets::*;
 mod anim;
 mod canvas_view;
 mod draw;
-mod layers;
+pub(super) mod layers;
 mod panels;
 
 use anim::{MAX_DELAY_MS, MIN_DELAY_MS, Timeline};

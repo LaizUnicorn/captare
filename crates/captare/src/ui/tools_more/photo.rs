@@ -18,6 +18,7 @@ use gpui::{
 };
 use image::RgbaImage;
 
+use super::pixel::layers::{BlendMode, blend_image};
 use super::*;
 use crate::theme::with_alpha;
 use crate::ui::widgets::*;
@@ -72,10 +73,30 @@ impl Default for Adjust {
     }
 }
 
+#[derive(Clone, Debug)]
+struct PhotoLayer {
+    name: String,
+    image: Arc<RgbaImage>,
+    visible: bool,
+    opacity: u8,
+    blend: BlendMode,
+}
+
+impl PartialEq for PhotoLayer {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && Arc::ptr_eq(&self.image, &other.image)
+            && self.visible == other.visible
+            && self.opacity == other.opacity
+            && self.blend == other.blend
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 struct Edits {
     geo: Vec<Geo>,
     adj: Adjust,
+    layers: Vec<PhotoLayer>,
 }
 
 fn effects(a: &Adjust) -> Vec<ImageEffect> {
@@ -159,6 +180,18 @@ fn geo_dims(mut w: u32, mut h: u32, geo: &[Geo]) -> (u32, u32) {
 
 fn render_edits(img: &RgbaImage, e: &Edits) -> RgbaImage {
     let mut out = img.clone();
+    let (bw, bh) = out.dimensions();
+    for layer in &e.layers {
+        if !layer.visible || layer.opacity == 0 {
+            continue;
+        }
+        if layer.image.dimensions() == (bw, bh) {
+            blend_image(&mut out, &layer.image, layer.opacity, layer.blend);
+        } else {
+            let scaled = captare_image::ops::resize(&layer.image, bw.max(1), bh.max(1), image::imageops::FilterType::Triangle);
+            blend_image(&mut out, &scaled, layer.opacity, layer.blend);
+        }
+    }
     for g in &e.geo {
         out = apply_geo(out, g);
     }
@@ -180,7 +213,7 @@ fn render_preview(source: &RgbaImage, base: &RgbaImage, e: &Edits) -> RgbaImage 
 /// Whether a change of `key` goes on with the last one (a slider being dragged). Clicks, such
 /// as turning the picture, are always steps of their own.
 fn same_step(last: Option<(&'static str, Instant)>, key: &'static str) -> bool {
-    !matches!(key, "geo" | "grayscale" | "reset") && matches!(last, Some((k, at)) if k == key && at.elapsed() < Duration::from_millis(800))
+    !matches!(key, "geo" | "grayscale" | "reset" | "layer") && matches!(last, Some((k, at)) if k == key && at.elapsed() < Duration::from_millis(800))
 }
 
 pub(super) struct PhotoEditor {
@@ -196,6 +229,7 @@ pub(super) struct PhotoEditor {
     writing: Edits,
     asking: Rc<Cell<bool>>,
     undo: Vec<Edits>,
+    active_layer: Option<usize>,
     last_change: Option<(&'static str, Instant)>,
     preview: Option<Arc<RenderImage>>,
     preview_gen: u64,
@@ -305,6 +339,7 @@ impl PhotoEditor {
             writing: Edits::default(),
             asking: Rc::default(),
             undo: Vec::new(),
+            active_layer: None,
             last_change: None,
             preview: None,
             preview_gen: 0,
@@ -378,9 +413,49 @@ impl PhotoEditor {
         self.edits = Edits::default();
         self.kept = Edits::default();
         self.undo.clear();
+        self.active_layer = None;
         self.crop_mode = false;
         self.crop_drag = None;
         self.refresh(0, cx);
+    }
+
+    fn pick_layer(&mut self, cx: &mut Context<Self>) {
+        pick_file(
+            tr("Add Layer Image"),
+            IMAGE_FILTER,
+            cx,
+            |v, p, cx| {
+                let p2 = p.clone();
+                let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Layer".into());
+                v.status = tr("Loading…").into();
+                cx.spawn(async move |this, cx| {
+                    let r = cx.background_spawn(async move { captare_image::encode::open(&p2) }).await;
+                    let _ = this.update(cx, |v, cx| {
+                        match r {
+                            Ok(img) => {
+                                v.status.clear();
+                                let layer = PhotoLayer { name, image: Arc::new(img), visible: true, opacity: 100, blend: BlendMode::Normal };
+                                v.change(
+                                    "layer",
+                                    |e| {
+                                        e.layers.push(layer);
+                                    },
+                                    cx,
+                                );
+                                v.active_layer = v.edits.layers.len().checked_sub(1);
+                            }
+                            Err(e) => {
+                                crate::trail::error("photo editor: cannot open layer image", &e);
+                                v.status = trf!("Cannot open image: {error}", error = format!("{e:#}"));
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            },
+            |v, e| v.status = e,
+        );
     }
 
     /// Re-render the preview after `delay_ms` unless another change supersedes it.
@@ -637,6 +712,168 @@ impl PhotoEditor {
             .children(dims.map(|d| muted(d, t)))
     }
 
+    fn layers_card(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let layers = &self.edits.layers;
+        let sel = self.active_layer.filter(|&i| i < layers.len());
+        let mut header = div().flex().items_center().gap_1().child(icon_text_button("ly-add", "plus", tr("Add Layer…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.pick_layer(cx))));
+        if let Some(idx) = sel {
+            header = header
+                .child(icon_button("copy", tr("Duplicate Layer"), t).id("ply-dup").on_click(cx.listener(move |v, _, _, cx| {
+                    v.change(
+                        "layer",
+                        |e| {
+                            if let Some(src) = e.layers.get(idx).cloned() {
+                                let at = (idx + 1).min(e.layers.len());
+                                e.layers.insert(at, PhotoLayer { name: format!("{} copy", src.name), ..src });
+                            }
+                        },
+                        cx,
+                    );
+                    v.active_layer = Some((idx + 1).min(v.edits.layers.len().saturating_sub(1)));
+                })))
+                .child(icon_button("trash", tr("Delete Layer"), t).id("ply-del").on_click(cx.listener(move |v, _, _, cx| {
+                    v.change(
+                        "layer",
+                        |e| {
+                            if idx < e.layers.len() {
+                                e.layers.remove(idx);
+                            }
+                        },
+                        cx,
+                    );
+                    v.active_layer = if v.edits.layers.is_empty() { None } else { Some(idx.min(v.edits.layers.len() - 1)) };
+                })))
+                .when(idx + 1 < layers.len(), |d| {
+                    d.child(icon_button("chevron-up", tr("Move Layer Up"), t).id("ply-up").on_click(cx.listener(move |v, _, _, cx| {
+                        v.change(
+                            "layer",
+                            |e| {
+                                if idx + 1 < e.layers.len() {
+                                    e.layers.swap(idx, idx + 1);
+                                }
+                            },
+                            cx,
+                        );
+                        v.active_layer = Some((idx + 1).min(v.edits.layers.len().saturating_sub(1)));
+                    })))
+                })
+                .when(idx > 0, |d| {
+                    d.child(icon_button("chevron-down", tr("Move Layer Down"), t).id("ply-dn").on_click(cx.listener(move |v, _, _, cx| {
+                        v.change(
+                            "layer",
+                            |e| {
+                                if idx > 0 && idx < e.layers.len() {
+                                    e.layers.swap(idx, idx - 1);
+                                }
+                            },
+                            cx,
+                        );
+                        v.active_layer = Some(idx - 1);
+                    })))
+                });
+        }
+        let mut c = card(Some(tr("Layers")), t).child(header);
+        if !layers.is_empty() {
+            let mut list = div().flex().flex_col().gap_1().pt_2();
+            for i in (0..layers.len()).rev() {
+                let l = &layers[i];
+                let is_active = sel == Some(i);
+                list = list.child(
+                    div()
+                        .id(gpui::ElementId::Name(format!("ply-row-{i}").into()))
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .px_1p5()
+                        .py_1()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(if is_active { t.accent } else { t.border })
+                        .bg(if is_active { with_alpha(t.accent, 0.14) } else { t.surface })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.active_layer = Some(i);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .id(gpui::ElementId::Name(format!("ply-vis-{i}").into()))
+                                .size(px(18.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(if l.visible { t.accent } else { t.border })
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    cx.stop_propagation();
+                                    v.change(
+                                        "layer",
+                                        |e| {
+                                            if let Some(layer) = e.layers.get_mut(i) {
+                                                layer.visible = !layer.visible;
+                                            }
+                                        },
+                                        cx,
+                                    );
+                                }))
+                                .when(l.visible, |d| d.child(icon("check", t.accent, 12.0))),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().text_xs().child(l.name.clone()))
+                        .child(div().flex_none().text_xs().text_color(t.text_muted).child(format!("{}%", l.opacity))),
+                );
+            }
+            c = c.child(list);
+        }
+        if let Some(idx) = sel
+            && let Some(active) = layers.get(idx)
+        {
+            let mut blends = div().flex().flex_wrap().gap_1().pt_2();
+            for &mode in BlendMode::ALL {
+                let on = active.blend == mode;
+                blends = blends.child(button(gpui::ElementId::Name(format!("ply-b-{}", mode.label()).into()), tr(mode.label()), if on { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(
+                    cx.listener(move |v, _, _, cx| {
+                        v.change(
+                            "layer",
+                            |e| {
+                                if let Some(l) = e.layers.get_mut(idx) {
+                                    l.blend = mode;
+                                }
+                            },
+                            cx,
+                        );
+                    }),
+                ));
+            }
+            c = c
+                .child(
+                    div().flex().items_center().justify_between().pt_2().child(div().text_xs().text_color(t.text_muted).child(tr("Opacity"))).child(stepper(
+                        "ply-op",
+                        format!("{}%", active.opacity),
+                        44.0,
+                        true,
+                        t,
+                        cx,
+                        move |v: &mut PhotoEditor, d, shift, cx| {
+                            let step = if shift { 25 } else { 5 };
+                            v.change(
+                                "layer",
+                                |e| {
+                                    if let Some(l) = e.layers.get_mut(idx) {
+                                        l.opacity = (l.opacity as i64 + d * step).clamp(0, 100) as u8;
+                                    }
+                                },
+                                cx,
+                            );
+                        },
+                    )),
+                )
+                .child(blends);
+        }
+        c
+    }
+
     fn adjustments(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let a = &self.edits.adj;
         macro_rules! s {
@@ -647,6 +884,7 @@ impl PhotoEditor {
         let signed = |v: f32| format!("{v:+.0}");
         let grayscale = a.grayscale;
         side_panel(t, 300.0)
+            .child(self.layers_card(t, cx))
             .child(
                 card(Some(tr("Light")), t)
                     .child(s!("exposure", tr("Exposure"), exposure, (-3.0, 3.0, 0.05), |v: f32| format!("{v:+.2} EV")))
@@ -850,12 +1088,12 @@ mod tests {
     fn geometry_and_dims() {
         let mut img = RgbaImage::from_pixel(40, 20, image::Rgba([10, 20, 30, 255]));
         img.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
-        let e = Edits { geo: vec![Geo::RotR], adj: Adjust::default() };
+        let e = Edits { geo: vec![Geo::RotR], adj: Adjust::default(), layers: vec![] };
         let out = render_edits(&img, &e);
         assert_eq!(out.dimensions(), (20, 40));
         // Rotating clockwise moves the top-left pixel to the top-right.
         assert_eq!(out.get_pixel(19, 0).0, [255, 0, 0, 255]);
-        let e = Edits { geo: vec![Geo::Crop { x: 0.25, y: 0.5, w: 0.5, h: 0.5 }, Geo::RotL], adj: Adjust::default() };
+        let e = Edits { geo: vec![Geo::Crop { x: 0.25, y: 0.5, w: 0.5, h: 0.5 }, Geo::RotL], adj: Adjust::default(), layers: vec![] };
         assert_eq!(render_edits(&img, &e).dimensions(), (10, 20));
         assert_eq!(geo_dims(40, 20, &e.geo), (10, 20));
         // The same crop fractions give proportional results at preview size.
@@ -870,13 +1108,13 @@ mod tests {
             image::Rgba([v, v, v, 255])
         });
         let base = captare_image::encode::thumbnail(&src, 100, 100);
-        let e = Edits { geo: vec![Geo::RotR], adj: Adjust { sharpen: 3.0, ..Default::default() } };
+        let e = Edits { geo: vec![Geo::RotR], adj: Adjust { sharpen: 3.0, ..Default::default() }, layers: vec![] };
         let shown = render_preview(&src, &base, &e);
         assert_eq!(shown.dimensions(), geo_dims(base.width(), base.height(), &e.geo));
         let expected = captare_image::ops::resize(&render_edits(&src, &e), shown.width(), shown.height(), image::imageops::FilterType::Triangle);
         assert_eq!(shown, expected);
         // Without sharpening the small copy is used as before.
-        let plain = Edits { geo: vec![], adj: Adjust { exposure: 0.3, ..Default::default() } };
+        let plain = Edits { geo: vec![], adj: Adjust { exposure: 0.3, ..Default::default() }, layers: vec![] };
         assert_eq!(render_preview(&src, &base, &plain), render_edits(&base, &plain));
     }
 
@@ -886,8 +1124,27 @@ mod tests {
         let a = Adjust { exposure: 0.5, grayscale: true, sharpen: 2.0, ..Default::default() };
         assert_eq!(effects(&a).len(), 4);
         let img = RgbaImage::from_pixel(4, 4, image::Rgba([200, 100, 50, 255]));
-        let gray = render_edits(&img, &Edits { geo: vec![], adj: Adjust { grayscale: true, ..Default::default() } });
+        let gray = render_edits(&img, &Edits { geo: vec![], adj: Adjust { grayscale: true, ..Default::default() }, layers: vec![] });
         let p = gray.get_pixel(1, 1).0;
         assert!(p[0] == p[1] && p[1] == p[2]);
+    }
+
+    #[test]
+    fn overlay_layers_composite_with_blend_and_opacity() {
+        let base = RgbaImage::from_pixel(4, 4, image::Rgba([200, 100, 50, 255]));
+        let overlay = Arc::new(RgbaImage::from_pixel(2, 2, image::Rgba([100, 200, 50, 255])));
+        let e = Edits {
+            geo: vec![],
+            adj: Adjust::default(),
+            layers: vec![PhotoLayer { name: "Tint".into(), image: overlay.clone(), visible: true, opacity: 100, blend: BlendMode::Multiply }],
+        };
+        let out = render_edits(&base, &e);
+        assert_eq!(out.dimensions(), (4, 4));
+        assert!((out.get_pixel(1, 1).0[0] as i32 - 78).abs() <= 1);
+        let hidden = Edits {
+            layers: vec![PhotoLayer { name: "Tint".into(), image: overlay, visible: false, opacity: 100, blend: BlendMode::Multiply }],
+            ..Edits::default()
+        };
+        assert_eq!(render_edits(&base, &hidden), base);
     }
 }

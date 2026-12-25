@@ -3,9 +3,9 @@
 
 use image::{Rgba, RgbaImage};
 
-/// Compositing blend mode for a pixel layer.
+/// Compositing blend mode for a pixel or photo layer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum BlendMode {
+pub(in crate::ui::tools_more) enum BlendMode {
     #[default]
     Normal,
     Multiply,
@@ -17,7 +17,7 @@ pub(super) enum BlendMode {
 }
 
 impl BlendMode {
-    pub(super) const ALL: &'static [BlendMode] = &[
+    pub(in crate::ui::tools_more) const ALL: &'static [BlendMode] = &[
         BlendMode::Normal,
         BlendMode::Multiply,
         BlendMode::Screen,
@@ -27,7 +27,7 @@ impl BlendMode {
         BlendMode::Difference,
     ];
 
-    pub(super) fn label(self) -> &'static str {
+    pub(in crate::ui::tools_more) fn label(self) -> &'static str {
         match self {
             BlendMode::Normal => "Normal",
             BlendMode::Multiply => "Multiply",
@@ -231,13 +231,16 @@ fn blend_channel(b: f32, s: f32, mode: BlendMode) -> f32 {
     }
 }
 
-fn blend_into(dst: &mut RgbaImage, layer: &Layer) {
-    let opacity = layer.opacity.min(100) as f32 / 100.0;
-    let mode = layer.blend;
-    let (w, h) = (dst.width().min(layer.image.width()), dst.height().min(layer.image.height()));
+/// Composite `src` onto `dst` using `opacity` (0..=100) and `mode`.
+pub(in crate::ui::tools_more) fn blend_image(dst: &mut RgbaImage, src: &RgbaImage, opacity: u8, mode: BlendMode) {
+    let opacity = opacity.min(100) as f32 / 100.0;
+    if opacity <= 0.0 {
+        return;
+    }
+    let (w, h) = (dst.width().min(src.width()), dst.height().min(src.height()));
     for y in 0..h {
         for x in 0..w {
-            let sp = layer.image.get_pixel(x, y).0;
+            let sp = src.get_pixel(x, y).0;
             let sa = (sp[3] as f32 / 255.0) * opacity;
             if sa <= 0.0 {
                 continue;
@@ -262,6 +265,10 @@ fn blend_into(dst: &mut RgbaImage, layer: &Layer) {
             dst.put_pixel(x, y, Rgba(out));
         }
     }
+}
+
+fn blend_into(dst: &mut RgbaImage, layer: &Layer) {
+    blend_image(dst, &layer.image, layer.opacity, layer.blend);
 }
 
 /// Memory-bounded undo/redo stack for full `LayerStack` snapshots.
