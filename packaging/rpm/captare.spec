@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.37
+Version:        0.1.38
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -91,6 +91,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Fri Dec 25 2026 Captare contributors - 0.1.38-1
+- Unified single recording bar matching capture overlay floating bars (42 px tall, 32x32 icons, fixed width across phases) and configurable Dotted/Solid recording border
+
 * Fri Dec 25 2026 Captare contributors - 0.1.37-1
 - Movable and resizable pre-recording marching-ants border, single persistent recording bar, bolded recording outline, cross-window settings sync, uniform About page font
 

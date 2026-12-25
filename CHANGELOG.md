@@ -3,6 +3,24 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.38 - 2026-12-25
+
+### Added
+
+- `Recording Border` setting in **Task Settings → Screen Recording** (`Dotted` default / `Solid`)
+  with live switching during recording
+
+### Changed
+
+- Single unified recording bar across `PreRecord`, `Countdown`, and `Recording` matching the
+  capture overlay's floating bars (`rounded_lg`, `p(4)`, `gap(2)`, `bg(0.96)`, `border_1`,
+  `shadow_lg`, `grip`, `1×20` separators, `widgets::selectable` controls), locked to one fixed
+  width per mode so clicking Record never resizes the bar
+- Aligned the annotation toolbar, quick action bar, and unified recording bar to uniform
+  `32 × 32` buttons (`42 px` tall)
+- `System Audio` and `Microphone` toggles in the recording bar now call `switch_sound` live while
+  recording, and option menu hover matches `ui/menu.rs` (`t.surface_hover`)
+
 ## 0.1.37 - 2026-12-25
 
 ### Fixed
