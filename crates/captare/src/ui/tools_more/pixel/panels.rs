@@ -466,6 +466,103 @@ impl PixelEditor {
         )
     }
 
+    pub(super) fn timeline_bar(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let Some(tl) = self.timeline.as_ref() else {
+            return div();
+        };
+        let len = tl.len();
+        let cur = tl.current;
+        let delay = tl.current_delay_ms();
+        let mut chips = div().flex().items_center().gap_1();
+        for i in 0..len {
+            let active = i == cur;
+            chips = chips.child(
+                button(ElementId::Name(format!("fr-{i}").into()), (i + 1).to_string(), if active { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(cx.listener(
+                    move |v, _, _, cx| {
+                        v.stop_playback();
+                        v.switch_frame(i);
+                        cx.notify();
+                    },
+                )),
+            );
+        }
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap_1p5()
+            .px_3()
+            .py_1p5()
+            .bg(t.bg_alt)
+            .border_t_1()
+            .border_color(t.border)
+            .child(div().text_xs().text_color(t.text_muted).child(tr("Frames")))
+            .child(chips)
+            .child(icon_button("plus", tr("New Frame"), t).id("fr-add").on_click(cx.listener(|v, _, _, cx| {
+                v.add_frame_blank();
+                cx.notify();
+            })))
+            .child(icon_button("copy", tr("Duplicate Frame"), t).id("fr-dup").on_click(cx.listener(|v, _, _, cx| {
+                v.duplicate_frame();
+                cx.notify();
+            })))
+            .when(len > 1, |d| {
+                d.child(icon_button("trash", tr("Delete Frame"), t).id("fr-del").on_click(cx.listener(|v, _, _, cx| {
+                    v.delete_frame();
+                    cx.notify();
+                })))
+            })
+            .when(cur > 0, |d| {
+                d.child(icon_button("chevron-left", tr("Move Frame Earlier"), t).id("fr-prev").on_click(cx.listener(|v, _, _, cx| {
+                    v.move_frame(false);
+                    cx.notify();
+                })))
+            })
+            .when(cur + 1 < len, |d| {
+                d.child(icon_button("chevron-right", tr("Move Frame Later"), t).id("fr-next").on_click(cx.listener(|v, _, _, cx| {
+                    v.move_frame(true);
+                    cx.notify();
+                })))
+            })
+            .child(div().w(px(1.0)).h(px(20.0)).bg(t.border))
+            .child(stepper(
+                "fr-ms",
+                format!("{delay} ms"),
+                52.0,
+                true,
+                t,
+                cx,
+                |v: &mut PixelEditor, d, shift, cx| {
+                    let step = if shift { 50 } else { 10 };
+                    if let Some(tl) = v.timeline.as_mut() {
+                        let next = (tl.current_delay_ms() as i64 + d * step).clamp(MIN_DELAY_MS as i64, MAX_DELAY_MS as i64) as u32;
+                        tl.set_current_delay_ms(next);
+                    }
+                    cx.notify();
+                },
+            ))
+            .child(button("fr-onion", tr("Onion Skin"), if self.onion_skin { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(cx.listener(|v, _, _, cx| {
+                v.onion_skin = !v.onion_skin;
+                v.refresh_onion();
+                cx.notify();
+            })))
+            .when(len > 1, |d| {
+                d.child(icon_text_button(
+                    "fr-play",
+                    if self.playing { "stop" } else { "play" },
+                    if self.playing { tr("Stop") } else { tr("Play") },
+                    ButtonKind::Normal,
+                    t,
+                )
+                .on_click(cx.listener(|v, _, _, cx| {
+                    v.toggle_playback(cx);
+                    cx.notify();
+                })))
+                .child(icon_text_button("fr-gif", "upload", tr("Export GIF…"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| v.export_gif(cx))))
+            })
+    }
+
     fn size_steppers(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex()

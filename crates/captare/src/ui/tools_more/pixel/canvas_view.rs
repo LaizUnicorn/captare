@@ -198,6 +198,7 @@ impl PixelEditor {
         let canvas_size = self.canvas.as_ref().map(|c| c.dimensions());
         // The pixels themselves are only needed when they are painted one by one.
         let pixels = self.canvas.as_ref().filter(|_| zoom >= 6.0).cloned();
+        let onion = self.onion_img.as_ref().filter(|_| zoom >= 6.0).cloned();
         let cache = self.cache.clone();
         let grid = self.grid && zoom >= 6.0;
         let tile = self.tile;
@@ -273,6 +274,26 @@ impl PixelEditor {
                         let y0 = ((f32::from(vis.origin.y) - oy) / zoom).floor().max(0.0) as u32;
                         let x1 = (((f32::from(vis.origin.x + vis.size.width) - ox) / zoom).ceil() as u32).min(img_w);
                         let y1 = (((f32::from(vis.origin.y + vis.size.height) - oy) / zoom).ceil() as u32).min(img_h);
+                        if let Some(oimg) = &onion {
+                            let (ow, oh) = oimg.dimensions();
+                            for y in y0..y1.min(oh) {
+                                let mut x = x0;
+                                while x < x1.min(ow) {
+                                    let c = oimg.get_pixel(x, y).0;
+                                    let mut end = x + 1;
+                                    while end < x1.min(ow) && oimg.get_pixel(end, y).0 == c {
+                                        end += 1;
+                                    }
+                                    if c[3] > 0 {
+                                        let mut ghost = c;
+                                        ghost[3] = (c[3] as u16 * 30 / 100) as u8;
+                                        let q = Bounds::new(point(px(ox + x as f32 * zoom), px(oy + y as f32 * zoom)), size(px((end - x) as f32 * zoom), px(zoom)));
+                                        w.paint_quad(fill(q, rgba(ghost)));
+                                    }
+                                    x = end;
+                                }
+                            }
+                        }
                         if let Some(img) = &pixels {
                             // Merge horizontal runs of equal colour into one quad.
                             for y in y0..y1 {
