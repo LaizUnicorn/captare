@@ -168,6 +168,8 @@ pub(super) fn region_click(a: RegionClick) -> &'static str {
         RegionClick::CaptureFullscreen => tr("Capture the Whole Screen"),
         RegionClick::CaptureMonitor => tr("Capture This Monitor"),
         RegionClick::CaptureLastRegion => tr("Capture the Last Region"),
+        RegionClick::SwapToolType => tr("Swap Select / Rectangle Tool"),
+        RegionClick::CaptureSelection => tr("Capture the Current Selection"),
     }
 }
 
@@ -1007,7 +1009,14 @@ impl TaskWindow {
                 .child(row(tr("Multiple Regions"), Some(tr("Hold Ctrl to add regions; they are combined")), self.toggle("multi", r.multi_region, G, |c| c.region.multi_region = !c.region.multi_region, t), t))
                 .child(row(tr("Preset Sizes"), Some(tr("Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)")), chips, t))
                 .child(row(tr("Dim the Screen"), Some(tr("How dark the area outside the selection gets")), self.step("dim", format!("{dim} %"), 52.0, G, dimmer, t, cx), t))
+                .child(row(tr("Dim Outside Selection Only"), Some(tr("Turn off to clear dimming once a selection box is active")), self.toggle("dimsel", r.dim_all_except_selection, G, |c| c.region.dim_all_except_selection = !c.region.dim_all_except_selection, t), t))
                 .child(row(tr("Crosshair"), None, self.toggle("cross", r.show_crosshair, G, |c| c.region.show_crosshair = !c.region.show_crosshair, t), t))
+                .child(row(tr("Center Crosshair"), None, self.toggle("crossc", r.show_center_crosshair, G, |c| c.region.show_center_crosshair = !c.region.show_center_crosshair, t), t))
+                .child(row(tr("Screen Crosshair"), None, self.toggle("crosss", r.show_screen_crosshair, G, |c| c.region.show_screen_crosshair = !c.region.show_screen_crosshair, t), t))
+                .child(row(tr("Custom Info Text"), Some(tr("Template: $x, $y, $r, $g, $b, $hex, $HEX, $n")), self.toggle("cinfo-on", r.use_custom_info_text, G, |c| c.region.use_custom_info_text = !c.region.use_custom_info_text, t), t))
+                .when(r.use_custom_info_text, |d| {
+                    d.child(row(tr("Info Text Format"), None, self.text("cinfo-fmt", r.custom_info_text.clone(), "$x, $y  $HEX", G, |c, v| c.region.custom_info_text = v, window, cx), t))
+                })
                 .child(row(tr("Selection Info"), None, self.toggle("info", r.show_info, G, |c| c.region.show_info = !c.region.show_info, t), t)),
             card(Some(tr("Mouse Buttons")), t)
                 .child(row(tr("Right Button"), None, self.pick(Pick::RegionClick(0), region_click(r.right_click), t, cx), t))
@@ -1035,6 +1044,18 @@ impl TaskWindow {
                         self.choose("magzoom", &[(6u32, "6×"), (8, "8×"), (10, "10×"), (14, "14×"), (20, "20×")], &r.magnifier_zoom, G, |c, v| c.region.magnifier_zoom = v, t),
                         t,
                     ))
+                    .child(row(
+                        tr("Magnifier Size"),
+                        Some(tr("0 sizes automatically from pixels × zoom")),
+                        self.step("magsize", if r.magnifier_size == 0 { tr("Auto").into() } else { format!("{} px", r.magnifier_size) }, 60.0, G, |c, dir, shift| c.region.magnifier_size = stepped(c.region.magnifier_size, dir, if shift { 50 } else { 10 }, 0, 500), t, cx),
+                        t,
+                    ))
+                    .child(row(
+                        tr("Magnifier Scroll Action"),
+                        Some(tr("Hold Ctrl to flip between Zoom and Resize")),
+                        self.choose("magscroll", &[(captare_core::config::MagnifierScroll::Zoom, tr("Zoom")), (captare_core::config::MagnifierScroll::Resize, tr("Resize"))], &r.magnifier_scroll, G, |c, v| c.region.magnifier_scroll = v, t),
+                        t,
+                    ))
                 }),
             card(Some(tr("Screen Color Picker")), t)
                 .child(row(tr("Copy Format"), Some("$hex $HEX $r $g $b $a $h $s $v $c $m $y $k $decimal"), div().w(px(240.0)).max_w_full().child(color), t))
@@ -1058,7 +1079,7 @@ impl TaskWindow {
         let off = |n: u32, s: String| if n == 0 { tr("Off").to_string() } else { s };
         // Which devices, and how loud.
         let named = |d: &captare_core::config::Device, default: &'static str| if d.id.is_empty() { default.to_string() } else { d.name.clone() };
-        let volume = |v: u32, dir: i64, shift: bool| stepped(v, dir, if shift { 25 } else { 5 }, 0, 200);
+        let volume = |v: u32, dir: i64, shift: bool| stepped(v, dir, if shift { 25 } else { 5 }, 0, 400);
         let sound = card(Some(tr("Sound Devices")), t)
             .child(row(tr("Output Device"), Some(tr("System audio is what this device plays")), self.pick(Pick::Speaker, named(&r.speaker_device, tr("Default Output")), t, cx), t))
             .child(row(
@@ -1094,6 +1115,9 @@ impl TaskWindow {
             .group(details, false, |g| {
                 g.child(row(tr("Webcam"), None, self.pick(Pick::Camera, named(&w.device, tr("First Webcam Found")), t, cx), t))
                     .child(row(tr("Size"), None, self.step("camsize", format!("{} px", w.size), 60.0, G, |c, dir, shift| c.recording.webcam.size = stepped(c.recording.webcam.size, dir, if shift { 100 } else { 20 }, 80, 800), t, cx), t))
+                    .child(row(tr("Width (%)"), Some(tr("0 uses fixed Size above")), self.step("campct", if w.width_percent == 0 { tr("Off").into() } else { format!("{} %", w.width_percent) }, 56.0, G, |c, dir, shift| c.recording.webcam.width_percent = stepped(c.recording.webcam.width_percent, dir, if shift { 10 } else { 1 }, 0, 50), t, cx), t))
+                    .child(row(tr("Margin"), None, self.step("cammargin", format!("{} px", w.margin), 56.0, G, |c, dir, shift| c.recording.webcam.margin = stepped(c.recording.webcam.margin, dir, if shift { 16 } else { 4 }, 0, 200), t, cx), t))
+                    .child(row(tr("Frame Rate"), Some(tr("0 uses the camera default")), self.step("camfps", if w.fps == 0 { tr("Auto").into() } else { format!("{} fps", w.fps) }, 60.0, G, |c, dir, shift| c.recording.webcam.fps = stepped(c.recording.webcam.fps, dir, if shift { 10 } else { 5 }, 0, 60), t, cx), t))
                     .child(row(tr("Corner"), None, self.choose("camcorner", &corners, &w.corner, G, |c, v| c.recording.webcam.corner = v, t), t))
                     .child(row(tr("Shape"), None, self.choose("camshape", &[(true, tr("Round")), (false, tr("Rectangle"))], &w.round, G, |c, v| c.recording.webcam.round = v, t), t))
             });
@@ -1277,6 +1301,9 @@ impl TaskWindow {
                 t,
             ))
             .child(row(tr("Opens In"), cfg!(target_os = "linux").then(|| tr("On Wayland the desktop decides")), self.choose("pin-corner", &places, &p.corner, G, |c, v| c.pin.corner = v, t), t))
+            .child(row(tr("Zoom Step"), Some(tr("Percent change per mouse wheel step")), self.step("pin-zstep", format!("{} %", p.scale_step), 64.0, G, |c, dir, _| c.pin.scale_step = stepped(c.pin.scale_step, dir, 1, 1, 100), t, cx), t))
+            .child(row(tr("Opacity Step"), Some(tr("Percent change per Ctrl+wheel step")), self.step("pin-ostep", format!("{} %", p.opacity_step), 64.0, G, |c, dir, _| c.pin.opacity_step = stepped(c.pin.opacity_step, dir, 1, 1, 50), t, cx), t))
+            .child(row(tr("High-Quality Scaling"), None, self.toggle("pin-hq", p.high_quality_scale, G, |c| c.pin.high_quality_scale = !c.pin.high_quality_scale, t), t))
             .child(row(tr("Border"), None, self.step("pin-border", format!("{} px", p.border), 64.0, G, |c, dir, _| c.pin.border = stepped(c.pin.border, dir, 1, 0, 20), t, cx), t))
             .child(row(tr("Shadow"), None, self.toggle("pin-shadow", p.shadow, G, |c| c.pin.shadow = !c.pin.shadow, t), t))]
     }

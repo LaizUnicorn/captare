@@ -541,6 +541,23 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         }
         opts.fps = if audio { opts.fps } else { frame_rate(&r, gif, shown) };
         let fps_used = opts.fps;
+        // Play the start chime *before* opening audio capture so it never bleeds into
+        // the recording (system loopback or microphone).
+        let play_start = cx.update(|cx| crate::pipeline::wants_sound(&AppState::config(cx).task_for(workflow.as_deref()), cx));
+        if play_start {
+            if (opts.system_audio || opts.microphone) && !opts.sound_off {
+                cx.background_spawn(async { captare_tools::sound::play_blocking(captare_tools::sound::Sound::RecordStart) }).await;
+                // Let the audio output buffer / loopback tail drain before capture opens.
+                cx.background_executor().timer(Duration::from_millis(120)).await;
+                if CANCEL.load(Ordering::SeqCst) {
+                    log::info!("{t}recording cancelled while the start sound played");
+                    close(cx);
+                    return crate::command::reply(reply, Reply::cancelled());
+                }
+            } else {
+                cx.update(|cx| crate::pipeline::play_for(&AppState::config(cx).task_for(workflow.as_deref()), captare_tools::sound::Sound::RecordStart, cx));
+            }
+        }
         let watch_slot = slot.clone();
         let begun = Instant::now();
         let started = cx
@@ -565,7 +582,6 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                     switch_sound(settings_for(workflow.as_deref(), cx).sound(), cx);
                 }
                 AppState::update_config(cx, |c| c.output.auto_increment += 1);
-                crate::pipeline::play_for(&AppState::config(cx).task_for(workflow.as_deref()), captare_tools::sound::Sound::RecordStart, cx);
                 if let Some(h) = bar {
                     let _ = h.update(cx, |b, _, cx| {
                         b.phase = Phase::Recording;
@@ -2205,7 +2221,7 @@ impl Render for OptionMenu {
                     }
                 }
                 list = list.child(sep()).child(header(tr("Volume")));
-                for vol in [50u32, 100, 150, 200] {
+                for vol in [50u32, 100, 150, 200, 300, 400] {
                     let wf_c = wf.clone();
                     list = list.child(row(format!("opt-vol-{vol}"), format!("{vol}%"), cur_vol == vol).on_click(move |_, _, cx| {
                         let wf = wf_c.clone();

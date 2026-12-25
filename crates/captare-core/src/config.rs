@@ -825,8 +825,21 @@ pub struct RegionSettings {
     pub magnifier_zoom: u32,
     /// Thin lines between the magnified pixels (ShareX always draws them).
     pub magnifier_grid: bool,
+    /// Outer magnifier size in pixels (0 = automatic from pixels × zoom, else 50–500).
+    pub magnifier_size: u32,
+    /// What scrolling the mouse wheel does while the magnifier is visible.
+    pub magnifier_scroll: MagnifierScroll,
     pub show_crosshair: bool,
+    /// Crosshair centered on the cursor across the screen (separate from full-screen lines).
+    pub show_center_crosshair: bool,
+    /// Full-screen horizontal/vertical crosshair lines across monitors.
+    pub show_screen_crosshair: bool,
+    /// Dim unselected areas even when a selection rectangle is active.
+    pub dim_all_except_selection: bool,
     pub show_info: bool,
+    /// Use `custom_info_text` template (`$x`, `$y`, `$r`, `$g`, `$b`, `$hex`, `$HEX`, `$n`).
+    pub use_custom_info_text: bool,
+    pub custom_info_text: String,
     pub show_fps: bool,
     pub snap_to_windows: bool,
     /// What inside a window the selection snaps to as well (Windows).
@@ -862,8 +875,15 @@ impl Default for RegionSettings {
             magnifier_pixels: 15,
             magnifier_zoom: 10,
             magnifier_grid: true,
+            magnifier_size: 0,
+            magnifier_scroll: MagnifierScroll::Zoom,
             show_crosshair: false,
+            show_center_crosshair: false,
+            show_screen_crosshair: false,
+            dim_all_except_selection: true,
             show_info: true,
+            use_custom_info_text: false,
+            custom_info_text: "$x, $y  $HEX".into(),
             show_fps: false,
             snap_to_windows: true,
             snap_inside: SnapInside::Panels,
@@ -906,10 +926,32 @@ pub enum RegionClick {
     CaptureFullscreen,
     CaptureMonitor,
     CaptureLastRegion,
+    /// Toggle between Rectangle and Select/Move annotation tool.
+    SwapToolType,
+    /// Finish capturing the current selection immediately.
+    CaptureSelection,
 }
 
 impl RegionClick {
-    pub const ALL: [RegionClick; 6] = [RegionClick::Nothing, RegionClick::Back, RegionClick::Cancel, RegionClick::CaptureFullscreen, RegionClick::CaptureMonitor, RegionClick::CaptureLastRegion];
+    pub const ALL: [RegionClick; 8] = [
+        RegionClick::Nothing,
+        RegionClick::Back,
+        RegionClick::Cancel,
+        RegionClick::CaptureFullscreen,
+        RegionClick::CaptureMonitor,
+        RegionClick::CaptureLastRegion,
+        RegionClick::SwapToolType,
+        RegionClick::CaptureSelection,
+    ];
+}
+
+/// What the mouse wheel controls on the region capture magnifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MagnifierScroll {
+    #[default]
+    Zoom,
+    Resize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1086,8 +1128,14 @@ pub enum Corner {
 pub struct Webcam {
     pub show: bool,
     pub device: Device,
-    /// The width of its window.
+    /// The width of its window in pixels (used when `width_percent == 0`).
     pub size: u32,
+    /// Optional width as a percent of the recorded area (0 = use `size`, else 5–50%).
+    pub width_percent: u32,
+    /// Gap from the edge of the recorded area, in pixels.
+    pub margin: u32,
+    /// Requested webcam capture FPS (0 = camera default, else 5–60).
+    pub fps: u32,
     pub corner: Corner,
     /// Round, not rectangular.
     pub round: bool,
@@ -1095,7 +1143,7 @@ pub struct Webcam {
 
 impl Default for Webcam {
     fn default() -> Self {
-        Webcam { show: false, device: Device::default(), size: 220, corner: Corner::default(), round: true }
+        Webcam { show: false, device: Device::default(), size: 220, width_percent: 0, margin: 16, fps: 0, corner: Corner::default(), round: true }
     }
 }
 
@@ -1531,18 +1579,49 @@ impl Default for OcrSettings {
 pub struct PinSettings {
     /// Size it opens at, in percent (less when it doesn't fit the screen).
     pub scale: u32,
+    /// Zoom step per scroll/hotkey, in percent (1–100).
+    pub scale_step: u32,
     /// In percent.
     pub opacity: u32,
+    /// Opacity step per Ctrl+scroll, in percent (1–50).
+    pub opacity_step: u32,
+    /// Keep the pin's center fixed while zooming.
+    pub keep_center_location: bool,
+    /// Use high-quality filtering when scaling the pinned image.
+    pub high_quality_scale: bool,
     /// The corner of the screen it opens in; none: the middle.
     pub corner: Option<Corner>,
     /// Width of the border in pixels; 0: none.
     pub border: u32,
+    /// Optional custom border color (defaults to theme accent/border).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<Rgba>,
+    /// Optional background color behind transparent images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<Rgba>,
     pub shadow: bool,
+    /// Minimized size when double-clicked/collapsed (in pixels).
+    pub minimize_width: u32,
+    pub minimize_height: u32,
 }
 
 impl Default for PinSettings {
     fn default() -> Self {
-        Self { scale: 100, opacity: 100, corner: None, border: 1, shadow: false }
+        Self {
+            scale: 100,
+            scale_step: 10,
+            opacity: 100,
+            opacity_step: 10,
+            keep_center_location: false,
+            high_quality_scale: true,
+            corner: None,
+            border: 1,
+            border_color: None,
+            background_color: None,
+            shadow: false,
+            minimize_width: 100,
+            minimize_height: 100,
+        }
     }
 }
 
@@ -1620,6 +1699,8 @@ pub struct UploadSettings {
     pub clear_clipboard: bool,
     /// Seconds after which the After Upload window closes by itself (0: it stays).
     pub close_window_after: u32,
+    /// Optional custom URL sharing template (with `{url}` or `$url$`).
+    pub custom_share_url: String,
 }
 
 impl UploadSettings {
@@ -1662,6 +1743,7 @@ impl Default for UploadSettings {
             text_wrapper_html: false,
             clear_clipboard: false,
             close_window_after: 0,
+            custom_share_url: String::new(),
         }
     }
 }

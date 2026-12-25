@@ -12,6 +12,7 @@ use crate::i18n::tr;
 use crate::theme::Theme;
 
 /// Away from the edges of what is recorded.
+#[cfg(test)]
 const GAP: f32 = 16.0;
 
 /// Ends the camera; empty until it is open.
@@ -36,11 +37,11 @@ impl Drop for Cam {
 }
 
 /// Where a `w`×`h` window goes in `area`, inside the screen's `free` part of it.
-fn place(area: Bounds<Pixels>, free: Bounds<Pixels>, corner: Corner, (w, h): (f32, f32)) -> Bounds<Pixels> {
+fn place_with_margin(area: Bounds<Pixels>, free: Bounds<Pixels>, corner: Corner, (w, h): (f32, f32), gap: f32) -> Bounds<Pixels> {
     let b = area.intersect(&free);
     let b = if b.size.width <= px(0.0) || b.size.height <= px(0.0) { free } else { b };
-    let (left, top) = (b.left() + px(GAP), b.top() + px(GAP));
-    let (right, bottom) = (b.right() - px(w + GAP), b.bottom() - px(h + GAP));
+    let (left, top) = (b.left() + px(gap), b.top() + px(gap));
+    let (right, bottom) = (b.right() - px(w + gap), b.bottom() - px(h + gap));
     let (x, y) = match corner {
         Corner::TopLeft => (left, top),
         Corner::TopRight => (right, top),
@@ -49,6 +50,11 @@ fn place(area: Bounds<Pixels>, free: Bounds<Pixels>, corner: Corner, (w, h): (f3
     };
     // A small area: from its corner on.
     Bounds::new(point(x.max(b.left()), y.max(b.top())), size(px(w), px(h)))
+}
+
+#[cfg(test)]
+fn place(area: Bounds<Pixels>, free: Bounds<Pixels>, corner: Corner, (w, h): (f32, f32)) -> Bounds<Pixels> {
+    place_with_margin(area, free, corner, (w, h), GAP)
 }
 
 /// Show the webcam over `area` (the primary monitor when it isn't known), if the settings say
@@ -71,10 +77,15 @@ pub fn open(s: &Settings, area: Option<Rect>, cx: &mut App) -> Option<AnyWindowH
         (Some(r), Some(m)) => crate::ui::window::window_area(m, r),
         _ => screen,
     };
-    let w = s.size.clamp(80, 800) as f32;
+    let w = if s.width_percent > 0 {
+        (f32::from(within.size.width) * s.width_percent.clamp(5, 50) as f32 / 100.0).clamp(80.0, 800.0)
+    } else {
+        s.size.clamp(80, 800) as f32
+    };
     let h = if s.round { w } else { w * 0.75 };
+    let margin = s.margin.min(200) as f32;
     let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(place(within, screen, s.corner, (w, h)))),
+        window_bounds: Some(WindowBounds::Windowed(place_with_margin(within, screen, s.corner, (w, h), margin))),
         titlebar: None,
         kind: crate::ui::window::tool_kind(),
         focus: false,

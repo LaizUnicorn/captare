@@ -167,7 +167,7 @@ mod imp {
         super::spawn_and_reap(c);
     }
 
-    pub fn play(s: Sound) {
+    fn cmd_for(s: Sound) -> Option<Command> {
         let mut cmd = match (find_file(s).or_else(|| own_file(s)), crate::proc::find_executable("pw-play").or_else(|| crate::proc::find_executable("paplay"))) {
             (Some(file), Some(player)) => {
                 let mut c = Command::new(player);
@@ -182,12 +182,36 @@ mod imp {
                 }
                 None => {
                     log::debug!("no {s:?} sound: there is no sound file with a player (pw-play, paplay) and no canberra-gtk-play");
-                    return;
+                    return None;
                 }
             },
         };
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        super::spawn_and_reap(cmd);
+        Some(cmd)
+    }
+
+    pub fn play(s: Sound) {
+        if let Some(cmd) = cmd_for(s) {
+            super::spawn_and_reap(cmd);
+        }
+    }
+
+    /// Blocks until the sound finishes (capped at 3 s so a hung audio daemon cannot stall).
+    pub fn play_blocking(s: Sound) {
+        let Some(mut cmd) = cmd_for(s) else { return };
+        let Ok(mut child) = cmd.spawn() else { return };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            }
+        }
     }
 
     #[cfg(test)]
@@ -236,7 +260,7 @@ mod imp {
         super::spawn_and_reap(c);
     }
 
-    pub fn play(s: Sound) {
+    fn cmd_for(s: Sound) -> Option<Command> {
         let screen_capture = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif";
         let file = match s {
             Sound::Shutter if Path::new(screen_capture).is_file() => screen_capture.to_string(),
@@ -249,11 +273,35 @@ mod imp {
         };
         if !Path::new(&file).is_file() || !Path::new("/usr/bin/afplay").is_file() {
             log::debug!("no {s:?} sound: {file} or afplay is missing");
-            return;
+            return None;
         }
         let mut c = Command::new("/usr/bin/afplay");
         c.arg(file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        super::spawn_and_reap(c);
+        Some(c)
+    }
+
+    pub fn play(s: Sound) {
+        if let Some(c) = cmd_for(s) {
+            super::spawn_and_reap(c);
+        }
+    }
+
+    /// Blocks until the sound finishes (capped at 3 s).
+    pub fn play_blocking(s: Sound) {
+        let Some(mut cmd) = cmd_for(s) else { return };
+        let Ok(mut child) = cmd.spawn() else { return };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            }
+        }
     }
 }
 
@@ -273,6 +321,10 @@ mod imp {
     /// [`LONGEST`] for it: a PlaySound call that never returned (it happened with 0.1.26,
     /// with no error) used to keep every later sound waiting behind it, silently.
     static TURN: (Mutex<Turns>, Condvar) = (Mutex::new(Turns { next: 0, playing: None }), Condvar::new());
+    /// When the last sound finished playing, used to tell whether the audio output is already awake.
+    static LAST_SOUND_AT: Mutex<Option<Instant>> = Mutex::new(None);
+    /// Recent-playback window during which an output device is assumed to still be awake.
+    const AWAKE_WINDOW: Duration = Duration::from_secs(3);
 
     struct Turns {
         next: u64,
@@ -282,6 +334,69 @@ mod imp {
     /// Far longer than any of the sounds (the shutter lasts 0.15 s, Windows' own ones a
     /// second or two).
     const LONGEST: Duration = Duration::from_secs(4);
+
+    fn recently_played() -> bool {
+        LAST_SOUND_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < AWAKE_WINDOW)
+    }
+
+    fn note_played() {
+        *LAST_SOUND_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+
+    /// Inspect the default console render endpoint for its enumerator, friendly name, and
+    /// whether audio is currently flowing through it.
+    fn probe_default_output() -> (String, String, bool) {
+        use windows::core::GUID;
+        use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+        use windows::Win32::Foundation::PROPERTYKEY;
+        use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+        use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+        use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, STGM_READ};
+
+        // PKEY_Device_EnumeratorName ({a45c254e-df1c-4efd-8020-67d146a850e0}, 24).
+        const PKEY_ENUMERATOR: PROPERTYKEY = PROPERTYKEY {
+            fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+            pid: 24,
+        };
+
+        // SAFETY: paired with CoUninitialize only when CoInitializeEx succeeds on this thread.
+        // RPC_E_CHANGED_MODE returns Err and leaves the existing COM apartment untouched.
+        let com_init = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        let result = (|| -> windows::core::Result<(String, String, bool)> {
+            // SAFETY: COM is initialized on this thread (either by us or previously).
+            let enumerator: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }?;
+            let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }?;
+            let (name, enum_name) = match unsafe { device.OpenPropertyStore(STGM_READ) } {
+                Ok(store) => {
+                    let friendly = unsafe { store.GetValue(&PKEY_Device_FriendlyName) }.map(|v| v.to_string()).unwrap_or_default();
+                    let bus = unsafe { store.GetValue(&PKEY_ENUMERATOR) }.map(|v| v.to_string()).unwrap_or_default();
+                    (friendly, bus)
+                }
+                Err(_) => (String::new(), String::new()),
+            };
+            let active = unsafe { device.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None) }
+                .and_then(|meter| unsafe { meter.GetPeakValue() })
+                .is_ok_and(|peak| peak > 0.0001);
+            Ok((enum_name, name, active))
+        })();
+        if com_init {
+            // SAFETY: balances the successful CoInitializeEx call above on this same thread.
+            unsafe { CoUninitialize() };
+        }
+        result.unwrap_or_default()
+    }
+
+    fn shutter_wav_for_active_output() -> Vec<u8> {
+        let recent = recently_played();
+        if recent {
+            log::debug!("shutter: audio played recently -> 0 ms silent wake-up lead-in");
+            return super::own::shutter().to_vec();
+        }
+        let (enumerator, name, active) = probe_default_output();
+        let (kind, lead_in_ms) = super::classify_output(&enumerator, &name, active, false);
+        log::debug!("shutter: output \"{name}\" [{enumerator}] ({kind:?}, active={active}, recent=false) -> {lead_in_ms} ms silent wake-up lead-in");
+        super::own::shutter_with_lead_in(lead_in_ms)
+    }
 
     /// Play with `play` once the sound before has ended, or stop that one when it is
     /// stuck. Returns whether `play` said it played.
@@ -301,6 +416,9 @@ mod imp {
         let start = Instant::now();
         let played = play();
         let took = start.elapsed();
+        if played {
+            note_played();
+        }
         if took > LONGEST {
             log::warn!("the {s:?} sound took {} s to play", took.as_secs());
         }
@@ -325,12 +443,22 @@ mod imp {
     }
 
     pub fn play(s: Sound) {
-        let own: Option<&'static [u8]> = match s {
-            Sound::Shutter => Some(super::own::shutter()),
-            Sound::TaskCompleted => Some(super::own::done()),
-            _ => None,
-        };
-        if let Some(wav) = own {
+        if s == Sound::Shutter {
+            let started = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
+                let wav = shutter_wav_for_active_output();
+                // SAFETY: `wav` is a complete WAV file held alive for the synchronous call.
+                let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool());
+                if !played {
+                    log::debug!("the {s:?} sound wasn't played: there is no sound output");
+                }
+            });
+            if let Err(e) = started {
+                log::debug!("the {s:?} sound wasn't played: {e}");
+            }
+            return;
+        }
+        if s == Sound::TaskCompleted {
+            let wav = super::own::done();
             let started = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
                 // SAFETY: `wav` is a complete WAV file in static memory; SND_MEMORY reads it
                 // in place for the (synchronous) call.
@@ -362,6 +490,42 @@ mod imp {
         });
         if let Err(e) = started {
             log::debug!("the {s:?} sound wasn't played: {e}");
+        }
+    }
+
+    /// Blocks until the sound finishes (call from a background thread).
+    pub fn play_blocking(s: Sound) {
+        if s == Sound::Shutter {
+            let wav = shutter_wav_for_active_output();
+            // SAFETY: `wav` is a complete WAV file held alive for the synchronous call.
+            let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool());
+            if !played {
+                log::debug!("the {s:?} sound wasn't played: there is no sound output");
+            }
+            return;
+        }
+        if s == Sound::TaskCompleted {
+            let wav = super::own::done();
+            // SAFETY: `wav` is a complete WAV file in static memory; SND_MEMORY reads it
+            // in place for the (synchronous) call.
+            let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool());
+            if !played {
+                log::debug!("the {s:?} sound wasn't played: there is no sound output");
+            }
+            return;
+        }
+        let alias = match s {
+            Sound::Shutter | Sound::TaskCompleted => unreachable!("Captare's own sounds"),
+            Sound::Action => "SystemAsterisk",
+            Sound::Error => "SystemHand",
+            Sound::RecordStart => "DeviceConnect",
+            Sound::RecordStop => "DeviceDisconnect",
+        };
+        let wide: Vec<u16> = alias.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the (synchronous) call.
+        let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_ALIAS | SND_SYNC | SND_NODEFAULT) }.as_bool());
+        if !played {
+            log::debug!("the {s:?} sound wasn't played: the Windows sound {alias} isn't set, or there is no sound output");
         }
     }
 
@@ -399,6 +563,59 @@ mod imp {
     }
 }
 
+/// Output transport classification used to pick a silent wake-up lead-in before the
+/// sharp shutter clicks so sleeping headsets do not swallow the transient.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeviceKind {
+    Bluetooth,
+    UsbOrDisplay,
+    Analog,
+    Unknown,
+}
+
+/// Classify the active output device and return the silent wake-up lead-in in ms.
+/// When audio is already flowing or another Captare sound played recently, the output
+/// is awake and needs no lead-in.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn classify_output(enumerator: &str, name: &str, active_audio: bool, recently_played: bool) -> (DeviceKind, u32) {
+    let e = enumerator.to_ascii_uppercase();
+    let n = name.to_ascii_lowercase();
+    let kind = if e.starts_with("BTH")
+        || n.contains("bluetooth")
+        || n.contains("airpods")
+        || n.contains("buds")
+        || n.contains("headset")
+        || n.contains("hands-free")
+    {
+        DeviceKind::Bluetooth
+    } else if e == "USB"
+        || e.starts_with("USB")
+        || n.contains("usb")
+        || n.contains("hdmi")
+        || n.contains("displayport")
+        || n.contains("display audio")
+        || n.contains("wireless")
+        || n.contains("dongle")
+    {
+        DeviceKind::UsbOrDisplay
+    } else if e.starts_with("HDAUDIO") || e.starts_with("INTELAUDIO") {
+        DeviceKind::Analog
+    } else {
+        DeviceKind::Unknown
+    };
+    if active_audio || recently_played {
+        return (kind, 0);
+    }
+    let lead_in_ms = match kind {
+        DeviceKind::Bluetooth => 120,
+        DeviceKind::UsbOrDisplay => 80,
+        DeviceKind::Analog => 40,
+        DeviceKind::Unknown => 60,
+    };
+    (kind, lead_in_ms)
+}
+
 /// Captare's own sounds, made here rather than shipped as files: a triple-click shutter
 /// and a soft two-note "done" chime, as distinct as ShareX's pair.
 /// 16-bit mono PCM WAV at 44.1 kHz.
@@ -409,9 +626,29 @@ mod own {
 
     const RATE: u32 = 44_100;
 
+    fn base_shutter_samples() -> &'static [f32] {
+        static SAMPLES: OnceLock<Vec<f32>> = OnceLock::new();
+        SAMPLES.get_or_init(shutter_samples)
+    }
+
     pub fn shutter() -> &'static [u8] {
         static WAV: OnceLock<Vec<u8>> = OnceLock::new();
-        WAV.get_or_init(|| wav(&shutter_samples()))
+        WAV.get_or_init(|| wav(base_shutter_samples()))
+    }
+
+    /// The shutter WAV preceded by `lead_in_ms` milliseconds of silence to wake idle
+    /// audio outputs before the first dry click transient.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn shutter_with_lead_in(lead_in_ms: u32) -> Vec<u8> {
+        let lead_in_samples = (u64::from(RATE) * u64::from(lead_in_ms) / 1000) as usize;
+        if lead_in_samples == 0 {
+            return shutter().to_vec();
+        }
+        let base = base_shutter_samples();
+        let mut padded = Vec::with_capacity(lead_in_samples + base.len());
+        padded.resize(lead_in_samples, 0.0);
+        padded.extend_from_slice(base);
+        wav(&padded)
     }
 
     pub fn done() -> &'static [u8] {
@@ -560,6 +797,33 @@ mod own {
             assert!(late(&shutter_samples()) < 0.01);
             assert!(late(&done_samples()) > 0.01);
         }
+
+        #[test]
+        fn shutter_lead_in_prepends_exact_silence_and_valid_header() {
+            use super::super::{classify_output, DeviceKind};
+
+            assert_eq!(shutter_with_lead_in(0), shutter());
+            let padded = shutter_with_lead_in(120);
+            let lead_in_samples = (u64::from(RATE) * 120 / 1000) as usize;
+            let expected_samples = base_shutter_samples().len() + lead_in_samples;
+            assert_eq!(&padded[..4], b"RIFF");
+            assert_eq!(&padded[8..16], b"WAVEfmt ");
+            assert_eq!(u32::from_le_bytes(padded[4..8].try_into().unwrap()) as usize, padded.len() - 8);
+            let data = u32::from_le_bytes(padded[40..44].try_into().unwrap()) as usize;
+            assert_eq!(data, padded.len() - 44);
+            assert_eq!(data / 2, expected_samples);
+            assert!(padded[44..44 + lead_in_samples * 2].iter().all(|&b| b == 0));
+            assert_eq!(&padded[44 + lead_in_samples * 2..], &shutter()[44..]);
+
+            assert_eq!(classify_output("BTHENUM", "WH-1000XM5", false, false), (DeviceKind::Bluetooth, 120));
+            assert_eq!(classify_output("HDAUDIO", "AirPods Pro Hands-Free", false, false), (DeviceKind::Bluetooth, 120));
+            assert_eq!(classify_output("BTHLE", "Earbuds", true, false), (DeviceKind::Bluetooth, 0));
+            assert_eq!(classify_output("USB", "HyperX Cloud II", false, false), (DeviceKind::UsbOrDisplay, 80));
+            assert_eq!(classify_output("HDAUDIO", "NVIDIA High Definition Audio (HDMI)", false, false), (DeviceKind::UsbOrDisplay, 80));
+            assert_eq!(classify_output("USB", "DAC", false, true), (DeviceKind::UsbOrDisplay, 0));
+            assert_eq!(classify_output("HDAUDIO", "Realtek(R) Audio", false, false), (DeviceKind::Analog, 40));
+            assert_eq!(classify_output("", "", false, false), (DeviceKind::Unknown, 60));
+        }
     }
 }
 
@@ -596,4 +860,11 @@ pub fn play(s: Sound) {
     // In the log, so a sound that wasn't heard shows whether it was asked for.
     log::debug!("playing the {s:?} sound");
     imp::play(s);
+}
+
+/// Play a sound and wait for it to finish (call from a background thread).
+/// Used for `RecordStart` so the chime never bleeds into the recorded audio.
+pub fn play_blocking(s: Sound) {
+    log::debug!("playing the {s:?} sound before recording");
+    imp::play_blocking(s);
 }

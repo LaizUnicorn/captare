@@ -252,9 +252,13 @@ enum ImageOp {
     InnerShadow,
     /// The effect browser (catalogue, settings, live preview) on the flattened image.
     EffectsWindow,
+    /// Flatten all annotations onto the base image (undoable).
+    Flatten,
     ClearCrop,
     /// Apply the effect preset at this index of the app's effect presets.
     Preset(usize),
+    /// Apply the inline Background Settings sidebar.
+    BgShowcase { pad: u32, radius: u32, shadow: f32, from: CRgba, to: CRgba },
 }
 
 #[derive(Clone)]
@@ -379,6 +383,14 @@ pub struct Editor {
     dialog_color: CRgba,
     /// What the Recent Images dialog lists.
     recent: Vec<PathBuf>,
+    /// Toggleable chrome (`Ctrl+H`) for distraction-free viewing/editing.
+    show_toolbars: bool,
+    /// Inline Background Settings sidebar (ShareX ImageEditor parity).
+    show_bg_panel: bool,
+    bg_pad: u32,
+    bg_radius: u32,
+    bg_shadow: f32,
+    bg_preset: usize,
 }
 
 /// Distance of a selected shape's rotation handle above its top edge, screen px.
@@ -437,6 +449,12 @@ impl Editor {
             dialog_keep_ratio: true,
             dialog_color: CRgba::TRANSPARENT,
             recent: Vec::new(),
+            show_toolbars: true,
+            show_bg_panel: false,
+            bg_pad: 48,
+            bg_radius: 12,
+            bg_shadow: 24.0,
+            bg_preset: 0,
             prefs,
         };
         e.rerender(cx);

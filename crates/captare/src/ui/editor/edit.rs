@@ -711,6 +711,15 @@ impl Editor {
                         ImageOp::Invert => fx(flat, &E::Invert),
                         ImageOp::Sharpen => fx(flat, &E::Sharpen),
                         ImageOp::InnerShadow => fx(flat, &E::InnerShadow { size: 24, color: R([0, 0, 0, 140]) }),
+                        ImageOp::Flatten => flat,
+                        ImageOp::BgShowcase { pad, radius, shadow, from, to } => captare_image::effects::apply(
+                            flat,
+                            &[
+                                E::RoundedCorners { radius },
+                                E::Shadow { radius: shadow, offset_x: 0, offset_y: (shadow * 0.4).round() as i32, color: R([0, 0, 0, 110]) },
+                                E::BackgroundGradient { from, to, angle: 135.0, padding: pad, radius: 0 },
+                            ],
+                        ),
                         ImageOp::ClearCrop | ImageOp::EffectsWindow => flat,
                     }
                 })

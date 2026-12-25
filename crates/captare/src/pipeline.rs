@@ -348,6 +348,11 @@ pub fn play_for(task: &TaskSettings, sound: captare_tools::sound::Sound, cx: &Ap
     }
 }
 
+/// Whether sounds are enabled for `task`.
+pub fn wants_sound(task: &TaskSettings, cx: &App) -> bool {
+    task.general.as_ref().map_or(AppState::config(cx).general.play_sounds, |g| g.play_sounds)
+}
+
 /// An overlay that just closed may still be on screen for a frame (wlroots, niri…: the
 /// grab can't leave our own surfaces out): don't capture its dimmed image.
 async fn wait_for_overlay_to_go(cx: &mut AsyncApp) {
