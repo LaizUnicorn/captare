@@ -307,7 +307,7 @@ impl PixelEditor {
         let sel = self.selection.map(|(a, b)| trf!("Selection {w} × {h}", w = (a.0 - b.0).abs() + 1, h = (a.1 - b.1).abs() + 1));
         panel
             .child(muted(format!("{w} × {h} px"), t))
-            .children(info.map(|i| div().text_xs().font_family("monospace").text_color(t.text_muted).child(i)))
+            .children(info.map(|i| div().text_xs().font_family(crate::theme::mono_font()).text_color(t.text_muted).child(i)))
             .children(sel.map(|s| muted(s, t)))
             .child(muted(tr("Right Button Uses the Secondary Color · Middle-Drag Pans · Ctrl+Scroll Zooms · [ ] Brush Size"), t))
     }

@@ -140,14 +140,15 @@ jobs:
           d698981ddc1c10e65d234dd6a02ff2b0f4c88787595c9d3e5adf7f097f2c9e50 eac3/the_great_wall_7.1.eac3
           EOF
           echo "CAPTARE_FATE_AC3=$dir" >> "$GITHUB_ENV"
+      # Lint before the long test suite so failures report in minutes instead of ~45 min.
+      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+      - run: cargo clippy -p captare-media --features worker --all-targets --locked --keep-going -- -D warnings
+      - run: sh scripts/clippy-release.sh --keep-going
       # The tests find the helper in the target folder: build it first.
       - run: cargo build --locked -p captare-media --features worker --bin captare-media
       - run: cargo test --workspace --locked
       # The encoder, converter, recorder and player comparisons need the worker feature.
       - run: cargo test -p captare-media --features worker --locked
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy -p captare-media --features worker --all-targets --locked -- -D warnings
-      - run: sh scripts/clippy-release.sh
       # Of Captare's own crates only the codecs are worth keeping: the others change every time.
       - name: Leave Captare's own crates out of the cache
         if: github.ref == 'refs/heads/main'

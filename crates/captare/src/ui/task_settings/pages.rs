@@ -1119,6 +1119,12 @@ impl TaskWindow {
                     self.toggle("rconfirm", r.confirm_discard, G, |c| c.recording.confirm_discard = !c.recording.confirm_discard, t),
                     t,
                 ))
+                .child(row(
+                    tr("Pre-Recording Controls"),
+                    Some(tr("After selecting a region, show a toolbar to adjust camera, audio, cursor, and click highlights before recording starts")),
+                    self.toggle("rpre", r.pre_record, G, |c| c.recording.pre_record = !c.recording.pre_record, t),
+                    t,
+                ))
                 .when(cfg!(windows), |d| {
                     d.child(row(
                         tr("Follow a Moving Window"),

@@ -42,7 +42,7 @@ impl ToolView {
                             .border_1()
                             .border_color(t.border)
                             .text_sm()
-                            .font_family("monospace")
+                            .font_family(crate::theme::mono_font())
                             .child(if text.is_empty() { tr("(no text)").to_string() } else { breakable(&text) })),
                     )
                     .child(
@@ -240,7 +240,7 @@ impl ToolView {
                     .when(!self.s.result.is_empty(), |d| {
                         let hashes = [("copy", self.s.result.clone()), ("copy-second", self.s.second_hash.clone())];
                         d.child(card(Some(tr("Hash")), &t).children(hashes.into_iter().filter(|(_, h)| !h.is_empty()).map(|(id, h)| {
-                            div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_sm().font_family("monospace").child(breakable(&h))).child(
+                            div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_sm().font_family(crate::theme::mono_font()).child(breakable(&h))).child(
                                 icon_button("copy", tr("Copy"), &t).id(id).on_click(move |_, _, cx| {
                                     let s = h.clone();
                                     cx.background_spawn(async move { crate::trail::failed("cannot copy the text", captare_capture::clipboard::set_text(s)) }).detach();
@@ -410,7 +410,7 @@ impl ToolView {
                             .border_1()
                             .border_color(t.border)
                             .text_sm()
-                            .font_family("monospace")
+                            .font_family(crate::theme::mono_font())
                             .child(breakable(&self.s.result))).into_any_element(),
                     })
                     .into_any_element()
@@ -629,7 +629,7 @@ impl ToolView {
             .bg(t.surface)
             .text_sm()
             .text_color(t.text)
-            .font_family("monospace")
+            .font_family(crate::theme::mono_font())
     }
 
     pub(super) fn line(&self, state: &Entity<EditableTextState>, placeholder: &'static str, t: &Theme) -> impl IntoElement + use<> {

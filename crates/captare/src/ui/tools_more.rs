@@ -292,7 +292,7 @@ fn slider_row<V: 'static>(
         .flex_col()
         .gap_0p5()
         .py_1()
-        .child(div().flex().justify_between().gap_2().text_sm().child(div().min_w_0().truncate().text_color(t.text).child(label)).child(div().flex_none().text_color(t.text_muted).font_family("monospace").child(shown)))
+        .child(div().flex().justify_between().gap_2().text_sm().child(div().min_w_0().truncate().text_color(t.text).child(label)).child(div().flex_none().text_color(t.text_muted).font_family(crate::theme::mono_font()).child(shown)))
         .child(slider(id, value, min, max, step, t, cx, on_change))
 }
 

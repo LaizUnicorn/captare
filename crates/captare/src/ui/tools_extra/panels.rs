@@ -371,7 +371,7 @@ impl ExtraView {
                     cx.notify();
                 })));
             }
-            d.child(div().ml_2().text_sm().font_family("monospace").child(captare_tools::video::format_timestamp(value)))
+            d.child(div().ml_2().text_sm().font_family(crate::theme::mono_font()).child(captare_tools::video::format_timestamp(value)))
         };
         let start_ctrl = time_ctrl(0, tr("Start"), self.t_start, t, cx);
         let end_ctrl = time_ctrl(1, tr("End"), self.t_end, t, cx);

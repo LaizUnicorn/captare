@@ -1483,7 +1483,7 @@ impl ArchiveWindow {
                 .p_3()
                 .rounded(px(t.radius))
                 .bg(t.surface)
-                .font_family("monospace")
+                .font_family(crate::theme::mono_font())
                 .text_xs()
                 .child(soft_wrap(text))
                 .map(|d| scrolls("arch-text", d))
