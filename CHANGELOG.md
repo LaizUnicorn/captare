@@ -3,6 +3,46 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.36 - 2026-12-25
+
+### Added
+
+- Pre-recording toolbar (ShareX-style) with Record, Webcam toggle/preview, System Audio &
+  Microphone toggles/selectors, Show Cursor, Mouse Highlighter (Windows), FPS, Settings and Cancel
+  (can be disabled via `pre_record` in Recording settings)
+- Pixel Editor multi-layer editing (`Normal`, `Multiply`, `Screen`, `Overlay`, `Darken`, `Lighten`,
+  `Diff` blend modes, opacity, visibility, duplicate, reorder, merge down, flatten, full-stack
+  undo/redo)
+- Pixel Editor animation timeline with frames, per-frame duration, onion skinning, live playback,
+  and animated GIF export
+- Photo Editor overlay layers with blend modes, opacity, visibility, duplicate, delete and reorder
+- Image Editor: inline Background Settings sidebar, `Flatten Image` (`Ctrl+Shift+F`),
+  `Toggle Toolbars` (`Ctrl+H`), and toolbar customization (show/hide & reorder tools inside Tool
+  Shortcuts)
+- Region overlay: `dim_all_except_selection`, separate Center & Screen crosshair toggles, custom
+  info text template (`$x`, `$y`, `$r`, `$g`, `$b`, `$hex`, `$HEX`, `$n`), magnifier outer size and
+  scroll action (`Zoom`/`Resize`), and `SwapToolType` / `CaptureSelection` mouse-button actions
+- Recording & Pin to Screen: audio gain unlocked up to 400%, webcam width %, margin & FPS, and
+  extra Pin to Screen options (`scale_step`, `opacity_step`, `keep_center_location`,
+  `high_quality_scale`, border/background colors, minimize size)
+- Image Effects: `DrawLine`, `DrawShape`, extended `WindowFrame` params (`title`, `corner_radius`,
+  `shadow_size`, `padding`), and ShareX v22 `.sxie` preset import mappings
+- OpenRouter quick preset for Analyze Image and Custom URL Template sharing UI (`{url}` / `$url$`)
+
+### Fixed
+
+- The start-recording sound now plays synchronously before audio capture opens (with a brief output
+  drain pause), so it is no longer captured in the recording
+- The screenshot shutter sound dynamically adapts its silent wake-up lead-in to the active Windows
+  audio device (Bluetooth/USB/DisplayPort/analog/active/recent), preventing clipped clicks when
+  headsets wake from sleep
+- Fixed backslashes rendering as `¥` in monospace fields on Windows by using `Consolas`
+  (`theme::mono_font()`) instead of generic `"monospace"`
+- Idle recording menu items (`Stop`, `Pause or Resume`, `Restart`, `Abort Recording`) are now
+  hidden when no recording is active
+- Display Diagnostics now shows real monitor model names on Windows (`QueryDisplayConfig`), a
+  refresh timestamp, a capture vs. window-system layout match verdict, and device/model tile labels
+
 ## 0.1.35 - 2026-12-24
 
 ### Added
