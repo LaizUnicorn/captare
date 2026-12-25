@@ -49,6 +49,17 @@ pub fn plays(file: &Path) -> bool {
     crate::headless::is_video(file) || has_ext(file, &["gif", "webp", "png", "apng"]) || only_helper(file)
 }
 
+/// Whether `file` is an image format that can carry animation frames (`gif`, `webp`, `apng`,
+/// `png`, `avif`, `jxl`). Static files stay static once decoded.
+pub fn maybe_animated(file: &Path) -> bool {
+    !crate::headless::is_video(file) && has_ext(file, &["gif", "webp", "apng", "png", "avif", "jxl"])
+}
+
+/// Whether a history/archive entry represents a video format (even if stored under another kind).
+pub fn is_video_entry(kind: captare_core::history::EntryKind, file_name: &str) -> bool {
+    kind == captare_core::history::EntryKind::Video || crate::headless::is_video(Path::new(file_name))
+}
+
 /// Image formats gpui can't draw.
 fn only_helper(file: &Path) -> bool {
     has_ext(file, &["avif", "heic", "heif", "jxl", "jp2", "j2k", "j2c"])
@@ -588,6 +599,14 @@ fn decode_still(helper: &Path, path: &Path) -> anyhow::Result<image::RgbaImage> 
 pub fn play_badge(size: f32) -> gpui::Div {
     div().absolute().inset_0().flex().items_center().justify_center().child(
         div().p_3().rounded_full().bg(with_alpha(gpui::rgb(0x000000), 0.55)).child(icon("play", gpui::rgb(0xffffff), size)),
+    )
+}
+
+/// Compact translucent play watermark sized proportionally to a thumbnail card.
+pub fn video_watermark(icon_size: f32) -> gpui::Div {
+    let pad = (icon_size * 0.42).clamp(2.5, 12.0);
+    div().absolute().inset_0().flex().items_center().justify_center().child(
+        div().p(px(pad)).rounded_full().bg(with_alpha(gpui::rgb(0x000000), 0.5)).child(icon("play", with_alpha(gpui::rgb(0xffffff), 0.92), icon_size)),
     )
 }
 

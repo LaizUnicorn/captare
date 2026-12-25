@@ -80,6 +80,8 @@ pub struct MainWindow {
     view: zoom::PreviewView,
     /// Plays the previewed file when it moves.
     player: Option<gpui::Entity<crate::ui::player::Player>>,
+    /// Plays an animated thumbnail (GIF, WebP, APNG, PNG, AVIF, JXL) while the pointer hovers it.
+    hover_anim: Option<(i64, gpui::Entity<crate::ui::player::Player>, gpui::Subscription)>,
     /// Files that are only on a destination, loaded from their link for the preview.
     linked: std::collections::HashMap<i64, history::Linked>,
     /// The full-screen preview surface: `Some(None)` while it opens.
@@ -283,6 +285,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 preview: crate::debug_hooks::parse(crate::debug_hooks::HISTORY_PREVIEW),
                 fullscreen: None,
                 player: None,
+                hover_anim: None,
                 linked: Default::default(),
                 view: Default::default(),
                 focus: cx.focus_handle(),

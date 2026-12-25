@@ -185,6 +185,8 @@ pub struct HistoryWindow {
     sort: HistorySort,
     /// Plays the selected entry's file in the side panel.
     player: Option<Entity<crate::ui::player::Player>>,
+    /// Plays an animated thumbnail (GIF, WebP, APNG, PNG, AVIF, JXL) while the pointer hovers it.
+    hover_anim: Option<(i64, Entity<crate::ui::player::Player>, gpui::Subscription)>,
     /// Tells a quick double click (open) from a slow one (side panel).
     clicks: crate::ui::clicks::Clicks,
     /// The side panel was put away with a slow double click.
@@ -342,6 +344,7 @@ fn open_view(stats: bool, cx: &mut App) {
                 error: None,
                 notice: None,
                 player: None,
+                hover_anim: None,
                 clicks: Default::default(),
                 panel_hidden: false,
                 sort: HistorySort::Newest,

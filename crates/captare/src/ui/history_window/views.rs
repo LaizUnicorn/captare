@@ -354,6 +354,28 @@ impl HistoryWindow {
         r
     }
 
+    fn set_hover_anim(&mut self, id: i64, path: Option<std::path::PathBuf>, hovered: bool, cx: &mut Context<Self>) {
+        if !hovered {
+            if self.hover_anim.as_ref().is_some_and(|(cur, _, _)| *cur == id) {
+                self.hover_anim = None;
+                cx.notify();
+            }
+            return;
+        }
+        let Some(p) = path.filter(|p| crate::ui::player::maybe_animated(p) && p.exists()) else { return };
+        if self.hover_anim.as_ref().is_some_and(|(cur, _, _)| *cur == id) {
+            return;
+        }
+        let ent = crate::ui::player::Player::open(p, false, cx);
+        let sub = cx.observe(&ent, |_, _, cx| cx.notify());
+        self.hover_anim = Some((id, ent, sub));
+        cx.notify();
+    }
+
+    fn hover_frame(&self, id: i64, cx: &App) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        self.hover_anim.as_ref().filter(|(cur, _, _)| *cur == id).and_then(|(_, p, _)| p.read(cx).picture())
+    }
+
     pub(super) fn grid(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let w = self.thumb as f32;
         // Cards are direct children of the scrolled element so keyboard selection can
@@ -366,9 +388,13 @@ impl HistoryWindow {
         for e in &self.entries {
             let id = e.id;
             let sel = self.is_marked(id);
-            let preview: gpui::AnyElement = match self.grid_images.get(&id) {
-                Some(p) => img(p.clone()).max_w_full().max_h_full().into_any_element(),
-                None => icon(kind_icon(e.kind), t.text_muted, 32.0).into_any_element(),
+            let has_thumb = self.grid_images.contains_key(&id);
+            let is_video = crate::ui::player::is_video_entry(e.kind, &e.file_name);
+            let anim_path = e.file_path.clone().filter(|p| crate::ui::player::maybe_animated(p));
+            let preview: gpui::AnyElement = match (self.hover_frame(id, cx), self.grid_images.get(&id)) {
+                (Some(frame), _) => img(frame).max_w_full().max_h_full().into_any_element(),
+                (None, Some(p)) => img(p.clone()).max_w_full().max_h_full().into_any_element(),
+                (None, None) => icon(kind_icon(e.kind), t.text_muted, 32.0).into_any_element(),
             };
             grid = grid.child(
                 self.draggable(div().id(ElementId::Name(format!("hw-card-{id}").into())), id, cx)
@@ -381,6 +407,11 @@ impl HistoryWindow {
                     .border_2()
                     .border_color(if sel { t.accent } else { with_alpha(t.border, 0.5) })
                     .cursor_pointer()
+                    .when_some(anim_path, |d, p| {
+                        d.on_hover(cx.listener(move |hw, hovered: &bool, _, cx| {
+                            hw.set_hover_anim(id, (*hovered).then(|| p.clone()), *hovered, cx);
+                        }))
+                    })
                     .on_click(cx.listener(move |hw, ev: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
                         hw.menu.close();
@@ -411,7 +442,20 @@ impl HistoryWindow {
                             cx.notify();
                         }),
                     )
-                    .child(div().relative().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview).children(type_badge(&e.file_name, w < 140.0, cx)).children(self.file_alert(id, 14.0, t).map(|a| crate::ui::main_window::alert_disc(a, 5.0, 20.0))))
+                    .child(
+                        div()
+                            .relative()
+                            .h(px(w * 0.62))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(t.bg_alt)
+                            .child(preview)
+                            .when(has_thumb && is_video, |d| d.child(crate::ui::player::video_watermark(if w < 140.0 { 16.0 } else { 22.0 })))
+                            .children(type_badge(&e.file_name, w < 140.0, cx))
+                            .children(self.file_alert(id, 14.0, t).map(|a| crate::ui::main_window::alert_disc(a, 5.0, 20.0))),
+                    )
                     .child(
                         div()
                             .px_2()

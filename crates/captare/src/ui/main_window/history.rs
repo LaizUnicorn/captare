@@ -413,9 +413,37 @@ impl MainWindow {
     /// Minimal history card: thumbnail (click to preview) and file name. Every action is
     /// in the right-click menu (also reachable from the "⋯" button shown on hover).
     /// `small`: the Small Icons view (smaller icon, star, button and name).
+    /// Start or stop playing an animated image thumbnail on hover.
+    pub(super) fn set_hover_anim(&mut self, id: i64, path: Option<std::path::PathBuf>, hovered: bool, cx: &mut Context<Self>) {
+        if !hovered {
+            if self.hover_anim.as_ref().is_some_and(|(cur, _, _)| *cur == id) {
+                self.hover_anim = None;
+                cx.notify();
+            }
+            return;
+        }
+        let Some(p) = path.filter(|p| crate::ui::player::maybe_animated(p) && p.exists()) else { return };
+        if self.hover_anim.as_ref().is_some_and(|(cur, _, _)| *cur == id) {
+            return;
+        }
+        let ent = crate::ui::player::Player::open(p, false, cx);
+        let sub = cx.observe(&ent, |_, _, cx| cx.notify());
+        self.hover_anim = Some((id, ent, sub));
+        cx.notify();
+    }
+
+    /// Current animation frame for `id` while hovered (if animated and decoded).
+    pub(super) fn hover_frame(&self, id: i64, cx: &App) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        self.hover_anim.as_ref().filter(|(cur, _, _)| *cur == id).and_then(|(_, p, _)| p.read(cx).picture())
+    }
+
     pub(super) fn history_card(&self, e: &HistoryEntry, i: usize, thumb_h: f32, small: bool, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let id = e.id;
         let thumb = self.thumbs.get(&id).cloned();
+        let has_thumb = thumb.is_some();
+        let anim_frame = self.hover_frame(id, cx);
+        let anim_path = e.file_path.clone().filter(|p| crate::ui::player::maybe_animated(p));
+        let is_video = crate::ui::player::is_video_entry(e.kind, &e.file_name);
         let kind_icon = crate::ui::history_window::kind_icon(e.kind);
         let menu_open = self.menu.open == Some(MenuKey::History(id));
         let marked = self.marked.contains(&id);
@@ -428,6 +456,11 @@ impl MainWindow {
             .flex()
             .map(|d| if names == HomeNames::Above { d.flex_col_reverse() } else { d.flex_col() })
             .gap_1()
+            .when_some(anim_path, |d, p| {
+                d.on_hover(cx.listener(move |mw, hovered: &bool, _, cx| {
+                    mw.set_hover_anim(id, (*hovered).then(|| p.clone()), *hovered, cx);
+                }))
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |mw, ev: &gpui::MouseDownEvent, window, cx| {
@@ -454,10 +487,12 @@ impl MainWindow {
                     .group_hover(group.clone(), move |s| s.border_color(accent))
                     .cursor_pointer()
                     .on_click(cx.listener(move |mw, ev: &gpui::ClickEvent, window, cx| click_entry(mw, id, i, ev, window, cx)))
-                    .child(match thumb {
-                        Some(thumb) => img(thumb).max_w_full().max_h_full().into_any_element(),
-                        None => icon(kind_icon, t.text_muted, if small { 22.0 } else { 32.0 }).into_any_element(),
+                    .child(match (anim_frame, thumb) {
+                        (Some(frame), _) => img(frame).max_w_full().max_h_full().into_any_element(),
+                        (None, Some(thumb)) => img(thumb).max_w_full().max_h_full().into_any_element(),
+                        (None, None) => icon(kind_icon, t.text_muted, if small { 22.0 } else { 32.0 }).into_any_element(),
                     })
+                    .when(has_thumb && is_video, |d| d.child(crate::ui::player::video_watermark(if small { 12.0 } else { 22.0 })))
                     .children(type_badge(&e.file_name, small, cx))
                     .when(e.favorite, |d| d.child(if small { star_disc(3.0, 16.0, 10.0, t) } else { star_disc(5.0, 22.0, 14.0, t) }))
                     .children(self.file_alert(id, if small { 12.0 } else { 16.0 }, t).map(|a| if small { alert_disc(a, 3.0, 16.0) } else { alert_disc(a, 5.0, 22.0) }))
@@ -520,24 +555,43 @@ impl MainWindow {
     }
 
     /// The thumbnail of an entry in a `w` x `h` box, else the icon of its kind.
-    fn thumb_box(&self, e: &HistoryEntry, w: f32, h: f32, icon_size: f32, t: &Theme) -> gpui::Div {
-        let inner = match self.thumbs.get(&e.id).cloned() {
-            Some(p) => img(p).max_w_full().max_h_full().into_any_element(),
-            None => icon(crate::ui::history_window::kind_icon(e.kind), t.text_muted, icon_size).into_any_element(),
+    fn thumb_box(&self, e: &HistoryEntry, w: f32, h: f32, icon_size: f32, t: &Theme, cx: &App) -> gpui::Div {
+        let thumb = self.thumbs.get(&e.id).cloned();
+        let has_thumb = thumb.is_some();
+        let anim_frame = self.hover_frame(e.id, cx);
+        let is_video = crate::ui::player::is_video_entry(e.kind, &e.file_name);
+        let inner = match (anim_frame, thumb) {
+            (Some(frame), _) => img(frame).max_w_full().max_h_full().into_any_element(),
+            (None, Some(p)) => img(p).max_w_full().max_h_full().into_any_element(),
+            (None, None) => icon(crate::ui::history_window::kind_icon(e.kind), t.text_muted, icon_size).into_any_element(),
         };
-        div().relative().flex_none().w(px(w)).h(px(h)).flex().items_center().justify_center().rounded(px(t.radius)).overflow_hidden().bg(t.bg_alt).child(inner)
+        div()
+            .relative()
+            .flex_none()
+            .w(px(w))
+            .h(px(h))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(t.radius))
+            .overflow_hidden()
+            .bg(t.bg_alt)
+            .child(inner)
+            .when(has_thumb && is_video, |d| d.child(crate::ui::player::video_watermark((w.min(h) * 0.36).clamp(8.0, 20.0))))
     }
 
     /// An entry of the List, Details, Tiles or Content view: a click previews it (Ctrl or
     /// Shift marks it), a right-click opens its menu. Highlighted while marked, while its
     /// menu is open and under the pointer; `boxed` draws a border like the cards'.
     /// Also gives its hover group, whether its menu is open and whether it is highlighted.
-    fn entry_row(&self, id: i64, i: usize, h: f32, boxed: bool, t: &Theme, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, SharedString, bool, bool) {
+    fn entry_row(&self, e: &HistoryEntry, i: usize, h: f32, boxed: bool, t: &Theme, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, SharedString, bool, bool) {
+        let id = e.id;
         let menu_open = self.menu.open == Some(MenuKey::History(id));
         let marked = self.marked.contains(&id);
         let lit = menu_open || marked;
         let group: SharedString = format!("hcard-{id}").into();
         let (accent, hover) = (t.accent, t.surface_hover);
+        let anim_path = e.file_path.clone().filter(|p| crate::ui::player::maybe_animated(p));
         let row = div()
             .id(ElementId::Name(format!("hist-{id}").into()))
             .group(group.clone())
@@ -549,6 +603,11 @@ impl MainWindow {
             .items_center()
             .rounded(px(t.radius + if boxed { 2.0 } else { 0.0 }))
             .cursor_pointer()
+            .when_some(anim_path, |d, p| {
+                d.on_hover(cx.listener(move |mw, hovered: &bool, _, cx| {
+                    mw.set_hover_anim(id, (*hovered).then(|| p.clone()), *hovered, cx);
+                }))
+            })
             .when(lit, |d| d.bg(t.selection_bg()))
             .when(!lit, |d| d.hover(move |s| s.bg(hover)))
             .when(boxed, |d| {
@@ -628,23 +687,23 @@ impl MainWindow {
                 self.history_card(e, i, lay.thumb_h, view == HomeView::SmallIcons, t, cx).into_any_element()
             }
             HomeView::List => {
-                let (row, group, menu_open, lit) = self.entry_row(id, i, h, false, t, cx);
+                let (row, group, menu_open, lit) = self.entry_row(e, i, h, false, t, cx);
                 row.gap_2()
                     .px_1()
                     .text_sm()
                     .tooltip(text_tooltip(e.file_name.clone()))
-                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t).rounded(px(3.0)).children(self.file_alert(id, 12.0, t).map(|a| alert_corner(a, 0.0, 13.0, t))))
+                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t, cx).rounded(px(3.0)).children(self.file_alert(id, 12.0, t).map(|a| alert_corner(a, 0.0, 13.0, t))))
                     .child(self.entry_name(e, lit, t))
                     .child(self.more_button(id, 22.0, 14.0, &group, menu_open, t, cx))
                     .into_any_element()
             }
             HomeView::Details => {
-                let (row, group, menu_open, lit) = self.entry_row(id, i, h, false, t, cx);
+                let (row, group, menu_open, lit) = self.entry_row(e, i, h, false, t, cx);
                 let cell = |w: f32, text: String| div().w(px(w)).flex_none().truncate().text_color(t.text_muted).child(text);
                 row.gap_3()
                     .px_3()
                     .text_sm()
-                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t).rounded(px(3.0)).children(self.file_alert(id, 12.0, t).map(|a| alert_corner(a, 0.0, 13.0, t))))
+                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t, cx).rounded(px(3.0)).children(self.file_alert(id, 12.0, t).map(|a| alert_corner(a, 0.0, 13.0, t))))
                     .child(self.entry_name(e, lit, t))
                     .when(cols.date, |d| d.child(cell(DATE_W, entry_date(e))))
                     .when(cols.kind, |d| d.child(cell(TYPE_W, entry_type(e))))
@@ -655,13 +714,13 @@ impl MainWindow {
                     .into_any_element()
             }
             HomeView::Tiles => {
-                let (row, group, menu_open, lit) = self.entry_row(id, i, h, true, t, cx);
+                let (row, group, menu_open, lit) = self.entry_row(e, i, h, true, t, cx);
                 let thumb_w = (lay.thumb_h * 1.5).round();
                 let more = [e.size.map(human_size), entry_dims(e)].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
                 row.gap_3()
                     .p_2()
                     .pr(px(32.0))
-                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))).children(self.file_alert(id, 13.0, t).map(|a| alert_disc(a, 3.0, 18.0))))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t, cx).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))).children(self.file_alert(id, 13.0, t).map(|a| alert_disc(a, 3.0, 18.0))))
                     .child(
                         div()
                             .flex_1()
@@ -684,7 +743,7 @@ impl MainWindow {
                     .into_any_element()
             }
             HomeView::Content => {
-                let (row, group, menu_open, lit) = self.entry_row(id, i, h, false, t, cx);
+                let (row, group, menu_open, lit) = self.entry_row(e, i, h, false, t, cx);
                 let thumb_w = (lay.thumb_h * 1.5).round();
                 let line = |text: String| div().text_xs().truncate().text_color(t.text_muted).child(text);
                 let join = |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
@@ -713,7 +772,7 @@ impl MainWindow {
                     .when(!place.is_empty(), |d| d.child(line(place)));
                 row.gap_4()
                     .px_3()
-                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))).children(self.file_alert(id, 14.0, t).map(|a| alert_disc(a, 4.0, 20.0))))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t, cx).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))).children(self.file_alert(id, 14.0, t).map(|a| alert_disc(a, 4.0, 20.0))))
                     .child(info)
                     .when(side, |d| {
                         d.child(
