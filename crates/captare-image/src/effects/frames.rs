@@ -5,8 +5,8 @@ use super::*;
 use captare_core::effects::FrameStyle;
 
 /// The image as a window's content under a title bar (macOS traffic lights or the
-/// Windows 11 caption buttons), with rounded corners all round.
-pub(super) fn window_frame(img: RgbaImage, style: FrameStyle, dark: bool) -> RgbaImage {
+/// Windows 11 caption buttons), with rounded corners, optional title, drop shadow and padding.
+pub(super) fn window_frame(img: RgbaImage, style: FrameStyle, dark: bool, title: &str, corner_radius: u32, shadow_size: u32, padding: u32) -> RgbaImage {
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
         return img;
@@ -61,7 +61,28 @@ pub(super) fn window_frame(img: RgbaImage, style: FrameStyle, dark: bool) -> Rgb
             }
         }
     }
-    rounded_corners(from_pixmap(&pm), (8.0 * s).round())
+    let title = title.trim();
+    if !title.is_empty() {
+        let ink = if dark { Rgba([0xff, 0xff, 0xff, 220]) } else { Rgba([0x1a, 0x1a, 0x1a, 220]) };
+        let l = crate::text::layout(title, (13.0 * s).clamp(10.0, 22.0), "sans-serif", false, false, None);
+        if let Some(path) = l.path {
+            let mut paint = Paint { anti_alias: true, ..Default::default() };
+            paint.set_color(skia_color(ink));
+            let tx = ((w as f32 - l.width) / 2.0).max(8.0);
+            let ty = (bar as f32 - l.height) / 2.0;
+            pm.fill_path(&path, &paint, FillRule::Winding, Transform::from_translate(tx, ty), None);
+        }
+    }
+    let radius = if corner_radius > 0 { corner_radius as f32 } else { (8.0 * s).round() };
+    let mut framed = rounded_corners(from_pixmap(&pm), radius);
+    if shadow_size > 0 {
+        let r = (shadow_size as f32).clamp(1.0, 200.0);
+        framed = shadow(&framed, r, 0, (r * 0.35).round() as i32, Rgba([0, 0, 0, 120]));
+    }
+    if padding > 0 {
+        framed = background(&framed, Fill::Solid(Rgba::TRANSPARENT), padding.min(500), 0.0);
+    }
+    framed
 }
 
 /// Distance of (x, y) to the nearest edge.
@@ -132,12 +153,12 @@ mod tests {
     #[test]
     fn framing_effects() {
         let img = RgbaImage::from_pixel(200, 100, Px([255, 255, 255, 255]));
-        let f = window_frame(img.clone(), FrameStyle::Mac, false);
+        let f = window_frame(img.clone(), FrameStyle::Mac, false, "", 0, 0, 0);
         assert!(f.height() > 100 && f.width() == 200);
         assert_eq!(f.get_pixel(0, 0)[3], 0, "rounded corner");
         assert_eq!(*f.get_pixel(100, f.height() - 20), Px([255, 255, 255, 255]), "content kept");
-        let w = window_frame(img.clone(), FrameStyle::Windows, true);
-        assert_eq!(w.dimensions(), f.dimensions());
+        let w = window_frame(img.clone(), FrameStyle::Windows, true, "Captare", 12, 8, 10);
+        assert!(w.width() > f.width() && w.height() > f.height());
 
         let s = inner_shadow(img.clone(), 10.0, Rgba([0, 0, 0, 255]));
         assert!(s.get_pixel(0, 50)[0] < 10 && s.get_pixel(100, 50)[0] == 255);

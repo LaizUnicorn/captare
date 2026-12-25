@@ -380,8 +380,17 @@ impl TaskWindow {
             ));
         let mut cards = vec![list, links];
         if self.defaults() {
-            let service = AppState::get(cx).registry.share_targets().into_iter().find(|s| s.id == c.share_service).map_or_else(|| c.share_service.clone(), |s| s.name);
-            cards.push(card(Some(tr("Share URL")), t).child(row(tr("Service"), Some(tr("Service opened by the \"Share URL\" task")), self.pick(Pick::Share, service, t, cx), t)));
+            let service = if c.share_service == "custom_template" {
+                tr("Custom URL Template").to_string()
+            } else {
+                AppState::get(cx).registry.share_targets().into_iter().find(|s| s.id == c.share_service).map_or_else(|| c.share_service.clone(), |s| s.name)
+            };
+            let custom_url = self.text("share-custom-url", c.upload.custom_share_url.clone(), "https://example.com/share?u={url}", G, |c, v| c.upload.custom_share_url = v, window, cx);
+            cards.push(
+                card(Some(tr("Share URL")), t)
+                    .child(row(tr("Service"), Some(tr("Service opened by the \"Share URL\" task")), self.pick(Pick::Share, service, t, cx), t))
+                    .child(row(tr("Custom URL Template"), Some(tr("Include {url} or $url$ (http/https only); then pick Custom URL Template above")), wide(custom_url), t)),
+            );
             cards.push(self.copy_formats(c, t, window, cx));
         }
         cards

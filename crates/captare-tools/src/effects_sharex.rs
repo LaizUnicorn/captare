@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use captare_core::effects::{
-    Anchor, BorderType, CanvasMarginMode, DashStyle, EffectPreset, EffectStep, Gradient, ImageEffect, ImageSizeMode, ProportionsMethod, ResizeMode, Rgba,
+    Anchor, BorderType, CanvasMarginMode, DashStyle, DrawShapeKind, EffectPreset, EffectStep, FrameStyle, Gradient, ImageEffect, ImageSizeMode, ProportionsMethod, ResizeMode, Rgba,
 };
 use serde_json::Value;
 
@@ -501,6 +501,56 @@ fn effects(class: &str, f: &Fields) -> Option<Vec<ImageEffect>> {
             Scale { percent: if w > 0.0 { w } else { h } }
         }
         "Skew" => Skew { horizontally: f.i("Horizontally", 0), vertically: f.i("Vertically", 0) },
+        // ---- ShareX v22 ImageEditor effect names
+        "DrawLine" => DrawLine {
+            x1: f.i("StartX", 0),
+            y1: f.i("StartY", 0),
+            x2: f.i("EndX", 100),
+            y2: f.i("EndY", 100),
+            width: f.u("Thickness", 2).max(1),
+            color: f.color("Color", "Red"),
+            dash_style: match f.choice("DashStyle", &["Solid", "Dash", "Dot", "DashDot"], 0) {
+                1 => DashStyle::Dash,
+                2 => DashStyle::Dot,
+                3 => DashStyle::DashDot,
+                _ => DashStyle::Solid,
+            },
+        },
+        "DrawShape" => DrawShape {
+            shape: if f.choice("Shape", &["Rectangle", "Ellipse"], 0) == 1 { DrawShapeKind::Ellipse } else { DrawShapeKind::Rectangle },
+            x: f.i("X", 0),
+            y: f.i("Y", 0),
+            width: f.u("Width", 100).max(1),
+            height: f.u("Height", 100).max(1),
+            stroke_width: f.u("BorderSize", 2),
+            stroke_color: f.color("BorderColor", "Red"),
+            fill_color: f.color("FillColor", "Transparent"),
+            corner_radius: f.u("CornerRadius", 0),
+        },
+        "Rotate90CW" | "Rotate90ClockwiseImageEffect" => Rotate { degrees: 90.0, upsize: true, clip: false },
+        "Rotate90CCW" | "Rotate90CounterClockwiseImageEffect" => Rotate { degrees: -90.0, upsize: true, clip: false },
+        "Rotate180" | "Rotate180ImageEffect" => Rotate { degrees: 180.0, upsize: true, clip: false },
+        "MacOSWindow" | "MacOSWindowImageEffect" => WindowFrame {
+            style: FrameStyle::Mac,
+            dark: f.b("DarkMode", false),
+            title: f.s("Title", ""),
+            corner_radius: f.u("CornerRadius", 0),
+            shadow_size: f.u("ShadowSize", 0),
+            padding: f.u("Padding", 0),
+        },
+        "Windows11" | "Windows11ImageEffect" => WindowFrame {
+            style: FrameStyle::Windows,
+            dark: f.b("DarkMode", false),
+            title: f.s("Title", ""),
+            corner_radius: f.u("CornerRadius", 0),
+            shadow_size: f.u("ShadowSize", 0),
+            padding: f.u("Padding", 0),
+        },
+        "InnerShadow" | "InnerShadowImageEffect" => InnerShadow { size: f.u("Size", 20), color: f.color("Color", "Black") },
+        "EdgeFeather" | "EdgeFeatherImageEffect" => EdgeFeather { size: f.u("Size", 20) },
+        "GradientOverlay" | "GradientOverlayImageEffect" => {
+            GradientOverlay { from: f.color("StartColor", "Transparent"), to: f.color("EndColor", "Black"), angle: f.f("Angle", 90.0) }
+        }
         _ => return None,
     }])
 }
@@ -592,6 +642,7 @@ mod tests {
             "SelectiveColor", "Sepia", "DrawBackground", "DrawBackgroundImage", "DrawBorder", "DrawCheckerboard", "DrawImage", "DrawParticles", "DrawText", "DrawTextEx", "Blur",
             "ColorDepth", "EdgeDetect", "Emboss", "GaussianBlur", "Glow", "MatrixConvolution", "MeanRemoval", "Outline", "Pixelate", "RGBSplit", "Reflection", "Shadow", "Sharpen",
             "Slice", "Smooth", "TornEdge", "WaveEdge", "AutoCrop", "Canvas", "Crop", "Flip", "ForceProportions", "Resize", "Rotate", "RoundedCorners", "Scale", "Skew",
+            "DrawLine", "DrawShape", "Rotate90CW", "Rotate90CCW", "Rotate180", "MacOSWindow", "Windows11", "InnerShadow", "EdgeFeather", "GradientOverlay",
         ] {
             assert!(effects(c, &f).is_some(), "{c}");
         }

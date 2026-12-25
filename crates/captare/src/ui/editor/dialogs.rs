@@ -148,29 +148,90 @@ impl Editor {
                     );
             }
             Dialog::Shortcuts => {
-                let mut rows = div().flex().flex_wrap().gap_x_4().gap_y_1();
-                for (t, ic, ..) in Tool::ALL.iter().flatten() {
-                    let (t, waiting) = (*t, self.key_for == Some(*t));
+                let ordered: Vec<(Tool, &'static str)> = self.prefs.ordered_tools().into_iter().flatten().map(|(t, ic, ..)| (t, ic)).collect();
+                let count = ordered.len();
+                let mut rows = div().id("dlg-tools-scroll").max_h(px(360.0)).flex().flex_col().gap_1();
+                for (idx, (t, ic)) in ordered.into_iter().enumerate() {
+                    let waiting = self.key_for == Some(t);
                     let name = t.tip(&Default::default());
                     let name = name.rfind(['(', '（']).map_or(name.to_string(), |i| name[..i].trim_end().to_string());
                     let key = if waiting { "…".to_string() } else { t.key_in(&self.prefs.keys).to_uppercase() };
+                    let hidden = self.prefs.hidden_tools.iter().any(|k| k == t.key());
+                    let t_key = t.key();
                     rows = rows.child(
-                        div().w(px(230.0)).flex().items_center().gap_2().child(icon(ic, theme.text_muted, 15.0)).child(div().flex_1().min_w_0().truncate().text_sm().child(name)).child(
-                            button(gpui::ElementId::Name(format!("key-{}", t.key()).into()), key, if waiting { ButtonKind::Primary } else { ButtonKind::Normal }, theme).w(px(44.0)).on_click(
-                                cx.listener(move |e, _, window, cx| {
-                                    e.key_for = (e.key_for != Some(t)).then_some(t);
-                                    e.focus.focus(window, cx);
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_1()
+                            .py_0p5()
+                            .rounded_md()
+                            .child(icon(ic, if hidden { theme.border } else { theme.text_muted }, 15.0))
+                            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(if hidden { theme.text_muted } else { theme.text }).child(name))
+                            .child(
+                                button(
+                                    gpui::ElementId::Name(format!("vis-{t_key}").into()),
+                                    if hidden { tr("Hidden") } else { tr("Shown") },
+                                    ButtonKind::Normal,
+                                    theme,
+                                )
+                                .on_click(cx.listener(move |e, _, _, cx| {
+                                    if let Some(pos) = e.prefs.hidden_tools.iter().position(|k| k == t_key) {
+                                        e.prefs.hidden_tools.remove(pos);
+                                    } else if e.prefs.hidden_tools.len() + 1 < count {
+                                        e.prefs.hidden_tools.push(t_key.to_string());
+                                    }
+                                    e.save_prefs();
                                     cx.notify();
-                                }),
+                                })),
+                            )
+                            .child(
+                                button(gpui::ElementId::Name(format!("up-{t_key}").into()), "↑", ButtonKind::Normal, theme)
+                                    .on_click(cx.listener(move |e, _, _, cx| {
+                                        if idx > 0 {
+                                            e.prefs.ensure_tool_order();
+                                            if let Some(pos) = e.prefs.tool_order.iter().position(|k| k == t_key)
+                                                && pos > 0
+                                            {
+                                                e.prefs.tool_order.swap(pos, pos - 1);
+                                                e.save_prefs();
+                                                cx.notify();
+                                            }
+                                        }
+                                    })),
+                            )
+                            .child(
+                                button(gpui::ElementId::Name(format!("dn-{t_key}").into()), "↓", ButtonKind::Normal, theme)
+                                    .on_click(cx.listener(move |e, _, _, cx| {
+                                        if idx + 1 < count {
+                                            e.prefs.ensure_tool_order();
+                                            if let Some(pos) = e.prefs.tool_order.iter().position(|k| k == t_key)
+                                                && pos + 1 < e.prefs.tool_order.len()
+                                            {
+                                                e.prefs.tool_order.swap(pos, pos + 1);
+                                                e.save_prefs();
+                                                cx.notify();
+                                            }
+                                        }
+                                    })),
+                            )
+                            .child(
+                                button(gpui::ElementId::Name(format!("key-{t_key}").into()), key, if waiting { ButtonKind::Primary } else { ButtonKind::Normal }, theme).w(px(44.0)).on_click(
+                                    cx.listener(move |e, _, window, cx| {
+                                        e.key_for = (e.key_for != Some(t)).then_some(t);
+                                        e.focus.focus(window, cx);
+                                        cx.notify();
+                                    }),
+                                ),
                             ),
-                        ),
                     );
                 }
                 card = card
                     .w(px(520.0))
                     .child(div().text_base().child(tr("Tool Shortcuts")))
                     .child(div().text_xs().text_color(theme.text_muted).child(tr("Click a key, then press the letter or the number (2 to 9) you want. A key in use is swapped.")))
-                    .child(rows)
+                    .child(div().text_xs().text_color(theme.text_muted).child(tr("Show, hide or reorder tools on the toolbar.")))
+                    .child(crate::ui::scroll::scrolls("dlg-tools-scroll", rows))
                     .child(
                         div()
                             .flex()
@@ -179,6 +240,8 @@ impl Editor {
                             .child(button("dlg-keys-reset", tr("Reset"), ButtonKind::Normal, theme).on_click(cx.listener(|e, _, _, cx| {
                                 e.key_for = None;
                                 e.prefs.keys.clear();
+                                e.prefs.hidden_tools.clear();
+                                e.prefs.tool_order.clear();
                                 e.save_prefs();
                                 cx.notify();
                             })))

@@ -288,15 +288,22 @@ impl TaskWindow {
             Pick::Speaker => self.devices(&self.speakers, false, &c.recording.speaker_device, tr("Default Output"), |c, d| c.recording.speaker_device = d),
             Pick::Microphone => self.devices(&self.speakers, true, &c.recording.microphone_device, tr("Default Microphone"), |c, d| c.recording.microphone_device = d),
             Pick::Camera => self.devices(&self.cameras, false, &c.recording.webcam.device, tr("First Webcam Found"), |c, d| c.recording.webcam.device = d),
-            Pick::Share => AppState::get(cx)
-                .registry
-                .share_targets()
-                .into_iter()
-                .map(|s| {
-                    let id = s.id.clone();
-                    self.choice(s.name, c.share_service == id, TaskGroup::AfterUpload, move |c| crate::command::switch(&mut c.share_service, id.clone()))
-                })
-                .collect(),
+            Pick::Share => {
+                let mut items: Vec<MenuItem> = AppState::get(cx)
+                    .registry
+                    .share_targets()
+                    .into_iter()
+                    .map(|s| {
+                        let id = s.id.clone();
+                        self.choice(s.name, c.share_service == id, TaskGroup::AfterUpload, move |c| crate::command::switch(&mut c.share_service, id.clone()))
+                    })
+                    .collect();
+                if !c.upload.custom_share_url.trim().is_empty() || c.share_service == "custom_template" {
+                    let id = "custom_template".to_string();
+                    items.push(self.choice(tr("Custom URL Template"), c.share_service == id, TaskGroup::AfterUpload, move |c| crate::command::switch(&mut c.share_service, id.clone())));
+                }
+                items
+            }
         }
     }
 

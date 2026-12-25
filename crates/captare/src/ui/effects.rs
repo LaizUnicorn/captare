@@ -879,6 +879,8 @@ fn about(e: &ImageEffect) -> &'static str {
         MedianFilter { .. } => tr("Remove noise, keep the edges"),
         UnsharpMask { .. } => tr("Sharpen with fine control"),
         WindowFrame { .. } => tr("A window title bar around it"),
+        DrawLine { .. } => tr("Draw a straight line at coordinates"),
+        DrawShape { .. } => tr("Draw a rectangle or ellipse at coordinates"),
         InnerShadow { .. } => tr("A shadow inside the edges"),
         EdgeFeather { .. } => tr("Fade the edges out"),
         GradientOverlay { .. } => tr("Lay a gradient over it"),

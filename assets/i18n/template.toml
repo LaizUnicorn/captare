@@ -1512,11 +1512,20 @@
 # crates/captare/src/ui/editor/dialogs.rs
 "Clear List" = "Clear List"
 
+# crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/main_window/pages/settings.rs
+"Hidden" = "Hidden"
+
+# crates/captare/src/ui/editor/dialogs.rs
+"Shown" = "Shown"
+
 # crates/captare/src/ui/editor/dialogs.rs
 "Tool Shortcuts" = "Tool Shortcuts"
 
 # crates/captare/src/ui/editor/dialogs.rs
 "Click a key, then press the letter or the number (2 to 9) you want. A key in use is swapped." = "Click a key, then press the letter or the number (2 to 9) you want. A key in use is swapped."
+
+# crates/captare/src/ui/editor/dialogs.rs
+"Show, hide or reorder tools on the toolbar." = "Show, hide or reorder tools on the toolbar."
 
 # crates/captare/src/ui/editor/dialogs.rs, crates/captare/src/ui/editor/menus.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/photo.rs
 "Reset" = "Reset"
@@ -2519,6 +2528,12 @@
 
 # crates/captare/src/ui/effects.rs
 "A window title bar around it" = "A window title bar around it"
+
+# crates/captare/src/ui/effects.rs
+"Draw a straight line at coordinates" = "Draw a straight line at coordinates"
+
+# crates/captare/src/ui/effects.rs
+"Draw a rectangle or ellipse at coordinates" = "Draw a rectangle or ellipse at coordinates"
 
 # crates/captare/src/ui/effects.rs
 "A shadow inside the edges" = "A shadow inside the edges"
@@ -4607,9 +4622,6 @@
 "Above" = "Above"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
-"Hidden" = "Hidden"
-
-# crates/captare/src/ui/main_window/pages/settings.rs
 "Image Preview" = "Image Preview"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -5362,7 +5374,7 @@
 # crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs
 "Round" = "Round"
 
-# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect option (Image Effects)
 "Rectangle" = "Rectangle"
 
 # crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -5529,6 +5541,9 @@
 
 # crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
 "First Webcam Found" = "First Webcam Found"
+
+# crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
+"Custom URL Template" = "Custom URL Template"
 
 # crates/captare/src/ui/task_settings/menus.rs
 "Looking for devices…" = "Looking for devices…"
@@ -6026,6 +6041,9 @@
 "Service opened by the \"Share URL\" task" = "Service opened by the \"Share URL\" task"
 
 # crates/captare/src/ui/task_settings/pages.rs
+"Include {url} or $url$ (http/https only); then pick Custom URL Template above" = "Include {url} or $url$ (http/https only); then pick Custom URL Template above"
+
+# crates/captare/src/ui/task_settings/pages.rs
 "Extra \"Copy\" choices in History and the After Upload window, with the same variables." = "Extra \"Copy\" choices in History and the After Upload window, with the same variables."
 
 # crates/captare/src/ui/task_settings/pages.rs
@@ -6310,7 +6328,7 @@
 # crates/captare/src/ui/task_settings/pages.rs
 "Part of the title" = "Part of the title"
 
-# crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, captare-upload: uploader setting (Destination Settings)
+# crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: image effect parameter (Image Effects), captare-upload: uploader setting (Destination Settings)
 "Title" = "Title"
 
 # crates/captare/src/ui/task_settings/pages.rs
@@ -8780,6 +8798,12 @@
 "Window Frame" = "Window Frame"
 
 # captare-core: ImageEffect::name (Image Effects)
+"Draw Line" = "Draw Line"
+
+# captare-core: ImageEffect::name (Image Effects)
+"Draw Shape" = "Draw Shape"
+
+# captare-core: ImageEffect::name (Image Effects)
 "Feather Edges" = "Feather Edges"
 
 # captare-core: ImageEffect::name (Image Effects)
@@ -9590,6 +9614,33 @@
 "Distance" = "Distance"
 
 # captare-core: image effect parameter (Image Effects)
+"Corner Radius (0 = auto)" = "Corner Radius (0 = auto)"
+
+# captare-core: image effect parameter (Image Effects)
+"Shadow Size" = "Shadow Size"
+
+# captare-core: image effect parameter (Image Effects)
+"Start X" = "Start X"
+
+# captare-core: image effect parameter (Image Effects)
+"Start Y" = "Start Y"
+
+# captare-core: image effect parameter (Image Effects)
+"End X" = "End X"
+
+# captare-core: image effect parameter (Image Effects)
+"End Y" = "End Y"
+
+# captare-core: image effect parameter (Image Effects)
+"X" = "X"
+
+# captare-core: image effect parameter (Image Effects)
+"Y" = "Y"
+
+# captare-core: image effect parameter (Image Effects)
+"Border Width" = "Border Width"
+
+# captare-core: image effect parameter (Image Effects)
 "Shadows Red" = "Shadows Red"
 
 # captare-core: image effect parameter (Image Effects)
@@ -10031,9 +10082,6 @@
 "Focus Size" = "Focus Size"
 
 # captare-core: image effect parameter (Image Effects)
-"Border Width" = "Border Width"
-
-# captare-core: image effect parameter (Image Effects)
 "Border Opacity" = "Border Opacity"
 
 # captare-core: image effect parameter (Image Effects)
@@ -10110,9 +10158,6 @@
 
 # captare-core: image effect parameter (Image Effects)
 "Bottom Size" = "Bottom Size"
-
-# captare-core: image effect parameter (Image Effects)
-"Shadow Size" = "Shadow Size"
 
 # captare-core: image effect parameter (Image Effects)
 "Caption" = "Caption"
@@ -10374,6 +10419,9 @@
 
 # captare-core: image effect option (Image Effects)
 "Mac" = "Mac"
+
+# captare-core: image effect option (Image Effects)
+"Ellipse" = "Ellipse"
 
 # captare-core: image effect option (Image Effects)
 "Warm" = "Warm"

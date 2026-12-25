@@ -2403,12 +2403,12 @@ async fn share(url: String, cx: &mut AsyncApp) -> anyhow::Result<()> {
 /// Share `url` with `service` (or the configured share service): Pushbullet pushes it,
 /// the others open their share page in the browser.
 pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp) -> anyhow::Result<()> {
-    let (svc, settings, token, device) = cx.update(|cx| {
+    let (svc, settings, token, device, custom_template) = cx.update(|cx| {
         let st = AppState::get(cx);
         let svc = service.unwrap_or_else(|| st.config.share_service.clone());
         let opts = st.config.uploader_options("pushbullet");
         let device = opts.get("device_iden").and_then(|v| v.as_str()).map(str::to_string);
-        (svc, st.config.upload.clone(), st.secrets.get("pushbullet.token").map(str::to_string), device)
+        (svc, st.config.upload.clone(), st.secrets.get("pushbullet.token").map(str::to_string), device, st.config.upload.custom_share_url.clone())
     });
     if svc.is_empty() {
         return Err(anyhow!("no URL sharing service is turned on: choose one under Destinations"));
@@ -2436,6 +2436,11 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
         .await?;
         cx.update(|cx| notify_text(trf!("Shared with {service}", service = name), "", cx));
         return Ok(());
+    }
+    if svc == "custom_template" {
+        let link = captare_upload::share::share_custom(&custom_template, &url)
+            .ok_or_else(|| anyhow!("custom URL sharing template is missing or invalid (include {{url}} or $url$ with http/https)"))?;
+        return cx.background_spawn(async move { captare_capture::portal::open_uri(&link) }).await;
     }
     if svc == "pushbullet" {
         let token = token.ok_or_else(|| anyhow!("Pushbullet needs an access token: set it up under Destinations → Pushbullet"))?;
