@@ -1352,7 +1352,6 @@ impl Render for Bar {
         let sys_on = r.system_audio();
         let mic_on = r.microphone();
         let cursor_on = r.show_cursor;
-        let mark_on = AppState::config(cx).mouse_highlighter.while_recording;
         let hover = t.surface_hover;
         let wf = self.workflow.clone();
         let region = self.shown;
@@ -1535,6 +1534,7 @@ impl Render for Bar {
             );
             #[cfg(windows)]
             {
+                let mark_on = AppState::config(cx).mouse_highlighter.while_recording;
                 el = el.child(
                     div()
                         .flex_none()
