@@ -3,6 +3,12 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.39 - 2026-12-25
+
+### Fixed
+
+- Uses the allowed `Improved` heading in the changelog so release builds pass all checks
+
 ## 0.1.38 - 2026-12-25
 
 ### Added
@@ -10,7 +16,7 @@ About page and, when there is an update, in the update window.
 - `Recording Border` setting in **Task Settings → Screen Recording** (`Dotted` default / `Solid`)
   with live switching during recording
 
-### Changed
+### Improved
 
 - Single unified recording bar across `PreRecord`, `Countdown`, and `Recording` matching the
   capture overlay's floating bars (`rounded_lg`, `p(4)`, `gap(2)`, `bg(0.96)`, `border_1`,
