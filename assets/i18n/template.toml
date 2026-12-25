@@ -1479,6 +1479,9 @@
 # crates/captare/src/ui/debug.rs
 "Display Diagnostics" = "Display Diagnostics"
 
+# crates/captare/src/ui/debug.rs
+"Updated {time}" = "Updated {time}"
+
 # crates/captare/src/ui/debug.rs, crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Refresh" = "Refresh"
 
