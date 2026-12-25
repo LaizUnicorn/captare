@@ -167,7 +167,7 @@ mod imp {
         super::spawn_and_reap(c);
     }
 
-    pub fn play(s: Sound) {
+    fn cmd_for(s: Sound) -> Option<Command> {
         let mut cmd = match (find_file(s).or_else(|| own_file(s)), crate::proc::find_executable("pw-play").or_else(|| crate::proc::find_executable("paplay"))) {
             (Some(file), Some(player)) => {
                 let mut c = Command::new(player);
@@ -182,12 +182,36 @@ mod imp {
                 }
                 None => {
                     log::debug!("no {s:?} sound: there is no sound file with a player (pw-play, paplay) and no canberra-gtk-play");
-                    return;
+                    return None;
                 }
             },
         };
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        super::spawn_and_reap(cmd);
+        Some(cmd)
+    }
+
+    pub fn play(s: Sound) {
+        if let Some(cmd) = cmd_for(s) {
+            super::spawn_and_reap(cmd);
+        }
+    }
+
+    /// Blocks until the sound finishes (capped at 3 s so a hung audio daemon cannot stall).
+    pub fn play_blocking(s: Sound) {
+        let Some(mut cmd) = cmd_for(s) else { return };
+        let Ok(mut child) = cmd.spawn() else { return };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            }
+        }
     }
 
     #[cfg(test)]
@@ -236,7 +260,7 @@ mod imp {
         super::spawn_and_reap(c);
     }
 
-    pub fn play(s: Sound) {
+    fn cmd_for(s: Sound) -> Option<Command> {
         let screen_capture = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif";
         let file = match s {
             Sound::Shutter if Path::new(screen_capture).is_file() => screen_capture.to_string(),
@@ -249,11 +273,35 @@ mod imp {
         };
         if !Path::new(&file).is_file() || !Path::new("/usr/bin/afplay").is_file() {
             log::debug!("no {s:?} sound: {file} or afplay is missing");
-            return;
+            return None;
         }
         let mut c = Command::new("/usr/bin/afplay");
         c.arg(file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        super::spawn_and_reap(c);
+        Some(c)
+    }
+
+    pub fn play(s: Sound) {
+        if let Some(c) = cmd_for(s) {
+            super::spawn_and_reap(c);
+        }
+    }
+
+    /// Blocks until the sound finishes (capped at 3 s).
+    pub fn play_blocking(s: Sound) {
+        let Some(mut cmd) = cmd_for(s) else { return };
+        let Ok(mut child) = cmd.spawn() else { return };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            }
+        }
     }
 }
 
@@ -362,6 +410,37 @@ mod imp {
         });
         if let Err(e) = started {
             log::debug!("the {s:?} sound wasn't played: {e}");
+        }
+    }
+
+    /// Blocks until the sound finishes (call from a background thread).
+    pub fn play_blocking(s: Sound) {
+        let own: Option<&'static [u8]> = match s {
+            Sound::Shutter => Some(super::own::shutter()),
+            Sound::TaskCompleted => Some(super::own::done()),
+            _ => None,
+        };
+        if let Some(wav) = own {
+            // SAFETY: `wav` is a complete WAV file in static memory; SND_MEMORY reads it
+            // in place for the (synchronous) call.
+            let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool());
+            if !played {
+                log::debug!("the {s:?} sound wasn't played: there is no sound output");
+            }
+            return;
+        }
+        let alias = match s {
+            Sound::Shutter | Sound::TaskCompleted => unreachable!("Captare's own sounds"),
+            Sound::Action => "SystemAsterisk",
+            Sound::Error => "SystemHand",
+            Sound::RecordStart => "DeviceConnect",
+            Sound::RecordStop => "DeviceDisconnect",
+        };
+        let wide: Vec<u16> = alias.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the (synchronous) call.
+        let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_ALIAS | SND_SYNC | SND_NODEFAULT) }.as_bool());
+        if !played {
+            log::debug!("the {s:?} sound wasn't played: the Windows sound {alias} isn't set, or there is no sound output");
         }
     }
 
@@ -596,4 +675,11 @@ pub fn play(s: Sound) {
     // In the log, so a sound that wasn't heard shows whether it was asked for.
     log::debug!("playing the {s:?} sound");
     imp::play(s);
+}
+
+/// Play a sound and wait for it to finish (call from a background thread).
+/// Used for `RecordStart` so the chime never bleeds into the recorded audio.
+pub fn play_blocking(s: Sound) {
+    log::debug!("playing the {s:?} sound before recording");
+    imp::play_blocking(s);
 }
