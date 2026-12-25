@@ -184,7 +184,7 @@ impl MainWindow {
                     .items_center()
                     .gap_2()
                     .child(badge(label, color))
-                    .child(div().id(ElementId::Name(format!("arch-key-{i}").into())).flex_1().min_w_0().truncate().text_xs().font_family("monospace").tooltip(text_tooltip(full)).child(short))
+                    .child(div().id(ElementId::Name(format!("arch-key-{i}").into())).flex_1().min_w_0().truncate().text_xs().font_family(crate::theme::mono_font()).tooltip(text_tooltip(full)).child(short))
                     .when(unused, |d| d.child(muted(tr("not used with this choice"), t).text_xs()))
                     .child(icon_button("trash", tr("Remove"), t).id(ElementId::Name(format!("arch-key-rm-{i}").into())).size(px(24.0)).on_click(move |_, _, cx| {
                         AppState::update_config(cx, |c| {

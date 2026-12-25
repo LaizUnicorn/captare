@@ -610,7 +610,7 @@ impl Render for DisplayWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
         let lines = self.text.lines().map(|l| div().min_h(px(16.0)).child(soft_wrap(l))).collect::<Vec<_>>();
-        let body = div().id("display-text").flex_1().min_h_0().mx_4().mb_4().p_3().rounded(px(t.radius)).bg(t.surface).border_1().border_color(t.border).text_xs().font_family("monospace").children(lines);
+        let body = div().id("display-text").flex_1().min_h_0().mx_4().mb_4().p_3().rounded(px(t.radius)).bg(t.surface).border_1().border_color(t.border).text_xs().font_family(crate::theme::mono_font()).children(lines);
         let root = window_root(&t)
             .track_focus(&self.focus)
             .on_key_down(|ev: &KeyDownEvent, window, _| {

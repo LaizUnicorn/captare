@@ -224,7 +224,7 @@ pub fn code_block(id: &str, text: String, t: &crate::theme::Theme) -> gpui::Div 
                 .border_1()
                 .border_color(t.border)
                 .text_xs()
-                .font_family("monospace")
+                .font_family(crate::theme::mono_font())
                 .children(text.lines().map(|l| div().min_h(gpui::px(14.0)).child(soft_wrap(l))).collect::<Vec<_>>()),
         )
         .child(icon_text_button(ElementId::Name(format!("{id}-copy").into()), "copy", crate::i18n::tr("Copy"), ButtonKind::Normal, t).on_click(move |_, _, cx| {

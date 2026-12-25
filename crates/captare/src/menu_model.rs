@@ -225,7 +225,7 @@ pub fn capture(cx: &App) -> Vec<Entry> {
     delays.push(Entry::Separator);
     delays.push(Item::new(tr("Just Once"), "last").set(Setting::DelayOnce).checked(c.capture.delay_once).into());
 
-    vec![
+    let mut items = vec![
         run(tr("Fullscreen"), A::Capture(C::Fullscreen), cx),
         Item::new(tr("Window"), "window").sub(windows).into(),
         Item::new(tr("Monitor"), "monitor").sub(monitors).into(),
@@ -242,10 +242,16 @@ pub fn capture(cx: &App) -> Vec<Entry> {
         run(tr("Record Entire Screen"), A::ScreenRecordFullscreen, cx),
         run(tr("Record Last Region"), A::StartScreenRecordLastRegion, cx),
         run(tr("Record Audio Only"), A::RecordAudio, cx),
-        run(tr("Stop Recording"), A::StopRecording, cx),
-        run(tr("Pause or Resume Recording"), A::PauseRecording, cx),
-        run(tr("Restart Recording"), A::RestartRecording, cx),
-        run(tr("Abort Recording"), A::AbortRecording, cx),
+    ];
+    if crate::ui::recording::is_recording(cx) {
+        items.extend([
+            run(tr("Stop Recording"), A::StopRecording, cx),
+            run(tr("Pause or Resume Recording"), A::PauseRecording, cx),
+            run(tr("Restart Recording"), A::RestartRecording, cx),
+            run(tr("Abort Recording"), A::AbortRecording, cx),
+        ]);
+    }
+    items.extend([
         Entry::Separator,
         run(tr("Scrolling Capture…"), A::ScrollingCapture, cx),
         run(tr("Auto Capture…"), A::AutoCapture, cx),
@@ -253,7 +259,8 @@ pub fn capture(cx: &App) -> Vec<Entry> {
         Entry::Separator,
         Item::new(tr("Show Cursor"), "cursor").set(Setting::ShowCursor).checked(c.capture.show_cursor).into(),
         Item::new(trf!("Screenshot Delay: {delay} s", delay), "timer").sub(delays).into(),
-    ]
+    ]);
+    items
 }
 
 pub fn upload(cx: &App) -> Vec<Entry> {

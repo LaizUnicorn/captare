@@ -125,7 +125,7 @@ impl MainWindow {
             }
             notify_after_draw(cx);
         }
-        let area = text_area("cu-f-data").state(state.downgrade()).caret_color(hsla(t.accent)).w_full().min_w_0().flex_1().whitespace_normal().overflow_scroll().text_xs().text_color(t.text).font_family("monospace");
+        let area = text_area("cu-f-data").state(state.downgrade()).caret_color(hsla(t.accent)).w_full().min_w_0().flex_1().whitespace_normal().overflow_scroll().text_xs().text_color(t.text).font_family(crate::theme::mono_font());
         div()
             .flex()
             .flex_col()

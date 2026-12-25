@@ -485,7 +485,7 @@
 # crates/captare/src/menu_model.rs
 "Text Capture (OCR)…" = "Text Capture (OCR)…"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Show Cursor" = "Show Cursor"
 
 # crates/captare/src/menu_model.rs
@@ -785,7 +785,7 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "Screen"
 
-# crates/captare/src/menu_model.rs
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/recording.rs
 "Record" = "Record"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/sidebar.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -2226,16 +2226,16 @@
 # crates/captare/src/ui/effects.rs
 "Cannot open the file dialog: {error}" = "Cannot open the file dialog: {error}"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, crates/captare/src/ui/tools_more/pixel/panels.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Top Left" = "Top Left"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Top Right" = "Top Right"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Bottom Left" = "Bottom Left"
 
-# crates/captare/src/ui/effects.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
+# crates/captare/src/ui/effects.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/toast.rs, captare-core: image effect parameter (Image Effects), captare-core: image effect option (Image Effects)
 "Bottom Right" = "Bottom Right"
 
 # crates/captare/src/ui/effects.rs
@@ -3021,7 +3021,7 @@
 # crates/captare/src/ui/history_window/views.rs
 "No history yet - captures and uploads appear here." = "No history yet - captures and uploads appear here."
 
-# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
+# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/custom_uploaders.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs, crates/captare/src/ui/tools_more/video.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Loading…" = "Loading…"
 
 # crates/captare/src/ui/history_window/views.rs
@@ -4681,7 +4681,7 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Show how far uploads are as a small bar on the icon" = "Show how far uploads are as a small bar on the icon"
 
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Left Click" = "Left Click"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -4690,7 +4690,7 @@
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Triple Click" = "Triple Click"
 
-# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Middle Click" = "Middle Click"
 
 # crates/captare/src/ui/main_window/pages/settings.rs
@@ -5246,13 +5246,61 @@
 "Restart" = "Restart"
 
 # crates/captare/src/ui/recording.rs
+"Start Recording" = "Start Recording"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Frame Rate" = "Frame Rate"
+
+# crates/captare/src/ui/recording.rs
+"Webcam (Blocked in Settings)" = "Webcam (Blocked in Settings)"
+
+# crates/captare/src/ui/recording.rs
+"Turn Webcam Off" = "Turn Webcam Off"
+
+# crates/captare/src/ui/recording.rs
+"Turn Webcam On" = "Turn Webcam On"
+
+# crates/captare/src/ui/recording.rs
+"Webcam Options" = "Webcam Options"
+
+# crates/captare/src/ui/recording.rs
+"Turn System Audio Off" = "Turn System Audio Off"
+
+# crates/captare/src/ui/recording.rs
+"Turn System Audio On" = "Turn System Audio On"
+
+# crates/captare/src/ui/recording.rs
+"System Audio Options" = "System Audio Options"
+
+# crates/captare/src/ui/recording.rs
+"Turn Microphone Off" = "Turn Microphone Off"
+
+# crates/captare/src/ui/recording.rs
+"Turn Microphone On" = "Turn Microphone On"
+
+# crates/captare/src/ui/recording.rs
+"Microphone Options" = "Microphone Options"
+
+# crates/captare/src/ui/recording.rs
+"Hide Cursor" = "Hide Cursor"
+
+# crates/captare/src/ui/recording.rs
+"Turn Mouse Highlighter Off" = "Turn Mouse Highlighter Off"
+
+# crates/captare/src/ui/recording.rs
+"Turn Mouse Highlighter On" = "Turn Mouse Highlighter On"
+
+# crates/captare/src/ui/recording.rs
+"Mouse Highlighter Options" = "Mouse Highlighter Options"
+
+# crates/captare/src/ui/recording.rs
+"Recording Settings" = "Recording Settings"
+
+# crates/captare/src/ui/recording.rs
 "Starting in {n}" = "Starting in {n}"
 
 # crates/captare/src/ui/recording.rs
 "Frame Rate (the next recordings)" = "Frame Rate (the next recordings)"
-
-# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Frame Rate" = "Frame Rate"
 
 # crates/captare/src/ui/recording.rs
 "Turn Sound On" = "Turn Sound On"
@@ -5274,6 +5322,51 @@
 
 # crates/captare/src/ui/recording.rs
 "Stop and Save" = "Stop and Save"
+
+# crates/captare/src/ui/recording.rs
+"Webcam is blocked in Settings" = "Webcam is blocked in Settings"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Webcam" = "Webcam"
+
+# crates/captare/src/ui/recording.rs
+"Default Camera" = "Default Camera"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
+"Corner" = "Corner"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
+"Shape" = "Shape"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs
+"Round" = "Round"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/pages.rs
+"Rectangle" = "Rectangle"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Microphone" = "Microphone"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
+"Default Microphone" = "Default Microphone"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"System Audio" = "System Audio"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
+"Default Output" = "Default Output"
+
+# crates/captare/src/ui/recording.rs
+"Volume" = "Volume"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
+"Mouse Highlighter" = "Mouse Highlighter"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Right Click" = "Right Click"
+
+# crates/captare/src/ui/recording.rs
+"Cursor Spotlight" = "Cursor Spotlight"
 
 # crates/captare/src/ui/same_names.rs
 "Same File Names" = "Same File Names"
@@ -5414,12 +5507,6 @@
 "No Fallbacks" = "No Fallbacks"
 
 # crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
-"Default Output" = "Default Output"
-
-# crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
-"Default Microphone" = "Default Microphone"
-
-# crates/captare/src/ui/task_settings/menus.rs, crates/captare/src/ui/task_settings/pages.rs
 "First Webcam Found" = "First Webcam Found"
 
 # crates/captare/src/ui/task_settings/menus.rs
@@ -5526,9 +5613,6 @@
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Fade Out" = "Fade Out"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Right Click" = "Right Click"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Buttons" = "Buttons"
@@ -5675,12 +5759,6 @@
 "Quality" = "Quality"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"System Audio" = "System Audio"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Microphone" = "Microphone"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Output Device" = "Output Device"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -5700,9 +5778,6 @@
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Show the Webcam" = "Show the Webcam"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Webcam" = "Webcam"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Animated Format" = "Animated Format"
@@ -6301,18 +6376,6 @@
 # crates/captare/src/ui/task_settings/pages.rs
 "In a small window over what is recorded; drag it where you want it" = "In a small window over what is recorded; drag it where you want it"
 
-# crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
-"Corner" = "Corner"
-
-# crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
-"Shape" = "Shape"
-
-# crates/captare/src/ui/task_settings/pages.rs
-"Round" = "Round"
-
-# crates/captare/src/ui/task_settings/pages.rs
-"Rectangle" = "Rectangle"
-
 # crates/captare/src/ui/task_settings/pages.rs
 "Seconds before recording starts; the bar can cancel it" = "Seconds before recording starts; the bar can cancel it"
 
@@ -6321,6 +6384,12 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Discarding or restarting a recording asks on the bar first" = "Discarding or restarting a recording asks on the bar first"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Pre-Recording Controls" = "Pre-Recording Controls"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"After selecting a region, show a toolbar to adjust camera, audio, cursor, and click highlights before recording starts" = "After selecting a region, show a toolbar to adjust camera, audio, cursor, and click highlights before recording starts"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "A recorded window stays in the video when you move it. Takes a little more work than recording a fixed area" = "A recorded window stays in the video when you move it. Takes a little more work than recording a fixed area"
@@ -7536,9 +7605,6 @@
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "Track Mouse" = "Track Mouse"
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
-"Mouse Highlighter" = "Mouse Highlighter"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "Cannot reach KWin: {error}" = "Cannot reach KWin: {error}"

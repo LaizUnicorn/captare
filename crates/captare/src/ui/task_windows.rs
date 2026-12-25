@@ -415,7 +415,7 @@ impl AfterUploadView {
                     .items_center()
                     .gap_2()
                     .child(div().w(px(100.0)).flex_none().text_xs().text_color(t.text_muted).child(label))
-                    .child(div().flex_1().min_w_0().truncate().text_sm().font_family("monospace").child(v))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().font_family(crate::theme::mono_font()).child(v))
                     .child(icon_button("copy", tr("Copy"), &t).id(ElementId::Name(format!("au-copy-{id}").into())).on_click(cx.listener(move |view, _, _, cx| {
                         AppState::get(cx).commands.send(Command::CopyText { text: v2.clone() });
                         view.copied = Some(id);

@@ -641,7 +641,7 @@ impl MainWindow {
             for (i, (label, val)) in rows.into_iter().enumerate() {
                 // URLs wrap inside the card; the raw response scrolls in a capped box.
                 // gpui only wraps at word boundaries, so long URL tokens get soft breaks.
-                let value = div().flex_1().min_w_0().font_family("monospace").child(soft_wrap(&val));
+                let value = div().flex_1().min_w_0().font_family(crate::theme::mono_font()).child(soft_wrap(&val));
                 let value = if label == "Response" || label == "ShareX" {
                     value.id(ElementId::Name(format!("cu-status-{i}").into())).max_h(px(160.0)).map(|d| crate::ui::scroll::scrolls(("cu-status", i), d)).into_any_element()
                 } else {
@@ -706,7 +706,7 @@ impl MainWindow {
                                 .overflow_scroll()
                                 .text_xs()
                                 .text_color(t.text)
-                                .font_family("monospace"),
+                                .font_family(crate::theme::mono_font()),
                         )
             };
             card(Some(if ed.path.is_some() { tr("Edit Custom Uploader") } else { tr("New Custom Uploader") }), t)
@@ -839,7 +839,7 @@ impl MainWindow {
         };
         let para = |text: &str| div().min_w_0().text_sm().text_color(t.text_muted).pl(px(30.0)).child(soft_wrap(text));
         let bullet = |text: &str| div().flex().gap_2().min_w_0().pl(px(30.0)).text_sm().text_color(t.text_muted).child(div().flex_none().child("•")).child(div().flex_1().min_w_0().child(soft_wrap(text)));
-        let code_chip = |s: &str| div().flex_none().px_1().rounded_sm().bg(t.bg_alt).text_color(t.text).font_family("monospace").text_xs().child(s.to_string());
+        let code_chip = |s: &str| div().flex_none().px_1().rounded_sm().bg(t.bg_alt).text_color(t.text).font_family(crate::theme::mono_font()).text_xs().child(s.to_string());
 
         let mut c = div().flex().flex_col().gap_1().min_w_0().child(div().min_w_0().text_sm().text_color(t.text_muted).pt_1().child(tr(
             "A custom uploader tells Captare where to send a file and where to find the link in the service's answer. Captare uses ShareX's .sxcu format, so configs made for ShareX work here and the other way round.",
@@ -875,14 +875,14 @@ impl MainWindow {
         c = c.child(step(2, tr("Fill In the Fields"))).child(para(tr("Use New or New from Template, then edit the JSON:"))).child(table);
 
         let example = GUIDE_EXAMPLE;
-        let mut code = div().id("cu-guide-example").flex().flex_col().min_w_0().max_w_full().p_3().rounded(px(t.radius)).bg(t.bg_alt).border_1().border_color(t.border).overflow_x_scroll().font_family("monospace").text_xs().text_color(t.text);
+        let mut code = div().id("cu-guide-example").flex().flex_col().min_w_0().max_w_full().p_3().rounded(px(t.radius)).bg(t.bg_alt).border_1().border_color(t.border).overflow_x_scroll().font_family(crate::theme::mono_font()).text_xs().text_color(t.text);
         for line in example.lines() {
             code = code.child(div().whitespace_nowrap().child(if line.is_empty() { " ".to_string() } else { line.to_string() }));
         }
         c = c
             .child(step(3, tr("Example")))
             .child(para(tr("An image host that reads the file from a form field named image, needs an API key header, and answers with JSON such as:")))
-            .child(div().pl(px(30.0)).min_w_0().child(div().id("cu-guide-response").min_w_0().p_2().rounded(px(t.radius)).bg(t.bg_alt).overflow_x_scroll().font_family("monospace").text_xs().whitespace_nowrap().child(GUIDE_RESPONSE)))
+            .child(div().pl(px(30.0)).min_w_0().child(div().id("cu-guide-response").min_w_0().p_2().rounded(px(t.radius)).bg(t.bg_alt).overflow_x_scroll().font_family(crate::theme::mono_font()).text_xs().whitespace_nowrap().child(GUIDE_RESPONSE)))
             .child(div().pl(px(30.0)).min_w_0().child(code))
             .child(bullet(tr("Headers sends your API key with every upload.")))
             .child(bullet(tr("FileFormName is the form field the service reads the file from.")))
@@ -973,7 +973,7 @@ fn syntax_help(state: Option<gpui::Entity<EditableTextState>>, t: &Theme, cx: &m
                         .rounded_sm()
                         .bg(t.bg_alt)
                         .text_color(t.accent)
-                        .font_family("monospace")
+                        .font_family(crate::theme::mono_font())
                         .text_xs()
                         .truncate()
                         .cursor_pointer()
@@ -997,7 +997,7 @@ fn syntax_help(state: Option<gpui::Entity<EditableTextState>>, t: &Theme, cx: &m
             .gap_x_2()
             .items_start()
             .min_w_0()
-            .child(div().w(px(220.0)).max_w_full().flex_none().flex().child(div().min_w_0().px_1().rounded_sm().bg(t.bg_alt).font_family("monospace").text_xs().truncate().child(token.to_string())))
+            .child(div().w(px(220.0)).max_w_full().flex_none().flex().child(div().min_w_0().px_1().rounded_sm().bg(t.bg_alt).font_family(crate::theme::mono_font()).text_xs().truncate().child(token.to_string())))
             .child(div().flex_1().min_w(px(160.0)).text_xs().text_color(t.text_muted).child(soft_wrap(desc)))
     };
     div()

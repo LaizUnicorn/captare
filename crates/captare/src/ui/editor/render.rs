@@ -143,7 +143,7 @@ impl Editor {
             .border_color(theme.border)
             .text_xs()
             .text_color(theme.text_muted)
-            .child(div().flex_none().font_family("monospace").child(parts.join("   ")))
+            .child(div().flex_none().font_family(crate::theme::mono_font()).child(parts.join("   ")))
             .child(div().flex_1())
             .child(div().min_w_0().truncate().child(hint))
     }
@@ -469,8 +469,8 @@ impl Render for Editor {
                         .py_1()
                         .text_size(px(fs))
                         .text_color(from_core(shown.text_color()))
-                        // The generic "sans-serif" keeps the theme's font.
-                        .when(family != "sans-serif" && !family.is_empty(), |t| t.font_family(family))
+                        // The generic "sans-serif" keeps the theme's font; "monospace" uses the platform face.
+                        .when(family != "sans-serif" && !family.is_empty(), |t| t.font_family(if family == "monospace" { crate::theme::mono_font().to_string() } else { family }))
                         .when(st.bold, |t| t.font_weight(gpui::FontWeight::BOLD))
                         .when(st.italic, |t| t.italic())
                         .bg(with_alpha(theme.surface, 0.85))

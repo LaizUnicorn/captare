@@ -81,6 +81,9 @@ static STARTING: AtomicBool = AtomicBool::new(false);
 /// `captare record stop`).
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
+/// Start the recording from the pre-recording toolbar.
+static GO: AtomicBool = AtomicBool::new(false);
+
 /// The screen is being grabbed for a recording's region selection: its overlay is not
 /// on the screen yet.
 static SELECTING: AtomicBool = AtomicBool::new(false);
@@ -295,6 +298,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         return crate::command::reply(reply, Reply::error("an overlay is open or a recording is starting"));
     }
     CANCEL.store(false, Ordering::SeqCst);
+    GO.store(false, Ordering::SeqCst);
     let t = Task::start();
     log::info!("{t}recording {target:?}{}{}", if gif { " as GIF" } else { "" }, crate::trail::workflow(workflow.as_deref()));
     t.spawn(cx, async move |cx| {
@@ -313,6 +317,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         }
         let known = again.is_some();
         let Area { region, window, mut chosen } = again.unwrap_or_default();
+        let mut picked_interactively = false;
         let (region, window) = match target {
             _ if known => (region, window),
             Target::Region => {
@@ -324,6 +329,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                     }
                     Err(e) => return fail(&e, reply, cx),
                 };
+                picked_interactively = true;
                 cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
                 chosen = res.window;
                 (Some(res.region), false)
@@ -362,6 +368,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                             }
                             Err(e) => return fail(&e, reply, cx),
                         };
+                        picked_interactively = true;
                         cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(res.region.as_array(), captare_capture::logical_unit())));
                         chosen = res.window;
                         (Some(res.region), false)
@@ -383,6 +390,45 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
             Target::Audio => (None, false),
         };
         let audio = target == Target::Audio;
+        let pre_enabled = cx.update(|cx| settings_for(workflow.as_deref(), cx).pre_record);
+        // ShareX-style pre-recording phase: after picking a region interactively in the GUI,
+        // frame the area with a dashed outline and offer the toolbar before starting.
+        if picked_interactively && !audio && reply.is_none() && !known && pre_enabled {
+            let slot = cx.update(|cx| AppState::get(cx).recorder.clone());
+            #[cfg(target_os = "linux")]
+            let hidden = cx.background_spawn(async { captare_capture::can_hide_from_recording() }).await;
+            #[cfg(not(target_os = "linux"))]
+            let hidden = cfg!(windows);
+            let pre_origin = Origin { gif, target, area: Area { region, window, chosen: chosen.clone() } };
+            let (pre_bar, pre_borders) = cx.update(|cx| {
+                let preview_cam = {
+                    let s = settings_for(workflow.as_deref(), cx).webcam;
+                    crate::ui::webcam::open(&s, region, cx)
+                };
+                set_preview_cam(preview_cam, cx);
+                (
+                    open_bar_phase(&pre_origin, region, hidden, slot.clone(), 0, Instant::now(), workflow.clone(), Phase::PreRecord, cx),
+                    open_borders_phase(region, region, window, hidden, true, cx),
+                )
+            });
+            let mut go = false;
+            while !CANCEL.load(Ordering::SeqCst) {
+                if GO.load(Ordering::SeqCst) {
+                    go = true;
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(80)).await;
+            }
+            cx.update(|cx| {
+                close_option_menu(cx);
+                let preview_cam = take_preview_cam(cx);
+                close_windows(pre_bar, pre_borders.clone(), preview_cam, cx);
+            });
+            if !go || CANCEL.load(Ordering::SeqCst) {
+                log::info!("{t}recording cancelled in pre-recording phase");
+                return crate::command::reply(reply, Reply::cancelled());
+            }
+        }
         let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
         // A window picked in the region selection is followed too.
         #[cfg(windows)]
@@ -635,14 +681,19 @@ pub(crate) fn settings_for(workflow: Option<&str>, cx: &App) -> captare_core::co
     c.task_for(workflow).recording.unwrap_or_else(|| c.recording.clone())
 }
 
-/// Switch the sound of the recordings of `workflow` (its own setting, or the global one).
-fn save_sound(c: &mut captare_core::Config, workflow: Option<&str>, on: bool) {
+/// Update the recording settings of `workflow` (its own, or the global ones).
+fn save_rec(c: &mut captare_core::Config, workflow: Option<&str>, f: impl FnOnce(&mut captare_core::config::RecordingSettings)) {
     use captare_core::task::TaskGroup;
     let own = workflow.and_then(|n| c.workflows.iter().position(|w| w.name == n)).filter(|i| c.workflow_has_own(*i, TaskGroup::Recording));
     match own {
-        Some(i) => c.edit_workflow(i, TaskGroup::Recording, |c| c.recording.set_sound(on)),
-        None => c.recording.set_sound(on),
+        Some(i) => c.edit_workflow(i, TaskGroup::Recording, |c| f(&mut c.recording)),
+        None => f(&mut c.recording),
     }
+}
+
+/// Switch the sound of the recordings of `workflow` (its own setting, or the global one).
+fn save_sound(c: &mut captare_core::Config, workflow: Option<&str>, on: bool) {
+    save_rec(c, workflow, |r| r.set_sound(on));
 }
 
 /// The frame rate of a recording showing `shown`: the one set, or its monitor's refresh rate.
@@ -953,6 +1004,8 @@ pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
+    /// Framing the region and adjusting camera/audio/cursor before starting.
+    PreRecord,
     /// Counting down to the start (or starting the recorder once it reaches zero).
     Countdown,
     Recording,
@@ -995,6 +1048,7 @@ enum BarKey {
     Stop,
     Discard,
     Sound,
+    Cursor,
     FrameRate,
     Restart,
 }
@@ -1006,10 +1060,32 @@ fn bar_key(key: &str) -> Option<BarKey> {
         "s" | "enter" => BarKey::Stop,
         "escape" => BarKey::Discard,
         "m" => BarKey::Sound,
+        "c" => BarKey::Cursor,
         "f" => BarKey::FrameRate,
         "r" => BarKey::Restart,
         _ => return None,
     })
+}
+
+/// Live webcam preview shown during the pre-recording phase.
+struct PreviewCam(Option<gpui::AnyWindowHandle>);
+impl Global for PreviewCam {}
+
+fn set_preview_cam(cam: Option<gpui::AnyWindowHandle>, cx: &mut App) {
+    if let Some(old) = take_preview_cam(cx) {
+        let _ = old.update(cx, |_, w, _| w.remove_window());
+    }
+    cx.set_global(PreviewCam(cam));
+}
+
+fn take_preview_cam(cx: &mut App) -> Option<gpui::AnyWindowHandle> {
+    cx.has_global::<PreviewCam>().then(|| cx.global_mut::<PreviewCam>().0.take()).flatten()
+}
+
+fn refresh_preview_cam(workflow: Option<&str>, region: Option<Rect>, cx: &mut App) {
+    let s = settings_for(workflow, cx).webcam;
+    let cam = crate::ui::webcam::open(&s, region, cx);
+    set_preview_cam(cam, cx);
 }
 
 impl Bar {
@@ -1050,6 +1126,24 @@ impl Bar {
             return;
         }
         match (self.phase, k) {
+            (Phase::PreRecord, BarKey::Stop | BarKey::Pause | BarKey::Restart) => GO.store(true, Ordering::SeqCst),
+            (Phase::PreRecord, BarKey::Discard) => CANCEL.store(true, Ordering::SeqCst),
+            (Phase::PreRecord, BarKey::Cursor) => {
+                let wf = self.workflow.clone();
+                AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.show_cursor = !r.show_cursor));
+                cx.notify();
+            }
+            (Phase::PreRecord, BarKey::Sound) if !self.gif => {
+                let wf = self.workflow.clone();
+                AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
+                    let on = !r.system_audio();
+                    r.record_system_audio = on;
+                    if on {
+                        r.sound_off = false;
+                    }
+                }));
+                cx.notify();
+            }
             (Phase::Countdown, BarKey::Discard) => CANCEL.store(true, Ordering::SeqCst),
             (Phase::Recording, BarKey::Pause) if self.can_pause => pause_with(Some(!self.paused), None, cx),
             (Phase::Recording, BarKey::Stop) => stop(false, cx),
@@ -1110,9 +1204,247 @@ impl Bar {
     }
 }
 
+impl Bar {
+    /// Pre-recording toolbar (ShareX-style) in Captare's own theme.
+    fn render_pre_record(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let r = settings_for(self.workflow.as_deref(), cx);
+        let cam_blocked = captare_capture::webcam::blocked();
+        let cam_on = r.webcam.show && !cam_blocked;
+        let sys_on = r.system_audio();
+        let mic_on = r.microphone();
+        let cursor_on = r.show_cursor;
+        let mark_on = AppState::config(cx).mouse_highlighter.while_recording;
+        let picked = frame_rate(&r, self.gif, self.shown);
+        let hover = t.surface_hover;
+        let wf = self.workflow.clone();
+        let region = self.shown;
+        let divider = || div().flex_none().w(px(1.0)).h(px(20.0)).bg(t.border);
+        let chev = |id: &'static str, tip: &'static str, kind: OptionKind| {
+            let wf = wf.clone();
+            div()
+                .id(id)
+                .flex_none()
+                .w(px(16.0))
+                .h(px(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(t.radius))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .tooltip(crate::ui::widgets::tooltip_text(tip))
+                .child(crate::ui::widgets::icon("chevron-down", t.text_muted, 12.0))
+                .on_click(move |ev: &gpui::ClickEvent, window, cx| {
+                    let p = window.bounds().origin + ev.position();
+                    let wf = wf.clone();
+                    cx.defer(move |cx| open_option_menu(kind, (f32::from(p.x) as i32, f32::from(p.y) as i32), wf, region, cx));
+                })
+        };
+        let toggle_pair = |id: &'static str, icon_name: &'static str, on: bool, enabled: bool, tip: &'static str| {
+            let color = if !enabled {
+                with_alpha(t.text_muted, 0.45)
+            } else if on {
+                t.accent
+            } else {
+                t.text_muted
+            };
+            div()
+                .id(id)
+                .flex_none()
+                .size(px(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(t.radius))
+                .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+                .when(on && enabled, |d| d.bg(with_alpha(t.accent, 0.14)))
+                .tooltip(crate::ui::widgets::tooltip_text(tip))
+                .child(crate::ui::widgets::icon(icon_name, color, 16.0))
+        };
+        let wf_cam = self.workflow.clone();
+        let wf_sys = self.workflow.clone();
+        let wf_mic = self.workflow.clone();
+        let wf_cur = self.workflow.clone();
+        let record_btn = div()
+            .id("pre-record-go")
+            .flex_none()
+            .h(px(28.0))
+            .px_2p5()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .rounded_full()
+            .bg(t.danger)
+            .text_color(gpui::rgb(0xffffff))
+            .text_xs()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.9))
+            .tooltip(crate::ui::widgets::tooltip_text(with_key(tr("Start Recording"), "Enter")))
+            .child(crate::ui::widgets::icon("record", gpui::rgb(0xffffff), 14.0))
+            .child(if self.gif { "GIF" } else { tr("Record") })
+            .on_click(|_, _, _| GO.store(true, Ordering::SeqCst));
+        let fps_btn = div()
+            .id("bar-fps")
+            .flex_none()
+            .h(px(28.0))
+            .px_1p5()
+            .flex()
+            .items_center()
+            .rounded(px(t.radius))
+            .text_xs()
+            .text_color(t.text_muted)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .tooltip(crate::ui::widgets::tooltip_text(with_key(tr("Frame Rate"), "F")))
+            .child(trf!("{n} fps", n = picked))
+            .on_click(cx.listener(move |b, ev: &gpui::ClickEvent, window, cx| {
+                let p = window.bounds().origin + ev.position();
+                b.open_frame_rates((f32::from(p.x), f32::from(p.y)), cx);
+            }));
+        self.root(t, cx)
+            .gap_1()
+            .px_2()
+            .child(div().flex_none().pr_0p5().child(crate::ui::widgets::icon("grip", with_alpha(t.text_muted, 0.7), 14.0)))
+            .child(record_btn)
+            .child(divider())
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(
+                        toggle_pair(
+                            "pre-cam",
+                            if cam_on { "video" } else { "video-off" },
+                            cam_on,
+                            !cam_blocked,
+                            if cam_blocked {
+                                tr("Webcam (Blocked in Settings)")
+                            } else if cam_on {
+                                tr("Turn Webcam Off")
+                            } else {
+                                tr("Turn Webcam On")
+                            },
+                        )
+                        .when(!cam_blocked, |d| {
+                            d.on_click(move |_, _, cx| {
+                                let wf = wf_cam.clone();
+                                AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.show = !r.webcam.show));
+                                refresh_preview_cam(wf_cam.as_deref(), region, cx);
+                                cx.refresh_windows();
+                            })
+                        }),
+                    )
+                    .when(!cam_blocked, |d| d.child(chev("pre-cam-menu", tr("Webcam Options"), OptionKind::Webcam))),
+            )
+            .when(!self.gif, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .child(
+                            toggle_pair(
+                                "pre-sys",
+                                if sys_on { "sound" } else { "sound-off" },
+                                sys_on,
+                                true,
+                                with_key(if sys_on { tr("Turn System Audio Off") } else { tr("Turn System Audio On") }, "M"),
+                            )
+                            .on_click(move |_, _, cx| {
+                                let wf = wf_sys.clone();
+                                AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
+                                    let on = !r.system_audio();
+                                    r.record_system_audio = on;
+                                    if on {
+                                        r.sound_off = false;
+                                    }
+                                }));
+                                cx.refresh_windows();
+                            }),
+                        )
+                        .child(chev("pre-sys-menu", tr("System Audio Options"), OptionKind::Speaker)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .child(
+                            toggle_pair(
+                                "pre-mic",
+                                if mic_on { "mic" } else { "mic-off" },
+                                mic_on,
+                                true,
+                                if mic_on { tr("Turn Microphone Off") } else { tr("Turn Microphone On") },
+                            )
+                            .on_click(move |_, _, cx| {
+                                let wf = wf_mic.clone();
+                                AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
+                                    let on = !r.microphone();
+                                    r.record_microphone = on;
+                                    if on {
+                                        r.sound_off = false;
+                                    }
+                                }));
+                                cx.refresh_windows();
+                            }),
+                        )
+                        .child(chev("pre-mic-menu", tr("Microphone Options"), OptionKind::Microphone)),
+                )
+            })
+            .child(divider())
+            .child(
+                toggle_pair(
+                    "pre-cursor",
+                    "cursor",
+                    cursor_on,
+                    true,
+                    with_key(if cursor_on { tr("Hide Cursor") } else { tr("Show Cursor") }, "C"),
+                )
+                .on_click(move |_, _, cx| {
+                    let wf = wf_cur.clone();
+                    AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.show_cursor = !r.show_cursor));
+                    cx.refresh_windows();
+                }),
+            )
+            .when(cfg!(windows), |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .child(
+                            toggle_pair(
+                                "pre-mark",
+                                "highlighter",
+                                mark_on,
+                                true,
+                                if mark_on { tr("Turn Mouse Highlighter Off") } else { tr("Turn Mouse Highlighter On") },
+                            )
+                            .on_click(|_, _, cx| {
+                                AppState::update_config(cx, |c| c.mouse_highlighter.while_recording = !c.mouse_highlighter.while_recording);
+                                cx.refresh_windows();
+                            }),
+                        )
+                        .child(chev("pre-mark-menu", tr("Mouse Highlighter Options"), OptionKind::Highlighter)),
+                )
+            })
+            .child(fps_btn)
+            .child(icon_button("settings", tr("Recording Settings"), t).on_click(|_, _, cx| {
+                AppState::get(cx).commands.from("the pre-recording bar").send(crate::command::Command::ShowTaskSettings { page: Some(crate::ui::task_settings::TaskPage::Recording) });
+            }))
+            .child(icon_button("close", with_key(tr("Cancel"), "Esc"), t).on_click(|_, _, _| CANCEL.store(true, Ordering::SeqCst)))
+    }
+}
+
 impl Render for Bar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
+        if self.phase == Phase::PreRecord {
+            return self.render_pre_record(&t, cx).into_any_element();
+        }
         if self.phase == Phase::Recording
             && let Ok(g) = self.slot.try_lock()
             && let Some(r) = g.as_ref()
@@ -1123,10 +1455,11 @@ impl Render for Bar {
         }
         let mmss = |s: u64| format!("{:02}:{:02}", s / 60, s % 60);
         if let Some(ask) = self.ask.filter(|_| self.phase == Phase::Recording) {
-            return self.root(&t, cx).child(crate::ui::widgets::icon("alert", t.warning, 16.0)).child(self.question(ask, &t, cx));
+            return self.root(&t, cx).child(crate::ui::widgets::icon("alert", t.warning, 16.0)).child(self.question(ask, &t, cx)).into_any_element();
         }
         let blink = (self.born.elapsed().as_millis() / 600).is_multiple_of(2);
         let (dot, label) = match self.phase {
+            Phase::PreRecord => return self.render_pre_record(&t, cx).into_any_element(),
             Phase::Countdown => {
                 let left = self.starts_at.saturating_duration_since(Instant::now());
                 let text = if left.is_zero() { tr("Starting…").to_string() } else { trf!("Starting in {n}", n = left.as_secs_f32().ceil() as u32) };
@@ -1144,7 +1477,7 @@ impl Render for Bar {
             }
         };
         let shown = self.root(&t, cx);
-        shown
+        let el = shown
             .child(div().flex_none().size(px(10.0)).rounded_full().bg(dot))
             .child(div().min_w_0().truncate().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(label))
             .child(div().flex_1())
@@ -1199,7 +1532,8 @@ impl Render for Bar {
                 .child(icon_button("stop", with_key(tr("Stop and Save"), "S"), &t).on_click(|_, _, cx| stop(false, cx)))
                 .child(icon_button("restart", with_key(tr("Restart"), "R"), &t).on_click(|_, _, cx| cx.defer(|cx| discard(Ask::Restart, cx))))
                 .child(icon_button("close", with_key(tr("Discard"), "Esc"), &t).on_click(|_, _, cx| cx.defer(|cx| discard(Ask::Discard, cx))))
-            })
+            });
+        el.into_any_element()
     }
 }
 
@@ -1252,10 +1586,21 @@ pub(crate) fn bar_spot(monitors: &[captare_core::Monitor], recorded: Rect, bar: 
 /// video wherever it is.
 #[allow(clippy::too_many_arguments)]
 fn open_bar(origin: &Origin, recorded: Option<Rect>, hidden: bool, slot: Slot, max: u32, starts_at: Instant, workflow: Option<String>, cx: &mut App) -> Option<WindowHandle<Bar>> {
+    open_bar_phase(origin, recorded, hidden, slot, max, starts_at, workflow, Phase::Countdown, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_bar_phase(origin: &Origin, recorded: Option<Rect>, hidden: bool, slot: Slot, max: u32, starts_at: Instant, workflow: Option<String>, phase: Phase, cx: &mut App) -> Option<WindowHandle<Bar>> {
     // Videos have the sound button too.
     // And the frame rate.
     let (region, gif, audio) = (origin.area.region, origin.gif, origin.target == Target::Audio);
-    let w = if gif || audio { 356.0 } else { 396.0 };
+    let w = if phase == Phase::PreRecord {
+        if gif { 368.0 } else if cfg!(windows) { 520.0 } else { 468.0 }
+    } else if gif || audio {
+        356.0
+    } else {
+        396.0
+    };
     let h = 44.0;
     // Place it at the top centre of the primary display, or just above the region (on
     // the region's monitor: layer surfaces are positioned relative to their output).
@@ -1368,7 +1713,7 @@ fn open_bar(origin: &Origin, recorded: Option<Rect>, hidden: bool, slot: Slot, m
                 }
             })
             .detach();
-            Bar { phase: Phase::Countdown, workflow, starts_at, slot, gif, audio, ask: None, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, shown: region, fps: None, born: Instant::now(), focus: cx.focus_handle() }
+            Bar { phase, workflow, starts_at, slot, gif, audio, ask: None, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, shown: region, fps: None, born: Instant::now(), focus: cx.focus_handle() }
         })
     }) {
         Ok(h) => {
@@ -1390,12 +1735,13 @@ fn open_bar(origin: &Origin, recorded: Option<Rect>, hidden: bool, slot: Slot, m
     }
 }
 
-/// The frame around what is recorded: gold during the countdown and while paused,
-/// red while recording. Click-through and left out of the video.
+/// The frame around what is recorded: dashed gold during pre-recording, gold during the
+/// countdown and while paused, red while recording. Click-through and left out of the video.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 struct Border {
     waiting: bool,
     paused: bool,
+    pre: bool,
     /// The sides it has: left, top, right, bottom.
     sides: [bool; 4],
 }
@@ -1408,8 +1754,37 @@ impl Render for Border {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx);
         let c = if self.waiting || self.paused { t.warning } else { t.danger };
+        if self.pre {
+            let gap_c = with_alpha(t.bg, 0.78);
+            let horiz = |on: bool| {
+                let mut row = div().h(px(BORDER)).w_full().flex().overflow_hidden();
+                if on {
+                    for i in 0..240 {
+                        row = row.child(div().flex_none().w(px(10.0)).h_full().bg(if i % 2 == 0 { c } else { gap_c }));
+                    }
+                }
+                row
+            };
+            let vert = |on: bool| {
+                let mut col = div().w(px(BORDER)).h_full().flex().flex_col().overflow_hidden();
+                if on {
+                    for i in 0..160 {
+                        col = col.child(div().flex_none().h(px(10.0)).w_full().bg(if i % 2 == 0 { c } else { gap_c }));
+                    }
+                }
+                col
+            };
+            return div()
+                .size_full()
+                .relative()
+                .child(div().absolute().top_0().left_0().right_0().child(horiz(self.sides[1])))
+                .child(div().absolute().bottom_0().left_0().right_0().child(horiz(self.sides[3])))
+                .child(div().absolute().top_0().bottom_0().left_0().child(vert(self.sides[0])))
+                .child(div().absolute().top_0().bottom_0().right_0().child(vert(self.sides[2])))
+                .into_any_element();
+        }
         let [l, t, r, b] = self.sides.map(|on| px(if on { BORDER } else { 0.0 }));
-        div().size_full().border_l(l).border_t(t).border_r(r).border_b(b).border_color(c)
+        div().size_full().border_l(l).border_t(t).border_r(r).border_b(b).border_color(c).into_any_element()
     }
 }
 
@@ -1420,6 +1795,11 @@ impl Render for Border {
 /// video (`hidden` is false) only what is outside the recorded area is drawn.
 #[cfg(target_os = "linux")]
 fn open_borders(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
+    open_borders_phase(region, recorded, window, hidden, false, cx)
+}
+
+#[cfg(target_os = "linux")]
+fn open_borders_phase(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, pre: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
     // Only these surfaces let the mouse through to the programs under them.
     if window || !captare_capture::has_layer_shell() {
         return Vec::new();
@@ -1430,7 +1810,7 @@ fn open_borders(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidd
         .iter()
         .filter_map(|m| {
             let (part, sides) = outline(area, m.logical, hidden)?;
-            open_border(part, sides, m, cx)
+            open_border(part, sides, pre, m, cx)
         })
         .collect();
     log::debug!("recording outline on {} screen(s)", opened.len());
@@ -1454,7 +1834,7 @@ fn outline(area: Rect, monitor: Rect, hidden: bool) -> Option<(Rect, [bool; 4])>
 }
 
 #[cfg(target_os = "linux")]
-fn open_border(r: Rect, sides: [bool; 4], m: &captare_core::Monitor, cx: &mut App) -> Option<WindowHandle<Border>> {
+fn open_border(r: Rect, sides: [bool; 4], pre: bool, m: &captare_core::Monitor, cx: &mut App) -> Option<WindowHandle<Border>> {
     use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
     let f = |n: i32| px(n as f32);
     let opts = WindowOptions {
@@ -1481,7 +1861,7 @@ fn open_border(r: Rect, sides: [bool; 4], m: &captare_core::Monitor, cx: &mut Ap
         window_decorations: Some(gpui::WindowDecorations::Client),
         ..Default::default()
     };
-    match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false, sides })) {
+    match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false, pre, sides })) {
         Ok(h) => {
             // The mouse goes through to the programs under it.
             let _ = h.update(cx, |_, window, _| window.set_input_region(Some(&[])));
@@ -1495,19 +1875,24 @@ fn open_border(r: Rect, sides: [bool; 4], m: &captare_core::Monitor, cx: &mut Ap
 }
 
 #[cfg(not(target_os = "linux"))]
-fn open_borders(region: Option<Rect>, _recorded: Option<Rect>, window: bool, _hidden: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
+fn open_borders(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
+    open_borders_phase(region, recorded, window, hidden, false, cx)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_borders_phase(region: Option<Rect>, _recorded: Option<Rect>, window: bool, _hidden: bool, pre: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
     let areas = match region {
         Some(r) => vec![r],
         None if window => Vec::new(),
         None => crate::ui::window::known_layout().map(|l| l.monitors.iter().map(|m| m.logical).collect()).unwrap_or_default(),
     };
-    areas.into_iter().filter_map(|r| open_border(r, cx)).collect()
+    areas.into_iter().filter_map(|r| open_border(r, pre, cx)).collect()
 }
 
 /// Not on macOS, where the windows could not be made click-through and kept out of the
 /// recording.
 #[cfg(not(target_os = "linux"))]
-fn open_border(r: Rect, cx: &mut App) -> Option<WindowHandle<Border>> {
+fn open_border(r: Rect, pre: bool, cx: &mut App) -> Option<WindowHandle<Border>> {
     #[cfg(windows)]
     {
         let b = BORDER;
@@ -1539,7 +1924,7 @@ fn open_border(r: Rect, cx: &mut App) -> Option<WindowHandle<Border>> {
             window_decorations: Some(gpui::WindowDecorations::Client),
             ..Default::default()
         };
-        match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false, sides: [true; 4] })) {
+        match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false, pre, sides: [true; 4] })) {
             Ok(h) => {
                 if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
                     cx.spawn(async move |_| captare_capture::passive_frame(hwnd, r, BORDER)).detach();
@@ -1554,8 +1939,308 @@ fn open_border(r: Rect, cx: &mut App) -> Option<WindowHandle<Border>> {
     }
     #[cfg(not(windows))]
     {
-        let _ = (r, cx);
+        let _ = (r, pre, cx);
         None
+    }
+}
+
+/// Which dropdown menu is open from the pre-recording toolbar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OptionKind {
+    Webcam,
+    Speaker,
+    Microphone,
+    Highlighter,
+}
+
+struct OpenOption(Option<WindowHandle<OptionMenu>>);
+impl Global for OpenOption {}
+
+fn close_option_menu(cx: &mut App) {
+    if let Some(h) = cx.try_global::<OpenOption>().and_then(|o| o.0) {
+        cx.set_global(OpenOption(None));
+        let _ = h.update(cx, |_, w, _| w.remove_window());
+    }
+}
+
+enum DevicesState {
+    Loading,
+    Ready(Vec<(String, String)>),
+    Failed(String),
+}
+
+struct OptionMenu {
+    kind: OptionKind,
+    workflow: Option<String>,
+    region: Option<Rect>,
+    devices: DevicesState,
+    opened: Instant,
+    last_hover: Option<Instant>,
+    was_active: bool,
+    focus: gpui::FocusHandle,
+}
+
+fn open_option_menu(kind: OptionKind, (x, y): (i32, i32), workflow: Option<String>, region: Option<Rect>, cx: &mut App) {
+    let was_same = cx.try_global::<OpenOption>().and_then(|o| o.0).and_then(|h| h.read_with(cx, |m, _| m.kind).ok()) == Some(kind);
+    close_option_menu(cx);
+    if was_same {
+        return;
+    }
+    let width = 264.0;
+    let est_h: f32 = match kind {
+        OptionKind::Webcam => 320.0,
+        OptionKind::Speaker | OptionKind::Microphone => 260.0,
+        OptionKind::Highlighter => 160.0,
+    };
+    let displays = cx.displays();
+    let (fx, fy) = (x as f32, y as f32);
+    let display = displays
+        .iter()
+        .find(|d| {
+            let b = d.bounds();
+            let (l, t) = (f32::from(b.origin.x), f32::from(b.origin.y));
+            fx >= l && fy >= t && fx < l + f32::from(b.size.width) && fy < t + f32::from(b.size.height)
+        })
+        .cloned();
+    let (dl, dt, dr, db) = display
+        .as_ref()
+        .map(|d| {
+            let b = d.bounds();
+            let (l, t) = (f32::from(b.origin.x), f32::from(b.origin.y));
+            (l, t, l + f32::from(b.size.width), t + f32::from(b.size.height))
+        })
+        .unwrap_or((0.0, 0.0, 1920.0, 1080.0));
+    let left = if fx + width > dr { fx - width } else { fx }.clamp(dl, (dr - width).max(dl));
+    let h = est_h.min((db - dt - 16.0).max(160.0));
+    let top = if fy + h > db { fy - h } else { fy }.clamp(dt, (db - h).max(dt));
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(left), px(top)), size(px(width), px(h))))),
+        titlebar: None,
+        kind: WindowKind::PopUp,
+        is_resizable: false,
+        is_minimizable: false,
+        is_movable: false,
+        focus: true,
+        show: true,
+        display_id: display.map(|d| d.id()),
+        app_id: Some(format!("{}.RecordOptions", captare_core::APP_ID)),
+        ..Default::default()
+    };
+    let res = cx.open_window(opts, move |window, cx| {
+        cx.new(|cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            let devices = if kind == OptionKind::Highlighter {
+                DevicesState::Ready(Vec::new())
+            } else if kind == OptionKind::Webcam && captare_capture::webcam::blocked() {
+                DevicesState::Failed(tr("Webcam is blocked in Settings").into())
+            } else {
+                cx.spawn(async move |this, cx| {
+                    let loaded = cx
+                        .background_spawn(async move {
+                            match kind {
+                                OptionKind::Webcam => captare_capture::webcam::list().map(|v| v.into_iter().map(|c| (c.id, c.name)).collect::<Vec<_>>()),
+                                OptionKind::Speaker => record::sound_devices().map(|v| v.into_iter().filter(|d| d.source == SoundSource::System).map(|d| (d.id, d.name)).collect()),
+                                OptionKind::Microphone => record::sound_devices().map(|v| v.into_iter().filter(|d| d.source == SoundSource::Microphone).map(|d| (d.id, d.name)).collect()),
+                                OptionKind::Highlighter => Ok(Vec::new()),
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |m: &mut OptionMenu, cx| {
+                        m.devices = match loaded {
+                            Ok(v) => DevicesState::Ready(v),
+                            Err(e) => DevicesState::Failed(format!("{e:#}")),
+                        };
+                        cx.notify();
+                    });
+                })
+                .detach();
+                DevicesState::Loading
+            };
+            OptionMenu { kind, workflow, region, devices, opened: Instant::now(), last_hover: None, was_active: false, focus }
+        })
+    });
+    if let Ok(handle) = res {
+        #[cfg(windows)]
+        if !crate::debug_hooks::flash_visible_to_capture()
+            && let Some(hwnd) = handle.update(cx, |_, w, _| crate::ui::overlay::win32_handle(w)).ok().flatten()
+        {
+            captare_capture::exclude_from_capture(hwnd);
+        }
+        cx.set_global(OpenOption(Some(handle)));
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                let keep = handle.update(cx, |m, w, _| {
+                    if w.is_window_hovered() {
+                        m.last_hover = Some(Instant::now());
+                    }
+                    if w.is_window_active() {
+                        m.was_active = true;
+                        return true;
+                    } else if m.was_active {
+                        return false;
+                    }
+                    match m.last_hover {
+                        Some(t) => t.elapsed() < Duration::from_millis(1200),
+                        None => m.opened.elapsed() < Duration::from_secs(6),
+                    }
+                });
+                match keep {
+                    Ok(true) => {}
+                    _ => {
+                        let _ = handle.update(cx, |_, w, _| w.remove_window());
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+impl Render for OptionMenu {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use captare_core::config::{Corner, Device};
+        let t = Theme::get(cx).clone();
+        let hover = with_alpha(t.accent, 0.14);
+        let row = |id: String, label: String, checked: bool| {
+            div()
+                .id(gpui::ElementId::Name(id.into()))
+                .h(px(28.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2p5()
+                .rounded(px(t.radius))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(div().w(px(16.0)).flex_none().flex().items_center().justify_center().when(checked, |d| d.child(crate::ui::widgets::icon("check", t.accent, 14.0))))
+                .child(div().flex_1().min_w_0().truncate().text_sm().child(label))
+        };
+        let header = |label: &'static str| div().flex_none().px_2p5().pt_2().pb_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_muted).child(label.to_uppercase());
+        let sep = || div().flex_none().my_1().mx_2().h(px(1.0)).bg(t.border);
+        let mut list = div().id("rec-opt-list").flex().flex_col().p_1p5().gap_0p5();
+        let r = settings_for(self.workflow.as_deref(), cx);
+        let wf = self.workflow.clone();
+        let region = self.region;
+        match self.kind {
+            OptionKind::Webcam => {
+                list = list.child(header(tr("Webcam")));
+                match &self.devices {
+                    DevicesState::Loading => list = list.child(div().px_2p5().py_1().text_xs().text_color(t.text_muted).child(tr("Loading…"))),
+                    DevicesState::Failed(e) => list = list.child(div().px_2p5().py_1().text_xs().text_color(t.danger).child(e.clone())),
+                    DevicesState::Ready(devs) => {
+                        let wf0 = wf.clone();
+                        list = list.child(row("opt-cam-default".into(), tr("Default Camera").into(), r.webcam.device.id.is_empty()).on_click(move |_, _, cx| {
+                            let wf = wf0.clone();
+                            AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.device = Device::default()));
+                            refresh_preview_cam(wf0.as_deref(), region, cx);
+                            cx.refresh_windows();
+                        }));
+                        for (i, (id, name)) in devs.iter().enumerate() {
+                            let (id_c, name_c, wf_c) = (id.clone(), name.clone(), wf.clone());
+                            list = list.child(row(format!("opt-cam-{i}"), name.clone(), r.webcam.device.id == *id).on_click(move |_, _, cx| {
+                                let (wf, id, name) = (wf_c.clone(), id_c.clone(), name_c.clone());
+                                AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.device = Device { id, name }));
+                                refresh_preview_cam(wf_c.as_deref(), region, cx);
+                                cx.refresh_windows();
+                            }));
+                        }
+                    }
+                }
+                list = list.child(sep()).child(header(tr("Corner")));
+                for (corner, label) in [(Corner::TopLeft, tr("Top Left")), (Corner::TopRight, tr("Top Right")), (Corner::BottomLeft, tr("Bottom Left")), (Corner::BottomRight, tr("Bottom Right"))] {
+                    let wf_c = wf.clone();
+                    list = list.child(row(format!("opt-corner-{corner:?}"), label.into(), r.webcam.corner == corner).on_click(move |_, _, cx| {
+                        let wf = wf_c.clone();
+                        AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.corner = corner));
+                        refresh_preview_cam(wf_c.as_deref(), region, cx);
+                        cx.refresh_windows();
+                    }));
+                }
+                list = list.child(sep()).child(header(tr("Shape")));
+                for (round, label) in [(true, tr("Round")), (false, tr("Rectangle"))] {
+                    let wf_c = wf.clone();
+                    list = list.child(row(format!("opt-shape-{round}"), label.into(), r.webcam.round == round).on_click(move |_, _, cx| {
+                        let wf = wf_c.clone();
+                        AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.round = round));
+                        refresh_preview_cam(wf_c.as_deref(), region, cx);
+                        cx.refresh_windows();
+                    }));
+                }
+            }
+            OptionKind::Speaker | OptionKind::Microphone => {
+                let is_mic = self.kind == OptionKind::Microphone;
+                let (title, def_label, cur_id, cur_vol) = if is_mic {
+                    (tr("Microphone"), tr("Default Microphone"), r.microphone_device.id.clone(), r.microphone_volume)
+                } else {
+                    (tr("System Audio"), tr("Default Output"), r.speaker_device.id.clone(), r.system_volume)
+                };
+                list = list.child(header(title));
+                match &self.devices {
+                    DevicesState::Loading => list = list.child(div().px_2p5().py_1().text_xs().text_color(t.text_muted).child(tr("Loading…"))),
+                    DevicesState::Failed(e) => list = list.child(div().px_2p5().py_1().text_xs().text_color(t.danger).child(e.clone())),
+                    DevicesState::Ready(devs) => {
+                        let wf0 = wf.clone();
+                        list = list.child(row("opt-dev-default".into(), def_label.into(), cur_id.is_empty()).on_click(move |_, _, cx| {
+                            let wf = wf0.clone();
+                            AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
+                                if is_mic { r.microphone_device = Device::default(); } else { r.speaker_device = Device::default(); }
+                            }));
+                            cx.refresh_windows();
+                        }));
+                        for (i, (id, name)) in devs.iter().enumerate() {
+                            let (id_c, name_c, wf_c) = (id.clone(), name.clone(), wf.clone());
+                            list = list.child(row(format!("opt-dev-{i}"), name.clone(), cur_id == *id).on_click(move |_, _, cx| {
+                                let (wf, id, name) = (wf_c.clone(), id_c.clone(), name_c.clone());
+                                AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
+                                    let d = Device { id, name };
+                                    if is_mic { r.microphone_device = d; } else { r.speaker_device = d; }
+                                }));
+                                cx.refresh_windows();
+                            }));
+                        }
+                    }
+                }
+                list = list.child(sep()).child(header(tr("Volume")));
+                for vol in [50u32, 100, 150, 200] {
+                    let wf_c = wf.clone();
+                    list = list.child(row(format!("opt-vol-{vol}"), format!("{vol}%"), cur_vol == vol).on_click(move |_, _, cx| {
+                        let wf = wf_c.clone();
+                        AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
+                            if is_mic { r.microphone_volume = vol; } else { r.system_volume = vol; }
+                        }));
+                        cx.refresh_windows();
+                    }));
+                }
+            }
+            OptionKind::Highlighter => {
+                let m = AppState::config(cx).mouse_highlighter.clone();
+                list = list.child(header(tr("Mouse Highlighter")));
+                for (i, label) in [(0, tr("Left Click")), (1, tr("Right Click")), (2, tr("Middle Click"))] {
+                    list = list.child(row(format!("opt-mark-{i}"), label.into(), m.buttons[i]).on_click(move |_, _, cx| {
+                        AppState::update_config(cx, |c| c.mouse_highlighter.buttons[i] = !c.mouse_highlighter.buttons[i]);
+                        cx.refresh_windows();
+                    }));
+                }
+                list = list.child(row("opt-mark-spot".into(), tr("Cursor Spotlight").into(), m.spot).on_click(|_, _, cx| {
+                    AppState::update_config(cx, |c| c.mouse_highlighter.spot = !c.mouse_highlighter.spot);
+                    cx.refresh_windows();
+                }));
+            }
+        }
+        crate::ui::widgets::window_root(&t)
+            .track_focus(&self.focus)
+            .on_key_down(|ev: &gpui::KeyDownEvent, w, _| {
+                if !ev.is_held && ev.keystroke.key == "escape" {
+                    w.remove_window();
+                }
+            })
+            .border_1()
+            .border_color(t.border)
+            .child(crate::ui::scroll::scrolls("rec-opt-scroll", list))
     }
 }
 

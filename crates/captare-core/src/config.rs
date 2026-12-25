@@ -1054,6 +1054,8 @@ pub struct RecordingSettings {
     pub follow_window: bool,
     /// Discarding or restarting a recording from its bar or a shortcut asks first.
     pub confirm_discard: bool,
+    /// Show the pre-recording toolbar after selecting a region, before recording starts.
+    pub pre_record: bool,
     /// The webcam in a small window while recording (never while
     /// [`General::block_webcam`] is on).
     pub webcam: Webcam,
@@ -1124,6 +1126,7 @@ impl Default for RecordingSettings {
             microphone_volume: 100,
             follow_window: false,
             confirm_discard: true,
+            pre_record: true,
             webcam: Webcam::default(),
         }
     }
