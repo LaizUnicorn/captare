@@ -335,7 +335,11 @@ request:
 
 The tests and the Windows package reuse the dependencies and codecs compiled by the last run
 on `main`, so only what changed is compiled again. The packages of a release are always
-compiled from scratch.
+compiled from scratch. Outside a release the Windows package is also optimised less: it
+compiles much faster, but is a bit larger and slower than the released one.
+
+A run started by hand (`gh workflow run ci.yml --ref main`) is a release build: it makes every
+package exactly as a release ships it.
 
 [`fuzz.yml`](../.github/workflows/fuzz.yml) runs the [fuzz tests](../fuzz/README.md) every
 Monday.
@@ -350,16 +354,21 @@ the update window, and CI uses a version's section as its release notes.
 To publish a release, rename `## Unreleased` to `## VERSION - DATE` and set the version in
 `Cargo.toml`, `packaging/rpm/captare.spec`
 (with a changelog entry), `packaging/arch/PKGBUILD`, `packaging/arch/local/PKGBUILD`,
-and `packaging/windows/captare.iss`, then push a tag such
-as `v0.2.0`. When every check passes, CI publishes all packages, a `SHA256SUMS.txt` and
-two signatures of it on the Releases page: `SHA256SUMS.txt.sig` (Ed25519, from the
-`UPDATE_SIGNING_KEY` repository secret, a PEM private key) and `SHA256SUMS.txt.mldsa.sig`
-(ML-DSA-65, post-quantum, from the `UPDATE_SIGNING_KEY_MLDSA` secret, a hex seed, signed
-by `tools/release-sign`, which is never shipped). Their public halves,
-`packaging/update-signing.pub` and `packaging/update-signing-mldsa.pub`, are built into
-the updater, which installs nothing unless both signatures are valid. CI refuses to
-publish when a secret is missing or doesn't match its file. Keep backups of both private
-keys: without them, installed copies can only be updated by hand.
+and `packaging/windows/captare.iss`. Once that commit is on `main`, start a release build of it
+(see above); its packages can be tried before anyone else gets them. Then push a tag such as
+`v0.2.0` on the same commit. [`.github/workflows/release.yml`](../.github/workflows/release.yml)
+publishes the packages of that release build, and waits for it if it's still running. A tag on
+a commit without a release build that passed makes one first, which takes as long again.
+
+A release has all packages, a `SHA256SUMS.txt` and two signatures of it on the Releases
+page: `SHA256SUMS.txt.sig` (Ed25519, from the `UPDATE_SIGNING_KEY` repository secret, a PEM
+private key) and `SHA256SUMS.txt.mldsa.sig` (ML-DSA-65, post-quantum, from the
+`UPDATE_SIGNING_KEY_MLDSA` secret, a hex seed, signed by `tools/release-sign`, which is
+never shipped). Their public halves, `packaging/update-signing.pub` and
+`packaging/update-signing-mldsa.pub`, are built into the updater, which installs nothing
+unless both signatures are valid. CI refuses to publish when a secret is missing or doesn't
+match its file. Keep backups of both private keys: without them, installed copies can only
+be updated by hand.
 
 After a release is published, CI sends each package to [VirusTotal](https://www.virustotal.com),
 one at a time. Each package's result and report link are added to a "VirusTotal" table at the

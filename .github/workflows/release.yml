@@ -1,0 +1,267 @@
+name: Release
+
+# Pushing a tag `vX.Y.Z` publishes all packages on a GitHub Release. They come from the
+# commit's release build, a run of ci.yml started by hand, so what is published is what was
+# tested and could be tried. Without one, the packages are built here first.
+#
+# Actions are pinned to a commit, as in ci.yml.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Waits for a release build that is still running. One that failed doesn't count.
+  find:
+    name: Find the release build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=$GITHUB_SHA"
+          while :; do
+            # The run that passed, else "running", else nothing.
+            found=$(gh api "$runs" --jq '[.workflow_runs[] | select(.conclusion == "success").id, (select(.status != "completed") | "running")] | (map(numbers) + map(strings))[0] // empty')
+            if [ "$found" != running ]; then break; fi
+            sleep 60
+          done
+          if [ -n "$found" ]; then
+            echo "Publishing the packages of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$found" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "run=$found" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::$GITHUB_SHA has no release build that passed: building it now"
+          fi
+
+  build:
+    name: Build
+    needs: [find]
+    if: needs.find.outputs.run == ''
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Publish release
+    # always(): "build" is skipped when the commit has a release build already.
+    if: always() && needs.find.result == 'success' && (needs.find.outputs.run != '' || needs.build.result == 'success')
+    needs: [find, build]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: ${{ needs.find.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+          pattern: package-{arch,deb,rpm,source,appimage,flatpak,windows}
+          path: dist
+          merge-multiple: true
+      - name: The tag is the packages' version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          ls dist
+          test -f "dist/Captare-$version-setup.exe" && test -f "dist/Captare-$version-x64.msi"
+          # The source with the codec submodules, which the Arch and Fedora packages build from.
+          test -f "dist/captare-$version-src.tar.gz"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          path: src
+          sparse-checkout: |
+            CHANGELOG.md
+            packaging/update-signing.pub
+            packaging/update-signing-mldsa.pub
+            tools/release-sign
+          sparse-checkout-cone-mode: false
+      # The signed SHA256SUMS.txt lists every file of the release.
+      - name: Checksums
+        run: |
+          set -eu
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -la
+      # Captare's updater installs only releases whose SHA256SUMS.txt is signed with this
+      # key (Ed25519; the app has the public half, packaging/update-signing.pub). Without
+      # the secret nothing is published: an unsigned release would be refused anyway.
+      - name: Sign checksums
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -eu
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then echo "::error::the UPDATE_SIGNING_KEY secret is missing"; exit 1; fi
+          umask 077
+          key="$RUNNER_TEMP/update-signing.pem"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+          pub=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | od -An -tx1 -v | tr -d ' \n')
+          if [ "$pub" != "$(tr -d ' \n' < src/packaging/update-signing.pub)" ]; then echo "::error::UPDATE_SIGNING_KEY doesn't match packaging/update-signing.pub"; exit 1; fi
+          openssl pkeyutl -sign -rawin -inkey "$key" -in dist/SHA256SUMS.txt -out "$RUNNER_TEMP/sums.sig"
+          od -An -tx1 -v "$RUNNER_TEMP/sums.sig" | tr -d ' \n' > dist/SHA256SUMS.txt.sig
+          openssl pkeyutl -verify -rawin -pubin -inkey <(openssl pkey -in "$key" -pubout) -in dist/SHA256SUMS.txt -sigfile "$RUNNER_TEMP/sums.sig"
+      # The post-quantum half: ML-DSA-65 over the same file. The updater requires both
+      # signatures (packaging/update-signing-mldsa.pub). The runner's openssl has no ML-DSA,
+      # so tools/release-sign (aws-lc, never shipped) signs.
+      - name: Sign checksums (post-quantum)
+        env:
+          UPDATE_SIGNING_KEY_MLDSA: ${{ secrets.UPDATE_SIGNING_KEY_MLDSA }}
+        run: |
+          set -eu
+          if [ -z "$UPDATE_SIGNING_KEY_MLDSA" ]; then echo "::error::the UPDATE_SIGNING_KEY_MLDSA secret is missing"; exit 1; fi
+          cargo build --release --locked --manifest-path src/tools/release-sign/Cargo.toml --target-dir "$RUNNER_TEMP/release-sign"
+          sign="$RUNNER_TEMP/release-sign/release/release-sign"
+          umask 077
+          seed="$RUNNER_TEMP/update-signing-mldsa.seed"
+          trap 'rm -f "$seed"' EXIT
+          printf '%s\n' "$UPDATE_SIGNING_KEY_MLDSA" > "$seed"
+          if [ "$("$sign" public "$seed")" != "$(tr -d ' \r\n' < src/packaging/update-signing-mldsa.pub)" ]; then echo "::error::UPDATE_SIGNING_KEY_MLDSA doesn't match packaging/update-signing-mldsa.pub"; exit 1; fi
+          "$sign" sign "$seed" dist/SHA256SUMS.txt > dist/SHA256SUMS.txt.mldsa.sig
+          "$sign" verify src/packaging/update-signing-mldsa.pub dist/SHA256SUMS.txt dist/SHA256SUMS.txt.mldsa.sig
+      # The version's section of CHANGELOG.md (a test checks that there is one).
+      - name: Release notes
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '/^## /{on = ($2 == v); next} on' src/CHANGELOG.md > notes.md
+          if ! grep -q '^- ' notes.md; then echo "::error::CHANGELOG.md has nothing about $version"; exit 1; fi
+          printf '\n**Full changelog**: https://github.com/%s/blob/%s/CHANGELOG.md\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
+          cat notes.md
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
+        with:
+          files: dist/*
+          body_path: notes.md
+
+  # After a release is published: every package is scanned by VirusTotal, one at a time (the
+  # free API allows 4 requests a minute). Each scan is a deployment of the VirusTotal
+  # environment that links to its report, and a row of the "VirusTotal" table at the end of
+  # the release notes (the scans run one at a time, so each job edits the notes alone). Needs the
+  # VT_API_KEY repository secret; without it nothing is scanned. A file VirusTotal already
+  # knows (same SHA-256) isn't sent again. Detections don't fail the job: the report shows them.
+  virustotal-key:
+    name: VirusTotal key
+    if: always() && needs.release.result == 'success'
+    needs: [release]
+    runs-on: ubuntu-latest
+    outputs:
+      set: ${{ steps.key.outputs.set }}
+    steps:
+      - id: key
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          if [ -n "$VT_API_KEY" ]; then echo set=true >> "$GITHUB_OUTPUT"; else echo "::warning::no VT_API_KEY secret: the packages are not scanned by VirusTotal"; fi
+
+  virustotal:
+    name: VirusTotal (${{ matrix.package }})
+    if: always() && needs.virustotal-key.outputs.set == 'true'
+    needs: [virustotal-key]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - { package: Windows installer, file: "Captare-VERSION-setup.exe" }
+          - { package: Windows .msi, file: "Captare-VERSION-x64.msi" }
+          - { package: AppImage, file: "Captare-x86_64.AppImage" }
+          - { package: Flatpak, file: "Captare.flatpak" }
+          - { package: Debian / Ubuntu, file: "captare_VERSION-1_amd64.deb" }
+          - { package: Fedora, file: "captare-VERSION-1.*.x86_64.rpm" }
+          - { package: Arch, file: "captare-VERSION-1-x86_64.pkg.tar.zst" }
+    environment:
+      name: VirusTotal
+      url: ${{ steps.scan.outputs.url }}
+    steps:
+      - name: Download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ matrix.file }}
+        run: |
+          set -eu
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -D dist -p "${FILE//VERSION/${GITHUB_REF_NAME#v}}"
+          ls -la dist
+          test "$(ls dist | wc -l)" = 1
+      - name: Scan
+        id: scan
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          set -eu
+          file=$(ls dist/*); name=$(basename "$file")
+          sha=$(sha256sum "$file" | cut -d' ' -f1)
+          # One request to the API; waits a minute and tries again when over the limit.
+          vt() {
+            for try in 1 2 3 4 5; do
+              code=$(curl -sS -o "$RUNNER_TEMP/vt.json" -w '%{http_code}' -H "x-apikey: $VT_API_KEY" "$@") || code=000
+              case $code in 429|000|5??) sleep 60;; *) echo "$code"; return;; esac
+            done
+            echo "$code"
+          }
+          url="https://www.virustotal.com/gui/file/$sha/detection"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          if [ "$(vt "https://www.virustotal.com/api/v3/files/$sha")" = 200 ] && [ "$(jq -r '.data.attributes.last_analysis_date // empty' "$RUNNER_TEMP/vt.json")" != "" ]; then
+            echo "VirusTotal knows $name already"
+          else
+            # Files over 32 MB go to an upload address of their own.
+            upload=https://www.virustotal.com/api/v3/files
+            if [ "$(stat -c %s "$file")" -gt 33554432 ]; then
+              test "$(vt https://www.virustotal.com/api/v3/files/upload_url)" = 200
+              upload=$(jq -r .data "$RUNNER_TEMP/vt.json")
+            fi
+            code=$(vt -F "file=@$file" "$upload")
+            if [ "$code" != 200 ]; then echo "::error::VirusTotal didn't take $name (HTTP $code)"; cat "$RUNNER_TEMP/vt.json"; exit 1; fi
+            analysis=$(jq -r .data.id "$RUNNER_TEMP/vt.json")
+            # The scan takes a few minutes; asked every 30 s, at most 20 minutes.
+            for i in $(seq 1 40); do
+              sleep 30
+              if [ "$(vt "https://www.virustotal.com/api/v3/analyses/$analysis")" = 200 ] && [ "$(jq -r .data.attributes.status "$RUNNER_TEMP/vt.json")" = completed ]; then break; fi
+              if [ "$i" = 40 ]; then echo "::warning::the scan of $name hasn't finished yet; the report will show it: $url"; fi
+            done
+            vt "https://www.virustotal.com/api/v3/files/$sha" > /dev/null
+          fi
+          stats=$(jq -r '.data.attributes.last_analysis_stats // empty | "\(.malicious) malicious, \(.suspicious) suspicious, \(.undetected) undetected, \(.harmless) harmless"' "$RUNNER_TEMP/vt.json" 2>/dev/null || true)
+          flagged=$(jq -r '.data.attributes.last_analysis_stats // empty | "\(.malicious + .suspicious) of \(.malicious + .suspicious + .undetected + .harmless) engines flagged it"' "$RUNNER_TEMP/vt.json" 2>/dev/null || true)
+          echo "$name: ${stats:-scan still running} - $url"
+          printf '### %s\n\n%s\n\n[VirusTotal report](%s)\n' "$name" "${stats:-The scan is still running.}" "$url" >> "$GITHUB_STEP_SUMMARY"
+          echo "result=${flagged:-The scan is still running}" >> "$GITHUB_OUTPUT"
+      - name: Add to the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ matrix.package }}
+          RESULT: ${{ steps.scan.outputs.result }}
+          URL: ${{ steps.scan.outputs.url }}
+        run: |
+          set -eu
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json body -q .body > notes.md
+          if ! grep -q '^## VirusTotal$' notes.md; then
+            printf '\n\n## VirusTotal\n\nEvery package, scanned after the release was published.\n\n| Package | Result | Report |\n|---|---|---|\n' >> notes.md
+          fi
+          # A rerun replaces the package's row instead of adding a second one.
+          grep -vF "| $PACKAGE |" notes.md > notes.new || true
+          # The notes come back with or without line breaks at the end. End them with exactly
+          # one, so the new row joins the table, and drop blank lines found between two rows
+          # (a blank line splits a Markdown table; 0.1.27's notes had them).
+          awk '{ sub(/\r$/, ""); l[NR] = $0 }
+               END {
+                 n = NR; while (n > 0 && l[n] == "") n--
+                 for (i = 1; i <= n; i++)
+                   if (!(l[i] == "" && l[i - 1] ~ /^\|/ && l[i + 1] ~ /^\|/)) print l[i]
+               }' notes.new > notes.out
+          printf '| %s | %s | [VirusTotal](%s) |\n' "$PACKAGE" "$RESULT" "$URL" >> notes.out
+          gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --notes-file notes.out
