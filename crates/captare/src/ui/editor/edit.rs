@@ -690,7 +690,7 @@ impl Editor {
                         ImageOp::AutoCrop => ops::auto_crop(&flat, 8),
                         ImageOp::Border => fx(flat, &E::Border { width: 4, color: stroke }),
                         ImageOp::RoundedCorners => fx(flat, &E::RoundedCorners { radius: 16 }),
-                        ImageOp::Frame(style) => fx(flat, &E::WindowFrame { style, dark: false }),
+                        ImageOp::Frame(style) => fx(flat, &E::WindowFrame { style, dark: false, title: String::new(), corner_radius: 0, shadow_size: 0, padding: 0 }),
                         ImageOp::Shadow => fx(flat, &E::Shadow { radius: 18.0, offset_x: 0, offset_y: 8, color: R([0, 0, 0, 120]) }),
                         ImageOp::Showcase => match presets.iter().find(|p| p.name == "Showcase") {
                             Some(p) => captare_image::effects::apply(flat, &p.active()),

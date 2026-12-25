@@ -566,6 +566,42 @@ pub enum ImageEffect {
     WindowFrame {
         style: FrameStyle,
         dark: bool,
+        /// Optional centered window title (empty = none).
+        #[serde(default)]
+        title: String,
+        /// Corner radius in pixels (0 = automatic from image width).
+        #[serde(default)]
+        corner_radius: u32,
+        /// Outer drop shadow blur radius in pixels (0 = none).
+        #[serde(default)]
+        shadow_size: u32,
+        /// Transparent padding added around the framed window (0 = none).
+        #[serde(default)]
+        padding: u32,
+    },
+    /// Draw a straight line at fixed coordinates (non-destructive preset effect).
+    DrawLine {
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
+        width: u32,
+        color: Rgba,
+        #[serde(default)]
+        dash_style: DashStyle,
+    },
+    /// Draw a rectangle or ellipse at fixed coordinates (non-destructive preset effect).
+    DrawShape {
+        shape: DrawShapeKind,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        stroke_width: u32,
+        stroke_color: Rgba,
+        fill_color: Rgba,
+        #[serde(default)]
+        corner_radius: u32,
     },
     /// A shadow falling inward from the edges.
     InnerShadow {
@@ -597,6 +633,15 @@ pub enum FrameStyle {
     #[default]
     Mac,
     Windows,
+}
+
+/// Geometry primitive for [`ImageEffect::DrawShape`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DrawShapeKind {
+    #[default]
+    Rectangle,
+    Ellipse,
 }
 
 /// An effect of a preset, and whether it is used.

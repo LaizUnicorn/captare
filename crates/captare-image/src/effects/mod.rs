@@ -329,7 +329,11 @@ pub fn apply_one(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
             img
         }
         MotionBlur { distance, angle } => motion_blur(&img, *distance, finite(*angle, 0.0)),
-        WindowFrame { style, dark } => window_frame(img, *style, *dark),
+        WindowFrame { style, dark, title, corner_radius, shadow_size, padding } => window_frame(img, *style, *dark, title, *corner_radius, *shadow_size, *padding),
+        DrawLine { x1, y1, x2, y2, width, color, dash_style } => draw_line(img, *x1, *y1, *x2, *y2, *width, *color, *dash_style),
+        DrawShape { shape, x, y, width, height, stroke_width, stroke_color, fill_color, corner_radius } => {
+            draw_shape(img, *shape, *x, *y, *width, *height, *stroke_width, *stroke_color, *fill_color, *corner_radius)
+        }
         InnerShadow { size, color } => inner_shadow(img, (*size).min(5000) as f32, *color),
         EdgeFeather { size } => edge_feather(img, (*size).min(5000) as f32),
         GradientOverlay { from, to, angle } => gradient_overlay(img, *from, *to, finite(*angle, 0.0)),

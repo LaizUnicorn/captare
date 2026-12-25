@@ -18,11 +18,13 @@ fn step_strength(g: Group, s: &mut Style, d: f32, shift: bool) {
 impl Editor {
     pub(super) fn toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut tools = div().id("editor-tools").flex().flex_col().gap_0p5().p_1().bg(theme.bg_alt).border_r_1().border_color(theme.border);
-        for entry in Tool::ALL {
+        for entry in self.prefs.ordered_tools() {
             match entry {
                 None => tools = tools.child(div().flex_none().h(px(1.0)).mx_1().my_1().bg(theme.border)),
                 Some((t, ic, ..)) => {
-                    let t = *t;
+                    if self.prefs.hidden_tools.iter().any(|k| k == t.key()) {
+                        continue;
+                    }
                     tools = tools.child(selectable(bare_icon_button(ic, gpui::ElementId::Name(format!("tool-{}", t.key()).into()), theme), self.tool == t, theme).tooltip(text_tooltip(t.tip(&self.prefs.keys))).flex_none().on_click(cx.listener(move |e, _, _, cx| {
                         e.set_tool(t, cx);
                         cx.notify();
