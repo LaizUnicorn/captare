@@ -5240,16 +5240,12 @@
 "Frame Rate" = "Taxa de quadros"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound On" = "Ativar som"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio and Microphone)" = "Desativar som (áudio do sistema e microfone)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (Microphone)" = "Desativar som (microfone)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio)" = "Desativar som (áudio do sistema)"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "Retomar"

@@ -5225,16 +5225,12 @@
 "Frame Rate" = "Kare hızı"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound On" = "Sesi Aç"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio and Microphone)" = "Sesi Kapat (sistem sesi ve mikrofon)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (Microphone)" = "Sesi Kapat (mikrofon)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio)" = "Sesi Kapat (sistem sesi)"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "Devam et"

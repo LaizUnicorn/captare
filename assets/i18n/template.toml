@@ -785,7 +785,7 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/kwin_tools.rs
 "Screen" = "Screen"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/recording.rs
+# crates/captare/src/menu_model.rs
 "Record" = "Record"
 
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/sidebar.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/pixel/panels.rs
@@ -2025,7 +2025,7 @@
 # crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/editor/render.rs
 "{n} Selected" = { one = "{n} Selected", other = "{n} Selected" }
 
-# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/settings.rs, captare-core: image effect option (Image Effects)
+# crates/captare/src/ui/editor/panels.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect option (Image Effects)
 "Solid" = "Solid"
 
 # crates/captare/src/ui/editor/panels.rs, captare-core: image effect option (Image Effects)
@@ -5281,11 +5281,11 @@
 # crates/captare/src/ui/recording.rs
 "Restart" = "Restart"
 
-# crates/captare/src/ui/recording.rs
-"Start Recording" = "Start Recording"
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/tools_remote/mod.rs
+"Ready" = "Ready"
 
-# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Frame Rate" = "Frame Rate"
+# crates/captare/src/ui/recording.rs
+"Starting in {n}" = "Starting in {n}"
 
 # crates/captare/src/ui/recording.rs
 "Webcam (Blocked in Settings)" = "Webcam (Blocked in Settings)"
@@ -5330,25 +5330,16 @@
 "Mouse Highlighter Options" = "Mouse Highlighter Options"
 
 # crates/captare/src/ui/recording.rs
+"Frame Rate (the next recordings)" = "Frame Rate (the next recordings)"
+
+# crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Frame Rate" = "Frame Rate"
+
+# crates/captare/src/ui/recording.rs
 "Recording Settings" = "Recording Settings"
 
 # crates/captare/src/ui/recording.rs
-"Starting in {n}" = "Starting in {n}"
-
-# crates/captare/src/ui/recording.rs
-"Frame Rate (the next recordings)" = "Frame Rate (the next recordings)"
-
-# crates/captare/src/ui/recording.rs
-"Turn Sound On" = "Turn Sound On"
-
-# crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio and Microphone)" = "Turn Sound Off (System Audio and Microphone)"
-
-# crates/captare/src/ui/recording.rs
-"Turn Sound Off (Microphone)" = "Turn Sound Off (Microphone)"
-
-# crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio)" = "Turn Sound Off (System Audio)"
+"Start Recording" = "Start Recording"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "Resume"
@@ -5781,6 +5772,9 @@
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Time Limit" = "Time Limit"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Recording Border" = "Recording Border"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Save Recordings To" = "Save Recordings To"
@@ -6483,6 +6477,12 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "After selecting a region, show a toolbar to adjust camera, audio, cursor, and click highlights before recording starts" = "After selecting a region, show a toolbar to adjust camera, audio, cursor, and click highlights before recording starts"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"How the outline around the recorded area is drawn while recording" = "How the outline around the recorded area is drawn while recording"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Dotted" = "Dotted"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "A recorded window stays in the video when you move it. Takes a little more work than recording a fixed area" = "A recorded window stays in the video when you move it. Takes a little more work than recording a fixed area"
@@ -8382,9 +8382,6 @@
 
 # crates/captare/src/ui/tools_remote/browser.rs
 "Destination" = "Destination"
-
-# crates/captare/src/ui/tools_remote/mod.rs
-"Ready" = "Ready"
 
 # crates/captare/src/ui/uploader_prompt.rs
 "The custom uploader asks for a value." = "The custom uploader asks for a value."
