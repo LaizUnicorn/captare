@@ -3,6 +3,24 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.37 - 2026-12-25
+
+### Fixed
+
+- Pre-recording border (Windows) can now be moved by dragging its interior and resized from all 8
+  edges/corners before starting, saving any adjustment to `capture.last_region` and restoring
+  click-through immediately on Record
+- Clicking Record now keeps the same bar and border windows alive through Countdown and Recording,
+  resizing in place to the original action bar layout (`356 px` GIF/audio, `396 px` video) while
+  preserving its dragged position
+- Pre-recording uses the exact 1 px white capture marching-ants border, and countdown/paused/
+  recording use a bolded 3 px marching-ants version in the theme's warning/danger colors
+- Cross-window settings sync: the recording bar reads live sound state, the pre-recording loop
+  refreshes the webcam preview when Task Settings changes `recording.webcam`, and debounced text
+  edits refresh other open windows after saving
+- Uniform About page font: file paths and CLI commands now use the app's `theme.font_family`
+  (`Segoe UI` on Windows, system sans on Linux) with proper `\` backslashes
+
 ## 0.1.36 - 2026-12-25
 
 ### Added
