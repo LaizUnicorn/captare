@@ -169,7 +169,10 @@ impl PixelEditor {
             .child(op("op-rccw", "rotate-left", tr("Rotate 90° Counter Clockwise"), image::imageops::rotate270, cx))
             .child(op("op-x2", "zoom-in", tr("Scale ×2 (Nearest)"), |c| draw::scale(c, 2, 1), cx))
             .child(op("op-half", "zoom-out", tr("Scale ½ (Nearest)"), |c| draw::scale(c, 1, 2), cx))
-            .child(op("op-clear", "clear", tr("Clear Canvas"), |c| RgbaImage::new(c.width(), c.height()), cx))
+            .child(icon_button("clear", tr("Clear Canvas"), t).id("op-clear").on_click(cx.listener(|v, _, _, cx| {
+                v.clear_active_layer();
+                cx.notify();
+            })))
             .child(button("op-resize", tr("Canvas Size…"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| {
                 let (w, h) = v.size();
                 v.new_w = w;
@@ -244,8 +247,10 @@ impl PixelEditor {
         };
         let mut palette: Vec<Color> = PALETTE.iter().map(|&c| [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]).collect();
         palette.push([0, 0, 0, 0]);
-        let mut panel = side_panel(t, 260.0).child(
-            card(Some(tr("Color")), t)
+        let mut panel = side_panel(t, 260.0)
+            .children(self.layers_card(t, cx))
+            .child(
+                card(Some(tr("Color")), t)
                 .child(pair)
                 .child(div().pt_2().child(field))
                 .child(div().pt_2().child(opacity))
@@ -310,6 +315,155 @@ impl PixelEditor {
             .children(info.map(|i| div().text_xs().font_family(crate::theme::mono_font()).text_color(t.text_muted).child(i)))
             .children(sel.map(|s| muted(s, t)))
             .child(muted(tr("Right Button Uses the Secondary Color · Middle-Drag Pans · Ctrl+Scroll Zooms · [ ] Brush Size"), t))
+    }
+
+    fn layers_card(&self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let stack = self.layers.as_ref()?;
+        let active = stack.active_layer();
+        let can_delete = stack.layers.len() > 1;
+        let can_up = stack.active + 1 < stack.layers.len();
+        let can_down = stack.active > 0;
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(icon_button("plus", tr("New Layer"), t).id("ly-add").on_click(cx.listener(|v, _, _, cx| {
+                v.edit_layers(layers::LayerStack::add_blank);
+                cx.notify();
+            })))
+            .child(icon_button("copy", tr("Duplicate Layer"), t).id("ly-dup").on_click(cx.listener(|v, _, _, cx| {
+                v.edit_layers(layers::LayerStack::duplicate_active);
+                cx.notify();
+            })))
+            .when(can_delete, |d| {
+                d.child(icon_button("trash", tr("Delete Layer"), t).id("ly-del").on_click(cx.listener(|v, _, _, cx| {
+                    v.edit_layers(|s| {
+                        s.delete_active();
+                    });
+                    cx.notify();
+                })))
+            })
+            .when(can_up, |d| {
+                d.child(icon_button("chevron-up", tr("Move Layer Up"), t).id("ly-up").on_click(cx.listener(|v, _, _, cx| {
+                    v.edit_layers(|s| {
+                        s.move_up();
+                    });
+                    cx.notify();
+                })))
+            })
+            .when(can_down, |d| {
+                d.child(icon_button("chevron-down", tr("Move Layer Down"), t).id("ly-dn").on_click(cx.listener(|v, _, _, cx| {
+                    v.edit_layers(|s| {
+                        s.move_down();
+                    });
+                    cx.notify();
+                })))
+            })
+            .when(can_down, |d| {
+                d.child(button("ly-merge", tr("Merge"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| {
+                    v.edit_layers(|s| {
+                        s.merge_down();
+                    });
+                    cx.notify();
+                })))
+            })
+            .when(stack.layers.len() > 1, |d| {
+                d.child(button("ly-flat", tr("Flatten"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| {
+                    v.edit_layers(layers::LayerStack::flatten);
+                    cx.notify();
+                })))
+            });
+
+        let mut list = div().flex().flex_col().gap_1().pt_2();
+        for i in (0..stack.layers.len()).rev() {
+            let l = &stack.layers[i];
+            let is_active = i == stack.active;
+            let row_bg = if is_active { with_alpha(t.accent, 0.14) } else { t.surface };
+            let border = if is_active { t.accent } else { t.border };
+            list = list.child(
+                div()
+                    .id(ElementId::Name(format!("ly-row-{i}").into()))
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .px_1p5()
+                    .py_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(border)
+                    .bg(row_bg)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.commit_floating();
+                        if let Some(s) = v.layers.as_mut() {
+                            s.set_active(i);
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("ly-vis-{i}").into()))
+                            .size(px(18.0))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(if l.visible { t.accent } else { t.border })
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                cx.stop_propagation();
+                                v.edit_layers(|s| {
+                                    if let Some(layer) = s.layers.get_mut(i) {
+                                        layer.visible = !layer.visible;
+                                    }
+                                });
+                                cx.notify();
+                            }))
+                            .when(l.visible, |d| d.child(icon("check", t.accent, 12.0))),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().text_xs().child(l.name.clone()))
+                    .child(div().flex_none().text_xs().text_color(t.text_muted).child(format!("{}%", l.opacity))),
+            );
+        }
+
+        let mut blends = div().flex().flex_wrap().gap_1().pt_2();
+        for &mode in BlendMode::ALL {
+            let on = active.blend == mode;
+            blends = blends.child(
+                button(ElementId::Name(format!("ly-blend-{}", mode.label()).into()), tr(mode.label()), if on { ButtonKind::Primary } else { ButtonKind::Normal }, t).on_click(cx.listener(
+                    move |v, _, _, cx| {
+                        v.edit_layers(|s| s.active_layer_mut().blend = mode);
+                        cx.notify();
+                    },
+                )),
+            );
+        }
+
+        Some(
+            card(Some(tr("Layers")), t)
+                .child(controls)
+                .child(list)
+                .child(
+                    div().flex().items_center().justify_between().pt_2().child(div().text_xs().text_color(t.text_muted).child(tr("Opacity"))).child(stepper(
+                        "ly-op",
+                        format!("{}%", active.opacity),
+                        44.0,
+                        true,
+                        t,
+                        cx,
+                        |v: &mut PixelEditor, d, shift, cx| {
+                            let step = if shift { 25 } else { 5 };
+                            v.edit_layers(|s| {
+                                let cur = s.active_layer().opacity as i64;
+                                s.active_layer_mut().opacity = (cur + d * step).clamp(0, 100) as u8;
+                            });
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(blends),
+        )
     }
 
     fn size_steppers(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -429,7 +583,7 @@ impl PixelEditor {
                     })))
                     .child(button("rs-ok", tr("Resize"), ButtonKind::Primary, t).on_click(cx.listener(|v, _, _, cx| {
                         let (w, h, a) = (v.new_w, v.new_h, if v.resize_center { Anchor::Center } else { Anchor::TopLeft });
-                        v.transform(|c| draw::resize_canvas(c, w, h, a));
+                        v.transform_with(|c| draw::resize_canvas(c, w, h, a));
                         v.show_resize = false;
                         v.fit_pending = true;
                         cx.notify();
