@@ -173,7 +173,62 @@ fn to_physical(mons: &[Mon], r: Rect) -> Rect {
     if whole { p.intersect(&m.physical).unwrap_or(p) } else { p }
 }
 
+fn friendly_monitor_names() -> HashMap<String, String> {
+    use windows::Win32::Devices::Display::{
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    };
+    let mut names = HashMap::new();
+    // SAFETY: buffers use sizes returned by GetDisplayConfigBufferSizes; each header carries its struct size.
+    unsafe {
+        let (mut np, mut nm) = (0u32, 0u32);
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).is_err() {
+            return names;
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None).is_err() {
+            return names;
+        }
+        for p in &paths[..(np as usize).min(paths.len())] {
+            let mut src = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size: std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                    adapterId: p.sourceInfo.adapterId,
+                    id: p.sourceInfo.id,
+                },
+                ..Default::default()
+            };
+            if DisplayConfigGetDeviceInfo(&mut src.header) != 0 {
+                continue;
+            }
+            let mut tgt = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                    size: std::mem::size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+                    adapterId: p.targetInfo.adapterId,
+                    id: p.targetInfo.id,
+                },
+                ..Default::default()
+            };
+            if DisplayConfigGetDeviceInfo(&mut tgt.header) != 0 {
+                continue;
+            }
+            let gdi_len = src.viewGdiDeviceName.iter().position(|&c| c == 0).unwrap_or(src.viewGdiDeviceName.len());
+            let gdi = String::from_utf16_lossy(&src.viewGdiDeviceName[..gdi_len]);
+            let friendly_len = tgt.monitorFriendlyDeviceName.iter().position(|&c| c == 0).unwrap_or(tgt.monitorFriendlyDeviceName.len());
+            let friendly = String::from_utf16_lossy(&tgt.monitorFriendlyDeviceName[..friendly_len]).trim().to_string();
+            if !gdi.is_empty() && !friendly.is_empty() {
+                names.insert(gdi, friendly);
+            }
+        }
+    }
+    names
+}
+
 fn physical_monitors() -> Vec<Mon> {
+    let friendly_names = friendly_monitor_names();
     let mut handles: Vec<HMONITOR> = Vec::new();
     // SAFETY: callback only pushes into the Vec we pass by pointer.
     unsafe {
@@ -198,8 +253,9 @@ fn physical_monitors() -> Vec<Mon> {
             let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
             // SAFETY: szDevice is NUL-terminated within its array; mode is a sized DEVMODEW.
             let hz = if unsafe { EnumDisplaySettingsW(PCWSTR(info.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool() { mode.dmDisplayFrequency } else { 0 };
+            let description = friendly_names.get(&name).cloned().unwrap_or_else(|| name.trim_start_matches(r"\\.\").to_string());
             let monitor = Monitor {
-                description: name.trim_start_matches(r"\\.\").to_string(),
+                description,
                 name,
                 logical: monitor_logical(r, scale),
                 physical_width: r.w.max(0) as u32,

@@ -496,8 +496,20 @@ pub fn test_upload(test: Test, cx: &mut App) {
 struct DisplayWindow {
     layout: Option<captare_core::geometry::Layout>,
     text: String,
+    updated_at: String,
     copied: bool,
     focus: FocusHandle,
+}
+
+fn layout_matches(layout: &captare_core::geometry::Layout, displays: &[(i32, i32, i32, i32)]) -> bool {
+    if layout.monitors.len() != displays.len() {
+        return false;
+    }
+    let mut a: Vec<(i32, i32, i32, i32)> = layout.monitors.iter().map(|m| (m.logical.x, m.logical.y, m.logical.w, m.logical.h)).collect();
+    let mut b = displays.to_vec();
+    a.sort();
+    b.sort();
+    a == b
 }
 
 struct DisplayHandle(WindowHandle<DisplayWindow>);
@@ -518,7 +530,7 @@ pub fn open_displays(cx: &mut App) {
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
-            let mut w = DisplayWindow { layout: None, text: String::new(), copied: false, focus };
+            let mut w = DisplayWindow { layout: None, text: String::new(), updated_at: String::new(), copied: false, focus };
             w.refresh(cx);
             w
         })
@@ -535,6 +547,14 @@ impl DisplayWindow {
         let st = AppState::get(cx);
         let (cap, backend) = (st.capturer.clone(), st.config.capture.backend);
         let displays = crate::diagnostics::displays(cx);
+        let display_rects: Vec<(i32, i32, i32, i32)> = cx
+            .displays()
+            .iter()
+            .map(|d| {
+                let b = d.bounds();
+                (f32::from(b.origin.x).round() as i32, f32::from(b.origin.y).round() as i32, f32::from(b.size.width).round() as i32, f32::from(b.size.height).round() as i32)
+            })
+            .collect();
         cx.spawn(async move |this, cx| {
             // The capture backend answers; it may be busy with a capture.
             let found = cx
@@ -546,16 +566,27 @@ impl DisplayWindow {
             let (layout, body) = match found {
                 (Ok((name, l)), facts) => {
                     let m = crate::diagnostics::monitors(&l);
-                    (Some(l), format!("Capture backend: {name}\n{facts}\n{m}\n"))
+                    let verdict = if layout_matches(&l, &display_rects) {
+                        "Check: capture backend and window system agree."
+                    } else {
+                        "Check: MISMATCH — capture backend and window system disagree on monitor layout."
+                    };
+                    (Some(l), format!("Capture backend: {name}\n{facts}\n{m}\n{verdict}\n"))
                 }
                 (Err(e), facts) => {
                     log::error!("display diagnostics: {e:#}");
                     (None, format!("The monitors can't be read: {e:#}\n{facts}"))
                 }
             };
+            let stamp = chrono::Local::now().format("%H:%M:%S").to_string();
             let _ = this.update(cx, |w, cx| {
                 w.layout = layout;
-                w.text = format!("Captare {}\nSystem: {}\n{body}\nAs the window system sees them:\n{displays}", crate::updater::current(), crate::diagnostics::system());
+                w.updated_at = stamp.clone();
+                w.text = format!(
+                    "Captare {}\nSystem: {}\nUpdated: {stamp}\n{body}\nAs the window system sees them:\n{displays}",
+                    crate::updater::current(),
+                    crate::diagnostics::system()
+                );
                 log::debug!("display diagnostics:\n{}", w.text);
                 cx.notify();
             });
@@ -597,6 +628,10 @@ impl DisplayWindow {
                             .border_color(if m.primary { t.accent } else { t.border })
                             .bg(t.surface)
                             .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child((i + 1).to_string()))
+                            .child(div().text_xs().text_color(t.text).child(m.name.trim_start_matches(r"\\.\").to_string()))
+                            .when(!m.description.is_empty() && m.description != m.name.trim_start_matches(r"\\.\"), |d| {
+                                d.child(div().text_xs().text_color(t.text_muted).truncate().child(m.description.clone()))
+                            })
                             .child(div().text_xs().text_color(t.text_muted).child(format!("{}×{}", m.physical_width, m.physical_height)))
                             .child(div().text_xs().text_color(t.text_muted).child(format!("{:.0} %", m.scale * 100.0))),
                     ),
@@ -629,7 +664,15 @@ impl Render for DisplayWindow {
                     .p_3()
                     .border_t_1()
                     .border_color(t.border)
-                    .child(div().flex_1().text_xs().text_color(t.accent).children(self.copied.then(|| tr("Copied"))))
+                    .child(div().flex_1().text_xs().text_color(if self.copied { t.accent } else { t.text_muted }).children(
+                        if self.copied {
+                            Some(tr("Copied").to_string())
+                        } else if !self.updated_at.is_empty() {
+                            Some(trf!("Updated {time}", time = self.updated_at.clone()))
+                        } else {
+                            None
+                        }
+                    ))
                     .child(button("display-refresh", tr("Refresh"), ButtonKind::Normal, &t).on_click(cx.listener(|w, _, _, cx| w.refresh(cx))))
                     .child(button("display-save", tr("Save…"), ButtonKind::Normal, &t).on_click(cx.listener(|w, _, _, cx| {
                         let text = logs::hide(&w.text);
@@ -649,6 +692,25 @@ impl Render for DisplayWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_layout_matches_regardless_of_order() {
+        use captare_core::geometry::{Layout, Monitor, Rect};
+        let mon = |x, y, w, h| Monitor {
+            name: String::new(),
+            description: String::new(),
+            logical: Rect::new(x, y, w, h),
+            physical_width: w as u32,
+            physical_height: h as u32,
+            scale: 1.0,
+            refresh_mhz: 0,
+            primary: false,
+        };
+        let layout = Layout { monitors: vec![mon(0, 0, 1536, 864), mon(-1536, 0, 1536, 864)] };
+        assert!(layout_matches(&layout, &[(-1536, 0, 1536, 864), (0, 0, 1536, 864)]));
+        assert!(!layout_matches(&layout, &[(0, 0, 1920, 1080), (-1920, 0, 1920, 1080)]));
+        assert!(!layout_matches(&layout, &[(0, 0, 1536, 864)]));
+    }
 
     #[test]
     fn the_log_filters_by_level_and_words() {
