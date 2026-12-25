@@ -265,14 +265,25 @@ const ANT_DASH: f32 = 6.0;
 
 /// ShareX-style "marching ants" border: a dark line under white dashes that crawl
 /// clockwise around `r` as `phase` (in pixels) grows.
-pub(super) fn paint_marching_ants(window: &mut Window, r: Bounds<Pixels>, phase: f32, accent: Rgba) {
+pub(crate) fn paint_marching_ants(window: &mut Window, r: Bounds<Pixels>, phase: f32, accent: Rgba) {
+    paint_marching_ants_styled(window, r, phase, accent, with_alpha(gpui::rgb(0xffffff), 0.95), 1.0);
+}
+
+/// Same marching-ants pattern as [`paint_marching_ants`], with configurable dash color and
+/// stroke `thickness` (used for the bolded red recording frame).
+pub(crate) fn paint_marching_ants_styled(window: &mut Window, r: Bounds<Pixels>, phase: f32, accent: Rgba, dash: Rgba, thickness: f32) {
     let (x0, y0) = (f32::from(r.origin.x), f32::from(r.origin.y));
     let (w, h) = (f32::from(r.size.width), f32::from(r.size.height));
-    if w < 1.0 || h < 1.0 {
+    let th = thickness.max(1.0);
+    if w < th * 2.0 || h < th * 2.0 {
         return;
     }
-    window.paint_quad(crate::ui::widgets::outline(r, with_alpha(gpui::rgb(0x000000), 0.75), gpui::BorderStyle::Solid));
-    let dash = with_alpha(gpui::rgb(0xffffff), 0.95);
+    // Dark backing outline behind the dashes so they read on any background.
+    let backing = with_alpha(gpui::rgb(0x000000), 0.75);
+    window.paint_quad(fill(Bounds::new(point(px(x0), px(y0)), size(px(w), px(th))), backing));
+    window.paint_quad(fill(Bounds::new(point(px(x0), px(y0 + h - th)), size(px(w), px(th))), backing));
+    window.paint_quad(fill(Bounds::new(point(px(x0), px(y0)), size(px(th), px(h))), backing));
+    window.paint_quad(fill(Bounds::new(point(px(x0 + w - th), px(y0)), size(px(th), px(h))), backing));
     // Walk the perimeter (top → right → bottom → left) and emit dash segments.
     let perimeter = 2.0 * (w + h);
     let mut d = -(phase.rem_euclid(ANT_PERIOD));
@@ -281,10 +292,10 @@ pub(super) fn paint_marching_ants(window: &mut Window, r: Bounds<Pixels>, phase:
         if b > a {
             for (sa, sb, edge) in split_perimeter(a, b, w, h) {
                 let q = match edge {
-                    0 => Bounds::new(point(px(x0 + sa), px(y0)), size(px(sb - sa), px(1.0))),
-                    1 => Bounds::new(point(px(x0 + w - 1.0), px(y0 + sa)), size(px(1.0), px(sb - sa))),
-                    2 => Bounds::new(point(px(x0 + w - sb), px(y0 + h - 1.0)), size(px(sb - sa), px(1.0))),
-                    _ => Bounds::new(point(px(x0), px(y0 + h - sb)), size(px(1.0), px(sb - sa))),
+                    0 => Bounds::new(point(px(x0 + sa), px(y0)), size(px(sb - sa), px(th))),
+                    1 => Bounds::new(point(px(x0 + w - th), px(y0 + sa)), size(px(th), px(sb - sa))),
+                    2 => Bounds::new(point(px(x0 + w - sb), px(y0 + h - th)), size(px(sb - sa), px(th))),
+                    _ => Bounds::new(point(px(x0), px(y0 + h - sb)), size(px(th), px(sb - sa))),
                 };
                 window.paint_quad(fill(q, dash));
             }

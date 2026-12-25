@@ -37,7 +37,7 @@ use crate::ui::widgets::{color_swatch, icon, icon_button, tool_button};
 
 mod annotate;
 mod live;
-mod paint;
+pub(crate) mod paint;
 mod session;
 mod shapes;
 mod toolbar;

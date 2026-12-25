@@ -104,8 +104,7 @@ impl MainWindow {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_xs()
-                        .font_family(crate::theme::mono_font())
+                        .text_sm()
                         .text_color(t.text_muted)
                         .tooltip(text_tooltip(shown.clone()))
                         .child(shown),
@@ -137,7 +136,7 @@ impl MainWindow {
                     .flex_wrap()
                     .gap_x_4()
                     .py_0p5()
-                    .child(div().w(px(200.0)).flex_none().text_sm().font_family(crate::theme::mono_font()).child(cmd))
+                    .child(div().w(px(200.0)).flex_none().text_sm().child(cmd))
                     .child(div().text_sm().text_color(t.text_muted).child(what)),
             );
         }
