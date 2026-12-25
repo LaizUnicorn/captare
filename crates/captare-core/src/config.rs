@@ -1096,11 +1096,24 @@ pub struct RecordingSettings {
     pub follow_window: bool,
     /// Discarding or restarting a recording from its bar or a shortcut asks first.
     pub confirm_discard: bool,
-    /// Show the pre-recording toolbar after selecting a region, before recording starts.
+    /// Show the pre-recording controls after selecting a region, before recording starts.
     pub pre_record: bool,
+    /// How the outline around the recorded area is drawn while waiting/recording.
+    pub border_style: RecordingBorderStyle,
     /// The webcam in a small window while recording (never while
     /// [`General::block_webcam`] is on).
     pub webcam: Webcam,
+}
+
+/// How the recording outline is drawn around the captured area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingBorderStyle {
+    /// Bolded animated marching-ants line (matches the capture outline).
+    #[default]
+    Dotted,
+    /// Solid outline.
+    Solid,
 }
 
 /// A device chosen by the user: what the system knows it by, and its name to show while it
@@ -1175,6 +1188,7 @@ impl Default for RecordingSettings {
             follow_window: false,
             confirm_discard: true,
             pre_record: true,
+            border_style: RecordingBorderStyle::default(),
             webcam: Webcam::default(),
         }
     }

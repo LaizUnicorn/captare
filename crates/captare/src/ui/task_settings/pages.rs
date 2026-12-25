@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use captare_core::config::{CaptureResolution, Corner, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RegionClick, RegionSettings, ResolutionFilter, ScrollWith, SnapInside, SoundSettings, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
+use captare_core::config::{CaptureResolution, Corner, ImageFormat, MagnifierShape, NotificationStyle, OcrEngine, PngCompression, ProgressNotification, RecordingBorderStyle, RegionClick, RegionSettings, ResolutionFilter, ScrollWith, SnapInside, SoundSettings, ToastScreen, VideoCodec, VideoEncoder, VideoFormat};
 
 /// The choices of the Resolution rows.
 fn resolutions() -> [(CaptureResolution, &'static str); 5] {
@@ -1156,6 +1156,19 @@ impl TaskWindow {
                     tr("Pre-Recording Controls"),
                     Some(tr("After selecting a region, show a toolbar to adjust camera, audio, cursor, and click highlights before recording starts")),
                     self.toggle("rpre", r.pre_record, G, |c| c.recording.pre_record = !c.recording.pre_record, t),
+                    t,
+                ))
+                .child(row(
+                    tr("Recording Border"),
+                    Some(tr("How the outline around the recorded area is drawn while recording")),
+                    self.choose(
+                        "rbstyle",
+                        &[(RecordingBorderStyle::Dotted, tr("Dotted")), (RecordingBorderStyle::Solid, tr("Solid"))],
+                        &r.border_style,
+                        G,
+                        |c, v| c.recording.border_style = v,
+                        t,
+                    ),
                     t,
                 ))
                 .when(cfg!(windows), |d| {

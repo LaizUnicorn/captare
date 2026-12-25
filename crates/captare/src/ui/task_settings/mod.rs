@@ -179,6 +179,7 @@ impl TaskPage {
                 tr("Show Cursor"),
                 tr("Countdown"),
                 tr("Time Limit"),
+                tr("Recording Border"),
                 tr("Save Recordings To"),
                 tr("Resolution"),
                 tr("Enlarge With"),

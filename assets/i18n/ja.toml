@@ -5240,16 +5240,12 @@
 "Frame Rate" = "フレームレート"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound On" = "音声をオンにする"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio and Microphone)" = "音声をオフにする (システムオーディオとマイク)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (Microphone)" = "音声をオフにする (マイク)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio)" = "音声をオフにする (システムオーディオ)"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "再開"

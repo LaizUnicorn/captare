@@ -5240,16 +5240,12 @@
 "Frame Rate" = "帧率"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound On" = "打开声音"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio and Microphone)" = "关闭声音 (系统音频和麦克风)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (Microphone)" = "关闭声音 (麦克风)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio)" = "关闭声音 (系统音频)"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "继续"

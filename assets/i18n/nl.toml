@@ -5240,16 +5240,12 @@
 "Frame Rate" = "Framesnelheid"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound On" = "Geluid aanzetten"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio and Microphone)" = "Geluid uitzetten (systeemgeluid en microfoon)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (Microphone)" = "Geluid uitzetten (microfoon)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio)" = "Geluid uitzetten (systeemgeluid)"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "Hervatten"

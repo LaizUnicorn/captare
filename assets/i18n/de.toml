@@ -5239,16 +5239,12 @@
 "Frame Rate" = "Bildrate"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound On" = "Ton einschalten"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio and Microphone)" = "Ton ausschalten (Systemaudio und Mikrofon)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (Microphone)" = "Ton ausschalten (Mikrofon)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio)" = "Ton ausschalten (Systemaudio)"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "Fortsetzen"

@@ -10,7 +10,7 @@ impl OverlayView {
         let grip = div()
             .id("ann-grip")
             .w(px(16.0))
-            .h(px(30.0))
+            .h(px(32.0))
             .flex()
             .items_center()
             .justify_center()
@@ -38,7 +38,7 @@ impl OverlayView {
                 bar = bar.child(sep());
             }
             let sess = sess.clone();
-            bar = bar.child(tool_button(ic, tr(tip), st.tool == t, theme).size(px(30.0)).on_click(move |_, _, cx| {
+            bar = bar.child(tool_button(ic, tr(tip), st.tool == t, theme).on_click(move |_, _, cx| {
                 sess.update(cx, |s, cx| s.set_tool(t, cx));
             }));
         }
@@ -47,13 +47,13 @@ impl OverlayView {
         let s3 = sess.clone();
         bar = bar
             .child(sep())
-            .child(icon_button("undo", tr("Undo (Ctrl+Z)"), theme).size(px(30.0)).when(!st.can_undo, |e| e.opacity(0.4)).on_click(move |_, _, cx| {
+            .child(icon_button("undo", tr("Undo (Ctrl+Z)"), theme).when(!st.can_undo, |e| e.opacity(0.4)).on_click(move |_, _, cx| {
                 s1.update(cx, |s, cx| s.undo(cx));
             }))
-            .child(icon_button("redo", tr("Redo (Ctrl+Y)"), theme).size(px(30.0)).when(!st.can_redo, |e| e.opacity(0.4)).on_click(move |_, _, cx| {
+            .child(icon_button("redo", tr("Redo (Ctrl+Y)"), theme).when(!st.can_redo, |e| e.opacity(0.4)).on_click(move |_, _, cx| {
                 s2.update(cx, |s, cx| s.redo(cx));
             }))
-            .child(icon_button("trash", tr("Delete Selected (Del)"), theme).size(px(30.0)).when(!st.has_selected, |e| e.opacity(0.4)).on_click(move |_, _, cx| {
+            .child(icon_button("trash", tr("Delete Selected (Del)"), theme).when(!st.has_selected, |e| e.opacity(0.4)).on_click(move |_, _, cx| {
                 s3.update(cx, |s, cx| s.delete_selected(cx));
             }));
 

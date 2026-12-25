@@ -5240,16 +5240,12 @@
 "Frame Rate" = "Частота кадрів"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound On" = "Увімкнути звук"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio and Microphone)" = "Вимкнути звук (системний звук і мікрофон)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (Microphone)" = "Вимкнути звук (мікрофон)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio)" = "Вимкнути звук (системний звук)"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "Продовжити"

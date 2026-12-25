@@ -5240,16 +5240,12 @@
 "Frame Rate" = "Fotogramas por segundo"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound On" = "Activar sonido"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio and Microphone)" = "Desactivar sonido (audio del sistema y micrófono)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (Microphone)" = "Desactivar sonido (micrófono)"
 
 # crates/captare/src/ui/recording.rs
-"Turn Sound Off (System Audio)" = "Desactivar sonido (audio del sistema)"
 
 # crates/captare/src/ui/recording.rs
 "Resume" = "Reanudar"
