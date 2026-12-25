@@ -418,6 +418,8 @@ pub fn flush_edits(cx: &mut App) {
     let saved = AppState::get(cx).secrets.save();
     crate::app::report_save_secrets(&saved, cx);
     crate::app::sync_tray(cx);
+    // Keep other open windows synced with debounced text edits.
+    cx.defer(|cx| cx.refresh_windows());
 }
 
 /// Draw the main window again, if it is open.

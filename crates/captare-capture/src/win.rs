@@ -1169,6 +1169,27 @@ pub fn passive_frame(hwnd: isize, region: Rect, border: f32) {
     make_passive(hwnd, true);
 }
 
+/// Move and resize an existing recording frame window around logical `region`.
+pub fn set_frame_rect(hwnd: isize, region: Rect, border: f32) {
+    let hwnd = HWND(hwnd as *mut _);
+    raise_over(hwnd, Some(frame_around(&physical_monitors(), region, border)));
+}
+
+/// Toggle whether a recording frame window receives mouse events (`interactive = true` during
+/// pre-recording so the region can be moved/resized; `false` once recording starts).
+pub fn set_frame_interactive(hwnd: isize, interactive: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::SetWindowLongW;
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: modifies WS_EX_TRANSPARENT on a valid window handle owned by this process.
+    unsafe {
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let next = if interactive { ex & !WS_EX_TRANSPARENT.0 } else { ex | WS_EX_TRANSPARENT.0 };
+        if next != ex {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next as i32);
+        }
+    }
+}
+
 /// The physical rectangle of a frame around logical `region`, `border` pixels wide as a
 /// window on its monitor draws them. It stays on the monitors the region is on: past their edge
 /// it would be out of sight or on the next one. (One pixel short of the edge: the taskbar leaves

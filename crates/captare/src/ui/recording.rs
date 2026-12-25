@@ -318,7 +318,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         let known = again.is_some();
         let Area { region, window, mut chosen } = again.unwrap_or_default();
         let mut picked_interactively = false;
-        let (region, window) = match target {
+        let (mut region, window) = match target {
             _ if known => (region, window),
             Target::Region => {
                 let res = match select_region(workflow.as_deref(), cx).await {
@@ -392,7 +392,11 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         let audio = target == Target::Audio;
         let pre_enabled = cx.update(|cx| settings_for(workflow.as_deref(), cx).pre_record);
         // ShareX-style pre-recording phase: after picking a region interactively in the GUI,
-        // frame the area with a dashed outline and offer the toolbar before starting.
+        // frame the area with the capture marching-ants outline (movable and resizable) and
+        // reuse the same bar & border windows cleanly into Countdown and Recording.
+        let mut reused_bar: Option<WindowHandle<Bar>> = None;
+        let mut reused_borders: Vec<WindowHandle<Border>> = Vec::new();
+        let mut reused_cam: Option<gpui::AnyWindowHandle> = None;
         if picked_interactively && !audio && reply.is_none() && !known && pre_enabled {
             let slot = cx.update(|cx| AppState::get(cx).recorder.clone());
             #[cfg(target_os = "linux")]
@@ -400,6 +404,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
             #[cfg(not(target_os = "linux"))]
             let hidden = cfg!(windows);
             let pre_origin = Origin { gif, target, area: Area { region, window, chosen: chosen.clone() } };
+            let editable = region.map(|r| std::sync::Arc::new(std::sync::Mutex::new(r)));
             let (pre_bar, pre_borders) = cx.update(|cx| {
                 let preview_cam = {
                     let s = settings_for(workflow.as_deref(), cx).webcam;
@@ -408,26 +413,61 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                 set_preview_cam(preview_cam, cx);
                 (
                     open_bar_phase(&pre_origin, region, hidden, slot.clone(), 0, Instant::now(), workflow.clone(), Phase::PreRecord, cx),
-                    open_borders_phase(region, region, window, hidden, true, cx),
+                    open_borders_phase(region, region, window, hidden, true, editable.clone(), cx),
                 )
             });
             let mut go = false;
+            let mut last_webcam = cx.update(|cx| settings_for(workflow.as_deref(), cx).webcam);
             while !CANCEL.load(Ordering::SeqCst) {
                 if GO.load(Ordering::SeqCst) {
                     go = true;
                     break;
                 }
+                let cur_webcam = cx.update(|cx| settings_for(workflow.as_deref(), cx).webcam);
+                if cur_webcam != last_webcam {
+                    last_webcam = cur_webcam;
+                    let cur_region = editable.as_ref().map(|ed| *ed.lock().unwrap_or_else(|e| e.into_inner())).or(region);
+                    cx.update(|cx| refresh_preview_cam(workflow.as_deref(), cur_region, cx));
+                }
                 cx.background_executor().timer(Duration::from_millis(80)).await;
             }
-            cx.update(|cx| {
-                close_option_menu(cx);
-                let preview_cam = take_preview_cam(cx);
-                close_windows(pre_bar, pre_borders.clone(), preview_cam, cx);
-            });
+            cx.update(close_option_menu);
             if !go || CANCEL.load(Ordering::SeqCst) {
+                cx.update(|cx| {
+                    let preview_cam = take_preview_cam(cx);
+                    close_windows(pre_bar, pre_borders, preview_cam, cx);
+                });
                 log::info!("{t}recording cancelled in pre-recording phase");
                 return crate::command::reply(reply, Reply::cancelled());
             }
+            // Apply any move/resize the user made to the dotted frame before clicking Record.
+            if let Some(ed) = &editable {
+                let adjusted = *ed.lock().unwrap_or_else(|e| e.into_inner());
+                if Some(adjusted) != region {
+                    region = Some(adjusted);
+                    cx.update(|cx| AppState::update_config(cx, |c| c.capture.set_last_region(adjusted.as_array(), captare_capture::logical_unit())));
+                }
+            }
+            // Keep the exact same bar and border windows alive into Countdown/Recording!
+            // Turn the border click-through immediately and switch it to the bolded countdown/red style.
+            cx.update(|cx| {
+                reused_cam = take_preview_cam(cx);
+                for h in &pre_borders {
+                    let _ = h.update(cx, |b, _window, cx| {
+                        b.pre = false;
+                        b.waiting = true;
+                        b.editable = None;
+                        b.drag = None;
+                        #[cfg(windows)]
+                        if let Some(hwnd) = crate::ui::overlay::win32_handle(_window) {
+                            captare_capture::set_frame_interactive(hwnd, false);
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+            reused_bar = pre_bar;
+            reused_borders = pre_borders;
         }
         let task = cx.update(|cx| AppState::config(cx).task_for(workflow.as_deref()));
         // A window picked in the region selection is followed too.
@@ -495,7 +535,29 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         // The bar (with the countdown and Cancel) and the border show at once.
         let starts_at = Instant::now() + Duration::from_secs(countdown as u64);
         #[allow(unused_mut)]
-        let (mut bar, mut borders) = cx.update(|cx| (open_bar(&origin, recorded, hidden, slot.clone(), max, starts_at, workflow.clone(), cx), open_borders(region, recorded, window || audio, hidden, cx)));
+        let (mut bar, mut borders) = cx.update(|cx| {
+            let b = match reused_bar {
+                Some(h) => {
+                    let target_w = if gif || audio { 356.0 } else { 396.0 };
+                    let _ = h.update(cx, |bar, _, cx| {
+                        bar.phase = Phase::Countdown;
+                        bar.max = max;
+                        bar.starts_at = starts_at;
+                        bar.shown = region;
+                        bar.resize_to = Some(target_w);
+                        cx.notify();
+                    });
+                    Some(h)
+                }
+                None => open_bar(&origin, recorded, hidden, slot.clone(), max, starts_at, workflow.clone(), cx),
+            };
+            let brs = if !reused_borders.is_empty() {
+                reused_borders
+            } else {
+                open_borders(region, recorded, window || audio, hidden, cx)
+            };
+            (b, brs)
+        });
         // Before anything is recorded: a window that can't be left out after all is put where
         // it isn't in the video, or closed.
         #[cfg(target_os = "linux")]
@@ -514,9 +576,24 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                 });
             }
         }
-        // The webcam, in the video: over what is recorded.
+        // The webcam, in the video: over what is recorded (reuse the pre-record camera when open).
         let cam = if audio {
+            if let Some(c) = reused_cam {
+                cx.update(|cx| {
+                    let _ = c.update(cx, |_, w, _| w.remove_window());
+                });
+            }
             None
+        } else if let Some(c) = reused_cam {
+            let show = cx.update(|cx| settings_for(workflow.as_deref(), cx).webcam.show && !captare_capture::webcam::blocked());
+            if show {
+                Some(c)
+            } else {
+                cx.update(|cx| {
+                    let _ = c.update(cx, |_, w, _| w.remove_window());
+                });
+                None
+            }
         } else {
             cx.update(|cx| {
                 let place = region.or_else(|| origin.area.chosen.as_ref().filter(|_| window).map(|w| w.logical).filter(|r| !r.is_empty())).or_else(|| prepared_area.filter(|_| !window));
@@ -1050,6 +1127,8 @@ struct Bar {
     shown: Option<Rect>,
     /// The frame rate this recording has (set when it starts).
     fps: Option<u32>,
+    /// Target width to resize this single bar window to after switching phases in place.
+    resize_to: Option<f32>,
     /// For the blinking dot.
     born: Instant,
     /// The bar takes the keys once it is clicked (it never takes them by itself: the
@@ -1456,10 +1535,17 @@ impl Bar {
 }
 
 impl Render for Bar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(target_w) = self.resize_to.take() {
+            window.resize(size(px(target_w), px(44.0)));
+        }
         let t = Theme::get(cx).clone();
         if self.phase == Phase::PreRecord {
             return self.render_pre_record(&t, cx).into_any_element();
+        }
+        // Keep the live sound toggle synced with Task Settings / tray / workflow changes.
+        if self.sound.is_some() {
+            self.sound = Some(settings_for(self.workflow.as_deref(), cx).sound());
         }
         if self.phase == Phase::Recording
             && let Ok(g) = self.slot.try_lock()
@@ -1729,7 +1815,7 @@ fn open_bar_phase(origin: &Origin, recorded: Option<Rect>, hidden: bool, slot: S
                 }
             })
             .detach();
-            Bar { phase, workflow, starts_at, slot, gif, audio, ask: None, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, shown: region, fps: None, born: Instant::now(), focus: cx.focus_handle() }
+            Bar { phase, workflow, starts_at, slot, gif, audio, ask: None, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, shown: region, fps: None, resize_to: None, born: Instant::now(), focus: cx.focus_handle() }
         })
     }) {
         Ok(h) => {
@@ -1751,13 +1837,95 @@ fn open_bar_phase(origin: &Origin, recorded: Option<Rect>, hidden: bool, slot: S
     }
 }
 
-/// The frame around what is recorded: dashed gold during pre-recording, gold during the
-/// countdown and while paused, red while recording. Click-through and left out of the video.
+/// Edge or interior drag mode for the interactive pre-recording frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreEdge {
+    Move,
+    N,
+    S,
+    E,
+    W,
+    NW,
+    NE,
+    SW,
+    SE,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PreDrag {
+    edge: PreEdge,
+    start_cursor: (i32, i32),
+    orig: Rect,
+}
+
+const PRE_HIT: f32 = 10.0;
+const PRE_MIN: i32 = 32;
+
+fn pre_edge_at(p: gpui::Point<gpui::Pixels>, s: gpui::Size<gpui::Pixels>) -> PreEdge {
+    let (x, y, w, h) = (f32::from(p.x), f32::from(p.y), f32::from(s.width), f32::from(s.height));
+    let left = x <= PRE_HIT;
+    let right = x >= w - PRE_HIT;
+    let top = y <= PRE_HIT;
+    let bottom = y >= h - PRE_HIT;
+    match (left, right, top, bottom) {
+        (true, _, true, _) => PreEdge::NW,
+        (_, true, true, _) => PreEdge::NE,
+        (true, _, _, true) => PreEdge::SW,
+        (_, true, _, true) => PreEdge::SE,
+        (_, _, true, _) => PreEdge::N,
+        (_, _, _, true) => PreEdge::S,
+        (true, _, _, _) => PreEdge::W,
+        (_, true, _, _) => PreEdge::E,
+        _ => PreEdge::Move,
+    }
+}
+
+fn apply_pre_drag(orig: Rect, edge: PreEdge, dx: i32, dy: i32) -> Rect {
+    match edge {
+        PreEdge::Move => Rect::new(orig.x + dx, orig.y + dy, orig.w, orig.h),
+        _ => {
+            let (mut l, mut t, mut r, mut b) = (orig.x, orig.y, orig.right(), orig.bottom());
+            if matches!(edge, PreEdge::W | PreEdge::NW | PreEdge::SW) {
+                l = (l + dx).min(r - PRE_MIN);
+            }
+            if matches!(edge, PreEdge::E | PreEdge::NE | PreEdge::SE) {
+                r = (r + dx).max(l + PRE_MIN);
+            }
+            if matches!(edge, PreEdge::N | PreEdge::NW | PreEdge::NE) {
+                t = (t + dy).min(b - PRE_MIN);
+            }
+            if matches!(edge, PreEdge::S | PreEdge::SW | PreEdge::SE) {
+                b = (b + dy).max(t + PRE_MIN);
+            }
+            Rect::new(l, t, (r - l).max(PRE_MIN), (b - t).max(PRE_MIN))
+        }
+    }
+}
+
+fn pre_cursor(edge: PreEdge, dragging: bool) -> gpui::CursorStyle {
+    match edge {
+        PreEdge::N | PreEdge::S => gpui::CursorStyle::ResizeUpDown,
+        PreEdge::E | PreEdge::W => gpui::CursorStyle::ResizeLeftRight,
+        PreEdge::NW | PreEdge::SE => gpui::CursorStyle::ResizeUpLeftDownRight,
+        PreEdge::NE | PreEdge::SW => gpui::CursorStyle::ResizeUpRightDownLeft,
+        PreEdge::Move if dragging => gpui::CursorStyle::ClosedHand,
+        PreEdge::Move => gpui::CursorStyle::OpenHand,
+    }
+}
+
+/// The frame around what is recorded: exact capture marching-ants during pre-recording
+/// (movable and resizable before recording starts on Windows), bolded marching-ants while
+/// waiting/paused (amber) and recording (red).
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 struct Border {
     waiting: bool,
     paused: bool,
     pre: bool,
+    /// Shared editable region while `pre` is active on Windows.
+    editable: Option<std::sync::Arc<std::sync::Mutex<Rect>>>,
+    drag: Option<PreDrag>,
+    hover_edge: PreEdge,
+    born: Instant,
     /// The sides it has: left, top, right, bottom.
     sides: [bool; 4],
 }
@@ -1766,41 +1934,114 @@ struct Border {
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const BORDER: f32 = 3.0;
 
-impl Render for Border {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = Theme::get(cx);
-        let c = if self.waiting || self.paused { t.warning } else { t.danger };
-        if self.pre {
-            let gap_c = with_alpha(t.bg, 0.78);
-            let horiz = |on: bool| {
-                let mut row = div().h(px(BORDER)).w_full().flex().overflow_hidden();
-                if on {
-                    for i in 0..240 {
-                        row = row.child(div().flex_none().w(px(10.0)).h_full().bg(if i % 2 == 0 { c } else { gap_c }));
-                    }
-                }
-                row
-            };
-            let vert = |on: bool| {
-                let mut col = div().w(px(BORDER)).h_full().flex().flex_col().overflow_hidden();
-                if on {
-                    for i in 0..160 {
-                        col = col.child(div().flex_none().h(px(10.0)).w_full().bg(if i % 2 == 0 { c } else { gap_c }));
-                    }
-                }
-                col
-            };
-            return div()
-                .size_full()
-                .relative()
-                .child(div().absolute().top_0().left_0().right_0().child(horiz(self.sides[1])))
-                .child(div().absolute().bottom_0().left_0().right_0().child(horiz(self.sides[3])))
-                .child(div().absolute().top_0().bottom_0().left_0().child(vert(self.sides[0])))
-                .child(div().absolute().top_0().bottom_0().right_0().child(vert(self.sides[2])))
-                .into_any_element();
+fn spawn_ants_timer(cx: &mut Context<Border>) {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
         }
-        let [l, t, r, b] = self.sides.map(|on| px(if on { BORDER } else { 0.0 }));
-        div().size_full().border_l(l).border_t(t).border_r(r).border_b(b).border_color(c).into_any_element()
+    })
+    .detach();
+}
+
+impl Render for Border {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::get(cx).clone();
+        let cfg_accent = crate::theme::from_core(AppState::config(cx).region.border_color);
+        let phase = self.born.elapsed().as_secs_f32() * 28.0;
+        let (pre, waiting, paused, sides) = (self.pre, self.waiting, self.paused, self.sides);
+        let interactive = pre && self.editable.is_some();
+        let cursor = pre_cursor(self.drag.map_or(self.hover_edge, |d| d.edge), self.drag.is_some());
+        let painted = gpui::canvas(
+            |_, _, _| {},
+            move |b, _, win, _| {
+                // Keep a tiny non-zero alpha inside the pre-record box so Windows delivers
+                // move/resize drags without hiding the live desktop underneath.
+                if interactive {
+                    win.paint_quad(crate::ui::widgets::fill(b, with_alpha(gpui::rgb(0x000000), 0.01)));
+                }
+                if pre {
+                    // Exact same dotted marching-ants line as regular capture.
+                    crate::ui::overlay::paint::paint_marching_ants(win, b.dilate(px(-1.0)), phase, cfg_accent);
+                } else {
+                    let c = if waiting || paused { t.warning } else { t.danger };
+                    if sides == [true; 4] {
+                        // Bolded version of the exact same marching-ants line.
+                        crate::ui::overlay::paint::paint_marching_ants_styled(win, b, phase, c, c, BORDER);
+                    } else {
+                        let [l, top, r, bot] = sides.map(|on| px(if on { BORDER } else { 0.0 }));
+                        let outline_rect = b;
+                        if l > px(0.0) {
+                            win.paint_quad(crate::ui::widgets::fill(Bounds::new(outline_rect.origin, size(l, outline_rect.size.height)), c));
+                        }
+                        if r > px(0.0) {
+                            win.paint_quad(crate::ui::widgets::fill(Bounds::new(point(outline_rect.right() - r, outline_rect.top()), size(r, outline_rect.size.height)), c));
+                        }
+                        if top > px(0.0) {
+                            win.paint_quad(crate::ui::widgets::fill(Bounds::new(outline_rect.origin, size(outline_rect.size.width, top)), c));
+                        }
+                        if bot > px(0.0) {
+                            win.paint_quad(crate::ui::widgets::fill(Bounds::new(point(outline_rect.left(), outline_rect.bottom() - bot), size(outline_rect.size.width, bot)), c));
+                        }
+                    }
+                }
+            },
+        )
+        .size_full();
+        let mut root = div().id("rec-border").size_full().child(painted);
+        if interactive {
+            let bounds_size = window.bounds().size;
+            root = root
+                .cursor(cursor)
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |b, ev: &gpui::MouseDownEvent, window, cx| {
+                        let Some(ed) = &b.editable else { return };
+                        let edge = pre_edge_at(ev.position, window.bounds().size);
+                        let start_cursor = captare_capture::cursor_logical().unwrap_or((f32::from(window.bounds().origin.x + ev.position.x).round() as i32, f32::from(window.bounds().origin.y + ev.position.y).round() as i32));
+                        let orig = *ed.lock().unwrap_or_else(|e| e.into_inner());
+                        b.drag = Some(PreDrag { edge, start_cursor, orig });
+                        b.hover_edge = edge;
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |b, ev: &gpui::MouseMoveEvent, window, cx| {
+                    if let Some(drag) = b.drag {
+                        if ev.pressed_button != Some(gpui::MouseButton::Left) {
+                            b.drag = None;
+                            cx.notify();
+                            return;
+                        }
+                        let cur = captare_capture::cursor_logical().unwrap_or((f32::from(window.bounds().origin.x + ev.position.x).round() as i32, f32::from(window.bounds().origin.y + ev.position.y).round() as i32));
+                        let next = apply_pre_drag(drag.orig, drag.edge, cur.0 - drag.start_cursor.0, cur.1 - drag.start_cursor.1);
+                        if let Some(ed) = &b.editable {
+                            *ed.lock().unwrap_or_else(|e| e.into_inner()) = next;
+                        }
+                        #[cfg(windows)]
+                        if let Some(hwnd) = crate::ui::overlay::win32_handle(window) {
+                            captare_capture::set_frame_rect(hwnd, next, BORDER);
+                        }
+                        cx.notify();
+                    } else {
+                        let edge = pre_edge_at(ev.position, bounds_size);
+                        if edge != b.hover_edge {
+                            b.hover_edge = edge;
+                            cx.notify();
+                        }
+                    }
+                }))
+                .on_mouse_up(gpui::MouseButton::Left, cx.listener(|b, _: &gpui::MouseUpEvent, _, cx| {
+                    b.drag = None;
+                    cx.notify();
+                }))
+                .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|b, _: &gpui::MouseUpEvent, _, cx| {
+                    b.drag = None;
+                    cx.notify();
+                }));
+        }
+        root
     }
 }
 
@@ -1811,11 +2052,11 @@ impl Render for Border {
 /// video (`hidden` is false) only what is outside the recorded area is drawn.
 #[cfg(target_os = "linux")]
 fn open_borders(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
-    open_borders_phase(region, recorded, window, hidden, false, cx)
+    open_borders_phase(region, recorded, window, hidden, false, None, cx)
 }
 
 #[cfg(target_os = "linux")]
-fn open_borders_phase(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, pre: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
+fn open_borders_phase(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, pre: bool, _editable: Option<std::sync::Arc<std::sync::Mutex<Rect>>>, cx: &mut App) -> Vec<WindowHandle<Border>> {
     // Only these surfaces let the mouse through to the programs under them.
     if window || !captare_capture::has_layer_shell() {
         return Vec::new();
@@ -1877,7 +2118,12 @@ fn open_border(r: Rect, sides: [bool; 4], pre: bool, m: &captare_core::Monitor, 
         window_decorations: Some(gpui::WindowDecorations::Client),
         ..Default::default()
     };
-    match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false, pre, sides })) {
+    match cx.open_window(opts, |_, cx| {
+        cx.new(|cx| {
+            spawn_ants_timer(cx);
+            Border { waiting: true, paused: false, pre, editable: None, drag: None, hover_edge: PreEdge::Move, born: Instant::now(), sides }
+        })
+    }) {
         Ok(h) => {
             // The mouse goes through to the programs under it.
             let _ = h.update(cx, |_, window, _| window.set_input_region(Some(&[])));
@@ -1892,23 +2138,24 @@ fn open_border(r: Rect, sides: [bool; 4], pre: bool, m: &captare_core::Monitor, 
 
 #[cfg(not(target_os = "linux"))]
 fn open_borders(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
-    open_borders_phase(region, recorded, window, hidden, false, cx)
+    open_borders_phase(region, recorded, window, hidden, false, None, cx)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn open_borders_phase(region: Option<Rect>, _recorded: Option<Rect>, window: bool, _hidden: bool, pre: bool, cx: &mut App) -> Vec<WindowHandle<Border>> {
+fn open_borders_phase(region: Option<Rect>, _recorded: Option<Rect>, window: bool, _hidden: bool, pre: bool, editable: Option<std::sync::Arc<std::sync::Mutex<Rect>>>, cx: &mut App) -> Vec<WindowHandle<Border>> {
     let areas = match region {
         Some(r) => vec![r],
         None if window => Vec::new(),
         None => crate::ui::window::known_layout().map(|l| l.monitors.iter().map(|m| m.logical).collect()).unwrap_or_default(),
     };
-    areas.into_iter().filter_map(|r| open_border(r, pre, cx)).collect()
+    let interactive = pre && region.is_some();
+    areas.into_iter().filter_map(|r| open_border(r, pre, if interactive { editable.clone() } else { None }, cx)).collect()
 }
 
 /// Not on macOS, where the windows could not be made click-through and kept out of the
 /// recording.
 #[cfg(not(target_os = "linux"))]
-fn open_border(r: Rect, pre: bool, cx: &mut App) -> Option<WindowHandle<Border>> {
+fn open_border(r: Rect, pre: bool, editable: Option<std::sync::Arc<std::sync::Mutex<Rect>>>, cx: &mut App) -> Option<WindowHandle<Border>> {
     #[cfg(windows)]
     {
         let b = BORDER;
@@ -1940,10 +2187,22 @@ fn open_border(r: Rect, pre: bool, cx: &mut App) -> Option<WindowHandle<Border>>
             window_decorations: Some(gpui::WindowDecorations::Client),
             ..Default::default()
         };
-        match cx.open_window(opts, |_, cx| cx.new(|_| Border { waiting: true, paused: false, pre, sides: [true; 4] })) {
+        let is_editable = editable.is_some();
+        match cx.open_window(opts, move |_, cx| {
+            cx.new(|cx| {
+                spawn_ants_timer(cx);
+                Border { waiting: true, paused: false, pre, editable, drag: None, hover_edge: PreEdge::Move, born: Instant::now(), sides: [true; 4] }
+            })
+        }) {
             Ok(h) => {
                 if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
-                    cx.spawn(async move |_| captare_capture::passive_frame(hwnd, r, BORDER)).detach();
+                    cx.spawn(async move |_| {
+                        captare_capture::passive_frame(hwnd, r, BORDER);
+                        if is_editable {
+                            captare_capture::set_frame_interactive(hwnd, true);
+                        }
+                    })
+                    .detach();
                 }
                 Some(h)
             }
@@ -2381,6 +2640,17 @@ mod tests {
         assert_eq!(outline(left, left, true), Some((left, all)));
         assert_eq!(outline(left, left, false), None);
         assert_eq!(outline(left, right, true), None);
+    }
+
+    #[test]
+    fn pre_record_drag_moves_and_resizes_with_min_size() {
+        let orig = Rect::new(100, 100, 200, 150);
+        assert_eq!(apply_pre_drag(orig, PreEdge::Move, 25, -10), Rect::new(125, 90, 200, 150));
+        assert_eq!(apply_pre_drag(orig, PreEdge::SE, 50, 30), Rect::new(100, 100, 250, 180));
+        assert_eq!(apply_pre_drag(orig, PreEdge::NW, -20, -15), Rect::new(80, 85, 220, 165));
+        let shrunk = apply_pre_drag(orig, PreEdge::NW, 500, 500);
+        assert_eq!(shrunk.w, PRE_MIN);
+        assert_eq!(shrunk.h, PRE_MIN);
     }
 
     #[test]
