@@ -3,6 +3,25 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.40 - 2026-12-25
+
+### Added
+
+- Animated image thumbnails (`GIF`, `WebP`, `APNG`, animated `PNG`, `AVIF`, `JXL`) now play on
+  mouse hover across Home and History views
+- Video thumbnails now show a proportional play-button watermark across Home, History, and
+  Archive views
+
+### Improved
+
+- Display Diagnostics monitor boxes are now clickable to select a monitor and focus its details
+  below (clicking again shows all monitors; Copy and Save still export the full report)
+
+### Fixed
+
+- In-app Windows `.msi` updates now run silently (`/qn /norestart LAUNCHAFTER=1`) to avoid
+  Microsoft's glitched `/passive` dialog text overlap while still relaunching Captare cleanly
+
 ## 0.1.39 - 2026-12-25
 
 ### Fixed
