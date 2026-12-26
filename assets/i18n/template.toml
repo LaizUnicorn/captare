@@ -1217,7 +1217,7 @@
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/archive.rs
 "Choose Your Private Key File" = "Choose Your Private Key File"
 
-# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/history.rs
+# crates/captare/src/ui/archive_window.rs
 "View" = "View"
 
 # crates/captare/src/ui/archive_window.rs
@@ -3261,9 +3261,6 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Location" = "Location"
-
-# crates/captare/src/ui/main_window/history.rs
-"Favorites" = "Favorites"
 
 # crates/captare/src/ui/main_window/history.rs
 "Search file names, links, text and tags" = "Search file names, links, text and tags"

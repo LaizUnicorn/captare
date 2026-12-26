@@ -3143,7 +3143,6 @@
 "Location" = "位置"
 
 # crates/captare/src/ui/main_window/history.rs
-"Favorites" = "收藏"
 
 # crates/captare/src/ui/main_window/history.rs
 "Search file names, links, text and tags" = "搜索文件名、链接、文本和标签"

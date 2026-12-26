@@ -3128,7 +3128,6 @@
 "Location" = "위치"
 
 # crates/captare/src/ui/main_window/history.rs
-"Favorites" = "즐겨찾기"
 
 # crates/captare/src/ui/main_window/history.rs
 "Search file names, links, text and tags" = "파일 이름, 링크, 텍스트, 태그 검색"

@@ -3143,7 +3143,6 @@
 "Location" = "Posizione"
 
 # crates/captare/src/ui/main_window/history.rs
-"Favorites" = "Preferiti"
 
 # crates/captare/src/ui/main_window/history.rs
 "Search file names, links, text and tags" = "Cerca nomi file, link, testo e tag"
