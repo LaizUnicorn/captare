@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.41
+Version:        0.1.42
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -91,6 +91,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sat Dec 26 2026 Captare contributors - 0.1.42-1
+- Council audit fixes across security, data integrity, backup/archive reliability, IPC hardening, and History UI
+
 * Sat Dec 26 2026 Captare contributors - 0.1.41-1
 - Load archived and backed-up files inline in History, index backups and unindexed folders, and add 60 Days and Custom Debug Log retention options
 

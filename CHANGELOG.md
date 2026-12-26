@@ -3,6 +3,41 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.42 - 2026-12-26
+
+### Fixed
+
+- Excluded `secrets.toml` and `secrets.toml.unreadable*` copies from unencrypted backups on
+  Linux, masked stored secret inputs in Settings with a Show/Hide toggle, and cleared Archive
+  viewer password input on Escape
+- Enforced an allowlist when opening files extracted from archives or backups (blocking
+  executables, scripts, installers, `.svg`, and `.svgz`) across History, Home lightbox, and
+  Archive Viewer (before extraction as well as after)
+- Tightened URL download checks: normalized IPv6-mapped IPv4, failed closed on DNS errors,
+  handled IPv6 literals directly, decoded NAT64 `64:ff9b::/96` embedded IPv4 (preserving DNS64
+  public sites while blocking private targets), blocked `0.0.0.0/8`, CGNAT `100.64.0.0/10`,
+  multicast, broadcast, and `240.0.0.0/4` (and `198.18.0.0/15` for literal IPs only, preserving
+  fake-IP TUN proxies), while keeping plain-HTTP LAN exceptions narrow
+- Hardened IPC against stalled connections and stale tokens (`MAX_CONNS = 16` with `busy` reply,
+  rejecting stale tokens when no instance holds the lock, and blocking lock handoff via
+  `F_SETLKW` / `File::lock()` after `--replace`)
+- Prevented stored archive and backup copies from being overwritten or recorded as live paths on
+  Edit, Pin → Annotate, Open, or Upload Again (with durable `unsent` retries for failed uploads
+  and atomic scratch copies that clear read-only safely and preserve newer user edits)
+- Fixed mirror backups failing on foreign-uid network mounts (creating new `Captare Mirror`
+  folders with `0700` without altering existing folders or ownership checks, and setting `0600`
+  on `history.sqlite3` copies on Unix), handled backup folders equal to or enclosing capture,
+  thumbnail, or config roots, and added `RunningGuard` plus hourly backoff on scheduled lock
+  failures
+- Sanitized remote archive filenames, fixed filename collision loops, flushed `.part` files to
+  disk before rename/delete in recording finish and archive copies, and ran daily log cleanup
+  on rollover
+- Fixed History preview responsiveness and edge cases: dropped the History lock before disk
+  probes, made `STORED_IDS` stale-while-revalidate with generation tracking, retried queued
+  remote actions, stopped locked local candidates from downloading remote backups before
+  prompting, fixed Home lightbox Unlock Cancel re-prompting, preserved active scratch folders in
+  `clean_viewed`, closed leaked recording overlays, and clamped custom log retention input
+
 ## 0.1.41 - 2026-12-26
 
 ### Added
