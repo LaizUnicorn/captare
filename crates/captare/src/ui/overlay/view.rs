@@ -192,7 +192,9 @@ impl Render for OverlayView {
         let selected_shape = s.selected_shape.filter(|i| annotate && Some(*i) != editing_index).and_then(|i| s.shapes.get(i)).map(|sh| {
             let b = sh.bounds();
             let r = Bounds::from_corners(self.local(b.x as f32, b.y as f32), self.local(b.right() as f32, b.bottom() as f32));
-            let hs: Vec<_> = sh.handles().into_iter().map(|(_, p)| self.local(p.x, p.y)).collect();
+            // `true`: the rotation handle, drawn filled.
+            let rotate = s.rotation_handle_of(sh).map(|(p, _)| (p, true));
+            let hs: Vec<_> = rotate.into_iter().chain(sh.handles().into_iter().map(|(_, p)| (p, false))).map(|(p, r)| (self.local(p.x, p.y), r)).collect();
             (r, hs)
         });
         let region_handles = !annotate || tool == ATool::Region;
@@ -413,9 +415,10 @@ impl Render for OverlayView {
                             }
                             if let Some((b, hs)) = &selected_shape {
                                 window.paint_quad(crate::ui::widgets::outline(b.dilate(px(3.0)), with_alpha(accent, 0.9), gpui::BorderStyle::Dashed));
-                                for h in hs {
-                                    let hb = Bounds::centered_at(*h, size(px(9.0), px(9.0)));
-                                    window.paint_quad(fill(hb, gpui::rgb(0xffffff)).corner_radii(px(4.5)).border_widths(px(1.5)).border_color(accent));
+                                for (h, rotate) in hs {
+                                    let (d, inside, edge) = if *rotate { (11.0, accent, gpui::rgb(0xffffff)) } else { (9.0, gpui::rgb(0xffffff), accent) };
+                                    let hb = Bounds::centered_at(*h, size(px(d), px(d)));
+                                    window.paint_quad(fill(hb, inside).corner_radii(px(d / 2.0)).border_widths(px(1.5)).border_color(edge));
                                 }
                             }
                             if !round.is_empty() && !closing {

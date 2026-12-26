@@ -465,6 +465,11 @@ impl Shape {
         Some(Point::new(c.x, r.y0 - gap.max(0.0)).rotate_around(c, self.rot()))
     }
 
+    /// The point the shape turns around.
+    pub fn rotation_center(&self) -> Point {
+        self.rotation_box().center()
+    }
+
     /// Turn the shape so its top faces `to` (15° steps with `snap`).
     pub fn rotate_to(&mut self, to: Point, snap: bool) {
         let c = self.rotation_box().center();
