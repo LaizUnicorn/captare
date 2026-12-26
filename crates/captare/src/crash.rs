@@ -53,10 +53,18 @@ pub fn begin(about: &str) -> Option<LastRun> {
     }
     match &last {
         Some(LastRun::Crashed(p)) => log::error!("the last run crashed; its report is {}", p.display()),
-        Some(LastRun::Vanished) => log::warn!("the last run ended without quitting (ended by the system or a task manager, a power cut, or a crash that left no trace)"),
+        Some(LastRun::Froze(p)) => log::error!("the last run stopped reacting and was then ended; its report is {}", p.display()),
+        Some(LastRun::Vanished(why)) => log::warn!("the last run ended without quitting (ended by the system or a task manager, a power cut, or a crash that left no trace); {why}"),
         None => {}
     }
     last
+}
+
+/// Add a line to the run's session file.
+pub fn note(mark: &str, text: &str) {
+    if let Ok(g) = SESSION.lock() && let Some(s) = &*g {
+        s.note(mark, text);
+    }
 }
 
 /// Captare quits.

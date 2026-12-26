@@ -102,6 +102,8 @@ impl Editor {
     /// Push a finished new shape, select it and (optionally) switch to Select.
     pub(super) fn add_shape(&mut self, s: Shape, cx: &mut Context<Self>) {
         self.push_undo();
+        let b = s.bounds();
+        did!("editor: added {} at {},{}, {}×{}", s.kind.name(), b.x, b.y, b.w, b.h);
         self.doc.shapes.push(s);
         self.sel = vec![self.doc.shapes.len() - 1];
         self.renumber();
@@ -157,6 +159,7 @@ impl Editor {
         if r != self.doc.region() && r.w > 0 && r.h > 0 {
             self.push_undo();
             self.doc.crop = Some(r);
+            did!("editor: cropped to {}×{} at {},{}", r.w, r.h, r.x, r.y);
             self.tool = Tool::Select;
             self.commit(cx);
         }
@@ -192,6 +195,7 @@ impl Editor {
         self.finish_text(cx);
         if let Some(prev) = self.history.pop() {
             self.future.push(std::mem::replace(&mut self.doc, prev));
+            did!("editor: undo, {} shape(s) now", self.doc.shapes.len());
             self.sel.clear();
             self.undo_tag = None;
             self.restore_step_start();
@@ -204,6 +208,7 @@ impl Editor {
         self.finish_text(cx);
         if let Some(next) = self.future.pop() {
             self.history.push(std::mem::replace(&mut self.doc, next));
+            did!("editor: redo, {} shape(s) now", self.doc.shapes.len());
             self.sel.clear();
             self.undo_tag = None;
             self.restore_step_start();
@@ -459,6 +464,7 @@ impl Editor {
             return;
         }
         let columns = dx >= dy;
+        did!("editor: cutting out {:.0} {}", if columns { dx } else { dy }, if columns { "columns" } else { "rows" });
         let (ox, oy) = self.view_origin();
         let (a, b) = if columns {
             ((start.x.min(end.x) - ox).max(0.0) as u32, (start.x.max(end.x) - ox).max(0.0) as u32)
@@ -507,6 +513,7 @@ impl Editor {
     /// that work is kept rather than replaced with a result made from the older image.
     pub(super) fn base_op_done(&mut self, revision: u64, cx: &mut Context<Self>) -> bool {
         self.op_busy = false;
+        log::debug!("editor: the image operation is done");
         if self.revision == revision && !self.editing_now() {
             return true;
         }
@@ -531,6 +538,7 @@ impl Editor {
 
     /// Image size: scale the image *and* the annotations (they stay editable).
     pub(super) fn resize_image(&mut self, w: u32, h: u32, cx: &mut Context<Self>) {
+        did!("editor: resizing the image to {w}×{h}");
         let region = self.doc.region();
         if w == 0 || h == 0 || region.w <= 0 || region.h <= 0 || (w as i32 == region.w && h as i32 == region.h) {
             return;
@@ -563,6 +571,7 @@ impl Editor {
     /// Canvas size: add (or, negative, remove) margins around the image; annotations
     /// move with the image.
     pub(super) fn resize_canvas(&mut self, top: i32, right: i32, bottom: i32, left: i32, color: CRgba, cx: &mut Context<Self>) {
+        did!("editor: canvas size, top {top}, right {right}, bottom {bottom}, left {left}");
         if top == 0 && right == 0 && bottom == 0 && left == 0 {
             return;
         }
@@ -586,6 +595,7 @@ impl Editor {
     }
 
     pub(super) fn apply_image_op(&mut self, op: ImageOp, cx: &mut Context<Self>) {
+        did!("editor: image operation {op:?}");
         use captare_core::effects::{ImageEffect as E, Rgba as R};
         self.finish_text(cx);
         if op == ImageOp::EffectsWindow {

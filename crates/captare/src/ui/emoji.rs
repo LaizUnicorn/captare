@@ -3,7 +3,8 @@
 //! The grid shows the same color glyphs that end up in the image (rendered with the
 //! system's color emoji font - Noto Color Emoji on Linux, Segoe UI Emoji on Windows,
 //! Apple Color Emoji on macOS) instead of relying on UI text fallback, which can pick
-//! a monochrome symbol font. Glyphs are rendered once per process and cached.
+//! a monochrome symbol font. Glyphs are rendered once per process, in the background (the
+//! first one also waits for the fonts to be found, seconds on a cold disk), and cached.
 //! The list is the complete Unicode emoji set (via the `emojis` crate).
 //!
 //! What the user picks is remembered across sessions (how often and when, in
@@ -11,12 +12,13 @@
 //! "Recently Used" tab lists the latest.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gpui::{App, InteractiveElement, IntoElement, ParentElement, RenderImage, StatefulInteractiveElement, Styled, Window, div, img, px};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{App, AppContext as _, InteractiveElement, IntoElement, ParentElement, RenderImage, StatefulInteractiveElement, Styled, Window, div, img, px};
 
 use crate::i18n::{n_, tr};
 use crate::theme::Theme;
@@ -36,7 +38,7 @@ const GROUPS: &[(&str, &str, emojis::Group)] = &[
 ];
 
 /// The emoji of a tab that the installed color font can draw (newer ones would show as
-/// boxes on systems with an older font). Computed once per tab.
+/// boxes on systems with an older font). Computed once per tab; slow the first time.
 fn group_emoji(tab: usize) -> Vec<&'static str> {
     static LISTS: std::sync::OnceLock<Vec<std::sync::OnceLock<Vec<&'static str>>>> = std::sync::OnceLock::new();
     let lists = LISTS.get_or_init(|| GROUPS.iter().map(|_| std::sync::OnceLock::new()).collect());
@@ -45,6 +47,7 @@ fn group_emoji(tab: usize) -> Vec<&'static str> {
 
 /// Index of the "Recent" tab (shown before the categories).
 const RECENT: usize = usize::MAX;
+const RECENT_ICON: &str = "🕘";
 const MAX_RECENT: usize = 30;
 /// The "Most Used" row at the top: one row of the grid.
 const MOST_USED: usize = COLUMNS;
@@ -52,6 +55,7 @@ const MOST_USED: usize = COLUMNS;
 const MAX_TRACKED: usize = 200;
 const COLUMNS: usize = 10;
 const CELL: f32 = 34.0;
+const GRID_H: f32 = CELL * 8.0 + 12.0;
 /// Rendered size of each glyph; drawn at `GLYPH` logical px, so this stays sharp at 2× scale.
 const RENDER_PX: f32 = 64.0;
 const GLYPH: f32 = 26.0;
@@ -62,8 +66,22 @@ static TAB: AtomicUsize = AtomicUsize::new(0);
 /// `(emoji, times picked, when last picked in ms)` for each picked emoji.
 type Usage = Vec<(&'static str, u32, u64)>;
 
+#[derive(Default)]
+struct Glyphs {
+    /// `None`: no emoji font draws it.
+    drawn: HashMap<&'static str, Option<Arc<RenderImage>>>,
+    /// Tabs whose glyphs are all there, and those being prepared.
+    ready: HashSet<usize>,
+    busy: HashSet<usize>,
+}
+
+static GLYPHS: std::sync::LazyLock<Mutex<Glyphs>> = std::sync::LazyLock::new(Default::default);
+
+fn glyphs() -> MutexGuard<'static, Glyphs> {
+    GLYPHS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 thread_local! {
-    static CACHE: RefCell<HashMap<&'static str, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
     /// `(emoji, times picked, when last picked in ms)`; loaded from disk on first use.
     static USAGE: RefCell<Option<Usage>> = const { RefCell::new(None) };
 }
@@ -133,11 +151,74 @@ fn with_usage<R>(f: impl FnOnce(&mut Vec<(&'static str, u32, u64)>) -> R) -> R {
     USAGE.with(|u| f(u.borrow_mut().get_or_insert_with(load_usage)))
 }
 
-fn glyph(e: &'static str) -> Option<Arc<RenderImage>> {
-    CACHE.with(|c| c.borrow_mut().entry(e).or_insert_with(|| captare_image::text::render_emoji(e, RENDER_PX).map(crate::images::into_render)).clone())
+/// What the picker shows on every tab: the tabs' icons and the emoji picked before.
+fn always_shown() -> Vec<&'static str> {
+    let mut v = vec![RECENT_ICON];
+    v.extend(GROUPS.iter().map(|g| g.1));
+    v.extend(most_used());
+    v.extend(recents());
+    v
+}
+
+/// The tab the picker shows.
+fn current_tab(any_recent: bool) -> usize {
+    match TAB.load(Ordering::Relaxed) {
+        RECENT if any_recent => RECENT,
+        t if t < GROUPS.len() => t,
+        _ => 0,
+    }
+}
+
+/// Render what `tab` needs. Slow: in the background only.
+fn prepare(tab: usize, always: Vec<&'static str>) {
+    let start = std::time::Instant::now();
+    let list = if tab == RECENT { Vec::new() } else { group_emoji(tab) };
+    let (shown, mut new) = (list.len(), 0);
+    for e in always.into_iter().chain(list) {
+        // Not held while rendering: the UI thread looks things up in between.
+        if !glyphs().drawn.contains_key(e) {
+            let image = captare_image::text::render_emoji(e, RENDER_PX).map(crate::images::into_render);
+            glyphs().drawn.insert(e, image);
+            new += 1;
+        }
+    }
+    let name = GROUPS.get(tab).map_or("Recently Used", |g| g.0);
+    log::debug!("emoji: \"{name}\" is ready ({shown} emoji, {new} drawn now) after {} ms", start.elapsed().as_millis());
+}
+
+/// Whether everything on `tab` can be shown. If not, it is prepared in the background and
+/// the windows are drawn again then.
+fn ready(tab: usize, cx: &mut App) -> bool {
+    let always = always_shown();
+    {
+        let mut g = glyphs();
+        if g.ready.contains(&tab) && always.iter().all(|e| g.drawn.contains_key(e)) {
+            return true;
+        }
+        if !g.busy.insert(tab) {
+            return false;
+        }
+    }
+    cx.spawn(async move |cx| {
+        cx.background_spawn(async move { prepare(tab, always) }).await;
+        {
+            let mut g = glyphs();
+            g.busy.remove(&tab);
+            g.ready.insert(tab);
+        }
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+    false
+}
+
+/// The picker will probably be opened soon: get it ready.
+pub fn warm(cx: &mut App) {
+    ready(current_tab(with_usage(|u| !u.is_empty())), cx);
 }
 
 fn remember(e: &'static str) {
+    did!("emoji: picked {e}");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default();
     let snapshot = with_usage(|u| {
         record_pick(u, e, now);
@@ -190,11 +271,14 @@ pub fn width() -> f32 {
 }
 
 /// One cell: the color glyph, or the text as a fallback when no emoji font renders it.
+/// Empty while the glyph is not ready.
 fn cell(id: String, e: &'static str, size: f32, active: bool, theme: &Theme) -> gpui::Stateful<gpui::Div> {
     let hover = theme.surface_hover;
-    let content = match glyph(e) {
-        Some(i) => img(gpui::ImageSource::Render(i)).size(px(size)).into_any_element(),
-        None => div().text_size(px(size * 0.8)).child(e).into_any_element(),
+    let drawn = glyphs().drawn.get(e).cloned();
+    let content = match drawn {
+        Some(Some(i)) => img(gpui::ImageSource::Render(i)).size(px(size)).into_any_element(),
+        Some(None) => div().text_size(px(size * 0.8)).child(e).into_any_element(),
+        None => div().size(px(size)).into_any_element(),
     };
     let d =
         div().id(gpui::ElementId::Name(id.into())).size(px(CELL)).flex().items_center().justify_center().rounded_md().cursor_pointer().hover(move |s| s.bg(hover)).child(content);
@@ -203,13 +287,11 @@ fn cell(id: String, e: &'static str, size: f32, active: bool, theme: &Theme) -> 
 
 /// The picker body: category tabs, the category name and a scrollable grid.
 /// `on_pick` receives the chosen emoji; the popover chrome is up to the caller.
-pub fn picker(id: &'static str, theme: &Theme, on_pick: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> gpui::AnyElement {
+pub fn picker(id: &'static str, theme: &Theme, cx: &mut App, on_pick: impl Fn(&'static str, &mut Window, &mut App) + 'static) -> gpui::AnyElement {
     let on_pick = Rc::new(on_pick);
     let recent = recents();
-    let mut tab = TAB.load(Ordering::Relaxed);
-    if tab == RECENT && recent.is_empty() || tab != RECENT && tab >= GROUPS.len() {
-        tab = 0;
-    }
+    let tab = current_tab(!recent.is_empty());
+    let ready = ready(tab, cx);
 
     // The most used emoji, always on top whatever the tab.
     let top = most_used();
@@ -229,18 +311,24 @@ pub fn picker(id: &'static str, theme: &Theme, on_pick: impl Fn(&'static str, &m
     let mut tabs = div().flex().gap_0p5().pb_1().border_b_1().border_color(theme.border);
     let tab_button = |idx: usize, icon: &'static str, theme: &Theme| {
         cell(format!("{id}-tab-{idx}"), icon, 20.0, idx == tab, theme).on_click(move |_, window, _| {
+            did!("emoji: tab {}", GROUPS.get(idx).map_or("Recently Used", |g| g.0));
             TAB.store(idx, Ordering::Relaxed);
             window.refresh();
         })
     };
     if !recent.is_empty() {
-        tabs = tabs.child(tab_button(RECENT, "🕘", theme));
+        tabs = tabs.child(tab_button(RECENT, RECENT_ICON, theme));
     }
     for (i, (_, icon, _)) in GROUPS.iter().enumerate() {
         tabs = tabs.child(tab_button(i, icon, theme));
     }
 
-    let (name, list): (&str, Vec<&'static str>) = if tab == RECENT { (tr("Recently Used"), recent) } else { (tr(GROUPS[tab].0), group_emoji(tab)) };
+    let (name, list): (&str, Vec<&'static str>) = match (tab, ready) {
+        (RECENT, _) => (tr("Recently Used"), recent),
+        (_, true) => (tr(GROUPS[tab].0), group_emoji(tab)),
+        // As high as the list that is about to come, so nothing jumps.
+        (_, false) => (tr("Loading Emoji…"), Vec::new()),
+    };
     let mut grid = div().flex().flex_wrap().gap_0p5();
     for (i, e) in list.into_iter().enumerate() {
         let on_pick = on_pick.clone();
@@ -258,7 +346,7 @@ pub fn picker(id: &'static str, theme: &Theme, on_pick: impl Fn(&'static str, &m
         .children(most)
         .child(tabs)
         .child(div().text_xs().text_color(theme.text_muted).child(name))
-        .child(crate::ui::scroll::scrolls(gpui::ElementId::Name(format!("{id}-bar").into()), div().id(gpui::ElementId::Name(format!("{id}-grid").into())).max_h(px(CELL * 8.0 + 12.0)).child(grid)))
+        .child(crate::ui::scroll::scrolls(gpui::ElementId::Name(format!("{id}-bar").into()), div().id(gpui::ElementId::Name(format!("{id}-grid").into())).max_h(px(GRID_H)).when(!ready, |d| d.h(px(GRID_H))).child(grid)))
         .into_any_element()
 }
 
@@ -273,6 +361,15 @@ mod tests {
         for (name, icon, group) in GROUPS {
             assert!(group.emojis().any(|e| e.as_str() == *icon), "{name}: tab icon {icon} belongs to its group");
         }
+    }
+
+    #[test]
+    fn a_prepared_tab_has_every_glyph() {
+        let tab = GROUPS.len() - 1;
+        prepare(tab, vec![RECENT_ICON]);
+        let g = glyphs();
+        assert!(g.drawn.contains_key(RECENT_ICON));
+        assert!(group_emoji(tab).iter().all(|e| g.drawn.contains_key(e)));
     }
 
     #[test]

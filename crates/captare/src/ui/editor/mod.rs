@@ -480,6 +480,7 @@ impl Editor {
                     self.load_fonts(cx);
                     self.menu = Some(Menu::Font);
                 }
+                "emoji-menu" => self.menu = Some(Menu::Emoji(IPoint { x: 60.0, y: 60.0 })),
                 "shadow-menu" => self.menu = Some(Menu::Shadow),
                 "image-size" => self.open_dialog(Dialog::ImageSize),
                 "canvas-size" => self.open_dialog(Dialog::CanvasSize),

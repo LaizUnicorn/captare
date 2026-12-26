@@ -357,6 +357,34 @@ pub enum ShapeKind {
     Emoji { emoji: String },
 }
 
+impl ShapeKind {
+    /// Its name for the log, without what it holds (typed text is private).
+    pub fn name(&self) -> &'static str {
+        match self {
+            ShapeKind::Rectangle => "rectangle",
+            ShapeKind::Ellipse => "ellipse",
+            ShapeKind::Line => "line",
+            ShapeKind::Arrow { .. } => "arrow",
+            ShapeKind::Freehand { .. } => "freehand line",
+            ShapeKind::FreehandArrow { .. } => "freehand arrow",
+            ShapeKind::Highlighter { .. } => "highlighter stroke",
+            ShapeKind::SmartEraser => "smart eraser",
+            ShapeKind::Text { .. } => "text",
+            ShapeKind::SpeechBalloon { .. } => "speech balloon",
+            ShapeKind::Step { .. } => "step",
+            ShapeKind::Blur => "blur",
+            ShapeKind::Pixelate => "pixelate",
+            ShapeKind::Highlight => "highlight",
+            ShapeKind::Magnify => "magnify",
+            ShapeKind::Spotlight => "spotlight",
+            ShapeKind::Image { .. } => "image",
+            ShapeKind::Cursor => "cursor",
+            ShapeKind::Clone { .. } => "clone",
+            ShapeKind::Emoji { .. } => "emoji",
+        }
+    }
+}
+
 mod b64 {
     use std::sync::Arc;
 

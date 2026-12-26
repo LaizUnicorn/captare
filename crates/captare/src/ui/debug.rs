@@ -393,13 +393,19 @@ fn save_text(title: &'static str, name: String, make: impl FnOnce() -> String + 
 pub fn tell_about_crash(report: PathBuf, cx: &mut App) {
     let text = std::fs::read_to_string(&report).unwrap_or_default();
     // What happened: the lines right after the mark.
-    let details: Vec<String> = text.lines().skip_while(|l| !l.starts_with(logs::CRASH_MARK)).take(2).map(str::to_string).collect();
+    let crashed = text.lines().any(|l| l.starts_with(logs::CRASH_MARK));
+    let mark = if crashed { logs::CRASH_MARK } else { logs::STALL_MARK };
+    let details: Vec<String> = text.lines().skip_while(|l| !l.starts_with(mark)).take(if crashed { 2 } else { 1 }).map(str::to_string).collect();
     cx.spawn(async move |cx| {
         let spec = crate::ui::confirm::Confirm {
             title: tr("Crash Report").into(),
             heading: tr("Captare Closed Unexpectedly").into(),
             warning: Vec::new(),
-            message: tr("The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report.").into(),
+            message: if crashed {
+                tr("The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report.").into()
+            } else {
+                tr("The last time it ran, Captare stopped reacting until it was closed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report.").into()
+            },
             details,
             changes: Vec::new(),
             confirm: tr("Show Report").into(),

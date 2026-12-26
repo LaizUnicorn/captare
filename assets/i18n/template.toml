@@ -1492,6 +1492,9 @@
 "The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report." = "The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report."
 
 # crates/captare/src/ui/debug.rs
+"The last time it ran, Captare stopped reacting until it was closed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report." = "The last time it ran, Captare stopped reacting until it was closed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report."
+
+# crates/captare/src/ui/debug.rs
 "Show Report" = "Show Report"
 
 # crates/captare/src/ui/debug.rs, crates/captare/src/ui/main_window/mod.rs
@@ -2645,6 +2648,9 @@
 
 # crates/captare/src/ui/emoji.rs
 "Recently Used" = "Recently Used"
+
+# crates/captare/src/ui/emoji.rs
+"Loading Emoji…" = "Loading Emoji…"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/history.rs
 "Open from Archive" = "Open from Archive"

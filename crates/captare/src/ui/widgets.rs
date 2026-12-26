@@ -53,7 +53,7 @@ pub fn icon_button(name: &'static str, tooltip: &'static str, theme: &Theme) -> 
 /// Every button click in the log, by what the button says (its English label, so the log
 /// reads the same in every language).
 fn log_click(what: &str) {
-    log::info!("{}clicked: {what}", crate::trail::current());
+    did!("clicked: {what}");
 }
 
 /// Redraw `cx`'s view once the frame being drawn is done. For code that runs while

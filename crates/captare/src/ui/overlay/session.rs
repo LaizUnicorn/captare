@@ -98,6 +98,7 @@ impl Session {
 
     pub(super) fn finish(&mut self, action: QuickAction, cx: &mut Context<Self>) {
         self.finish_text(cx);
+        did!("overlay: confirmed ({action:?}, {} shape(s))", self.shapes.len());
         let result = match self.mode {
             OverlayMode::ColorPicker => {
                 let c = self.pixel_at(self.cursor.0, self.cursor.1);
@@ -161,6 +162,7 @@ impl Session {
     }
 
     pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
+        did!("overlay: cancelled ({} shape(s) dropped)", self.shapes.len());
         if let Some(tx) = self.done.take() {
             let _ = tx.send(None);
         }
@@ -194,9 +196,11 @@ impl Session {
         cx.spawn(async move |_, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(delay)).await;
             cx.update(|cx| {
+                let n = handles.len();
                 for h in handles {
                     let _ = h.update(cx, |_, window, _| window.remove_window());
                 }
+                log::debug!("overlay: {n} surface(s) closed");
             });
         })
         .detach();
@@ -262,7 +266,9 @@ impl Session {
             return;
         }
         self.cursor = p;
+        crate::stall::awake();
         if self.emoji_at.take().is_some() {
+            did!("overlay: the emoji list closes");
             cx.notify();
             return;
         }
@@ -544,6 +550,10 @@ impl Session {
                     // Plain click: capture the window (or monitor) under the cursor.
                     return self.finish(QuickAction::Default, cx);
                 }
+                if let Some(s) = self.selection {
+                    let r = s.to_rect();
+                    did!("overlay: selected {}×{} at {},{}", r.w, r.h, r.x, r.y);
+                }
                 if self.settings.confirm_on_release && !toolbar {
                     return self.finish(QuickAction::Default, cx);
                 }
@@ -558,6 +568,7 @@ impl Session {
             return;
         }
         self.settle_pointer(cx);
+        crate::stall::awake();
         let k = ev.keystroke.key.as_str();
         let m = &ev.keystroke.modifiers;
         let step = if m.shift { 10.0 } else { 1.0 };

@@ -8,6 +8,8 @@
 
 #[macro_use]
 mod i18n;
+#[macro_use]
+mod stall;
 mod app;
 mod archiving;
 mod archiving_remote;

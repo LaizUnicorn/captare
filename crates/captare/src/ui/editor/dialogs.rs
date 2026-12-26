@@ -57,6 +57,7 @@ const BG: [(u32, &str, CRgba); 3] = [(0, n_("Transparent"), CRgba::TRANSPARENT),
 
 impl Editor {
     pub(super) fn open_dialog(&mut self, d: Dialog) {
+        did!("editor: dialog {d:?}");
         self.dialog_keep_ratio = true;
         self.dialog_color = if d == Dialog::NewImage { CRgba::WHITE } else { CRgba::TRANSPARENT };
         self.key_for = None;

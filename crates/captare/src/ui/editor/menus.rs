@@ -293,7 +293,7 @@ impl Editor {
     /// Emoji / sticker picker popover.
     pub(super) fn emoji_menu(&self, at: IPoint, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let ed = cx.entity().downgrade();
-        let grid = crate::ui::emoji::picker("emoji", theme, move |e, _, cx| {
+        let grid = crate::ui::emoji::picker("emoji", theme, cx, move |e, _, cx| {
             let _ = ed.update(cx, |ed, cx| {
                 ed.menu = None;
                 let size = (ed.prefs.styles[Group::Shapes.index()].font_size * 2.0).max(32.0);
