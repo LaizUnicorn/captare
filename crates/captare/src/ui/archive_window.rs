@@ -1406,6 +1406,8 @@ impl ArchiveWindow {
         for f in shown.into_iter().take(self.grid_limit) {
             let id = f.id;
             let sel = self.selected == Some(id);
+            let has_thumb = self.thumbs.contains_key(&id);
+            let is_video = crate::ui::player::is_video_entry(f.kind, f.file_name());
             let preview: gpui::AnyElement = match self.thumbs.get(&id) {
                 Some(p) => img(p.clone()).size_full().object_fit(ObjectFit::Contain).into_any_element(),
                 None => icon(kind_icon(f.kind), t.text_muted, 32.0).into_any_element(),
@@ -1424,7 +1426,20 @@ impl ArchiveWindow {
                     .cursor_pointer()
                     .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| w.click(id, ev, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.right_click(id, ev, cx)))
-                    .child(div().relative().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview).children(type_badge(f.file_name(), false, cx)).children(self.archive_alert(&f.archive, 14.0, t).map(|a| crate::ui::main_window::alert_disc(a, 5.0, 20.0))))
+                    .child(
+                        div()
+                            .relative()
+                            .h(px(w * 0.62))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(t.bg_alt)
+                            .child(preview)
+                            .when(has_thumb && is_video, |d| d.child(crate::ui::player::video_watermark(22.0)))
+                            .children(type_badge(f.file_name(), false, cx))
+                            .children(self.archive_alert(&f.archive, 14.0, t).map(|a| crate::ui::main_window::alert_disc(a, 5.0, 20.0))),
+                    )
                     .child(
                         div()
                             .flex()
