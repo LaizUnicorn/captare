@@ -3,6 +3,22 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.41 - 2026-12-26
+
+### Added
+
+- History now loads archived and backed-up files inline across both the History window and Home
+  History lightbox (local unencrypted archives and mirror copies load automatically; encrypted
+  containers show an inline password/key unlock prompt; remote containers load on demand)
+- Added a `backup_files` index in History SQLite for Full/Changes backup archives and mirror
+  backup copies (preferring local mirror, then local archive, then remote), separate from
+  `archive_files` so Archive Viewer and Stats stay accurate
+- Added a **Scan Captare Folders, Archives & Backups** button to both History toolbars to discover
+  and index unindexed files in live capture folders, local archives, `Captare Mirror/`, and backup
+  archives without duplicating entries
+- Added **60 Days** and a **Custom** exact-days retention option (1–3650 days via text input or
+  stepper) under **Settings → Debug Log → Keep Log Files**
+
 ## 0.1.40 - 2026-12-25
 
 ### Added
