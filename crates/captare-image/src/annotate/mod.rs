@@ -848,6 +848,21 @@ mod tests {
             assert!(changed > 200, "emoji drawn ({changed} px)");
         }
 
+        // Turned upside down, it is the same picture upside down.
+        let mut turned = shape(ShapeKind::Emoji { emoji: "👍".into() }, (40.0, 40.0), (100.0, 100.0));
+        turned.style.shadow = false;
+        let mut upright = Document::new(base.clone());
+        upright.add(turned.clone());
+        turned.rotation = 180.0;
+        let mut upside = Document::new(base.clone());
+        upside.add(turned);
+        let (a, b) = (upright.render(), upside.render());
+        let differ = |f: fn(u32) -> u32| (40..100).flat_map(|x| (40..100).map(move |y| (x, y))).map(|(x, y)| a.get_pixel(x, y).0[0].abs_diff(b.get_pixel(f(x), f(y)).0[0]) as u32).sum::<u32>();
+        if a != base {
+            let (same, flipped) = (differ(|v| v), differ(|v| 139 - v));
+            assert!(flipped * 2 < same, "turned: {flipped} against {same}");
+        }
+
         for ct in CursorType::all() {
             let mut d = Document::new(base.clone());
             let mut s = shape(ShapeKind::Cursor, (100.0, 60.0), (100.0, 60.0));

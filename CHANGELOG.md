@@ -3,6 +3,14 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.46 - 2026-12-26
+
+### Added
+
+- Emoji, boxes, ellipses, text, speech balloons and pictures can be rotated right in the
+  capture overlay, as in the image editor: drag the round handle above the selected shape
+  (hold Shift for steps of 15°)
+
 ## 0.1.45 - 2026-12-26
 
 ### Improved

@@ -247,6 +247,8 @@ enum ADrag {
         from: Box<Shape>,
         /// The undo step is taken at the first real change, so a click adds none.
         changed: bool,
+        /// The rotation handle is under the shape ([`annotate::rotation_handle`]).
+        below: bool,
         /// Where the handle is from the pointer that grabbed it: it keeps that distance
         /// instead of jumping onto the pointer.
         grab: (f32, f32),
