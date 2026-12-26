@@ -108,16 +108,16 @@
                      Value="&quot;[INSTALLFOLDER]captare.exe&quot; upload &quot;%1&quot;" />
     </Component>
 
-    <!-- Start Captare once installing finishes, with the normal or progress-only UI
-         (msiexec /passive, which Captare's updater uses); not in fully silent installs
-         (/qn) or when removing. -->
+    <!-- Start Captare once installing finishes, with the normal/progress UI or when the
+         updater runs silently with LAUNCHAFTER=1 (avoids Windows' broken /passive dialog);
+         not in other silent installs (/qn) or when removing. -->
     <CustomAction Id="LaunchCaptare" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]captare.exe&quot;" Execute="immediate" Return="asyncNoWait" />
     <!-- Uninstalling (not updating): close Captare and remove what it added to Windows
          itself: Explorer entries, starting at sign-in, the notification name. -->
     <CustomAction Id="CleanUp" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]captare.exe&quot; quit --timeout 30 --uninstall" Execute="immediate" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="CleanUp" Before="InstallValidate" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
-      <Custom Action="LaunchCaptare" After="InstallFinalize" Condition="UILevel &gt; 2 AND NOT REMOVE" />
+      <Custom Action="LaunchCaptare" After="InstallFinalize" Condition="(UILevel &gt; 2 OR LAUNCHAFTER=&quot;1&quot;) AND NOT REMOVE" />
     </InstallExecuteSequence>
 
     <Feature Id="Main">

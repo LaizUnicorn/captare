@@ -865,8 +865,9 @@ fn install(kind: InstallKind, file: &Path, sha: &str) -> Result<Restart> {
         }
         InstallKind::WindowsMsi => {
             let locked = lock_and_check(file, sha)?;
-            // /passive shows progress only; the package starts Captare when it's done.
-            Command::new("msiexec").arg("/i").arg(file).args(["/passive", "/norestart"]).spawn().context("starting msiexec")?;
+            // /qn avoids Windows' glitched /passive dialog; LAUNCHAFTER=1 tells captare.wxs
+            // to start Captare when the upgrade finishes.
+            Command::new("msiexec").arg("/i").arg(file).args(["/qn", "/norestart", "LAUNCHAFTER=1"]).spawn().context("starting msiexec")?;
             std::mem::forget(locked);
             Ok(Restart::ByInstaller)
         }
