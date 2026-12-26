@@ -2505,6 +2505,16 @@ pub async fn record_short_link(long: &str, short: &captare_upload::ShortLink, ta
 /// Folders among `paths` (dropped, pasted, picked) upload the files in them, at most
 /// [`headless::FOLDER_UPLOAD_LIMIT`]; a bigger batch says what was left out.
 pub fn upload_files(paths: Vec<PathBuf>, workflow: Option<String>, cx: &mut App) {
+    upload_files_inner(paths, workflow, true, cx);
+}
+
+/// Upload stored copies (from an archive or backup) without recording the mirror or scratch
+/// path as the new History entry's own file path.
+pub fn upload_files_as_copy(paths: Vec<PathBuf>, workflow: Option<String>, cx: &mut App) {
+    upload_files_inner(paths, workflow, false, cx);
+}
+
+fn upload_files_inner(paths: Vec<PathBuf>, workflow: Option<String>, record_path: bool, cx: &mut App) {
     if uploads_off(cx) {
         return;
     }
@@ -2536,7 +2546,7 @@ pub fn upload_files(paths: Vec<PathBuf>, workflow: Option<String>, cx: &mut App)
         if !confirm_batch(&files, &settings, cx).await {
             return log::info!("{t}not uploaded: the question about many or large files was answered with no");
         }
-        cx.update(|cx| crate::import::prepare(files, cx, move |files, cx| upload_prepared(files, workflow, cx)));
+        cx.update(|cx| crate::import::prepare(files, cx, move |files, cx| upload_prepared(files, workflow, record_path, cx)));
     })
     .detach();
 }
@@ -2654,7 +2664,7 @@ fn and_upload(task: &TaskSettings) -> TaskSettings {
     t
 }
 
-fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>, cx: &mut App) {
+fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>, record_path: bool, cx: &mut App) {
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let generation = upload_generation();
     let t = Task::current_or_new();
@@ -2698,7 +2708,7 @@ fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>
                     Err(e) => log::warn!("{t}{} can't be read as a picture, so it is uploaded as it is: {e:#}", f.original.display()),
                 }
             }
-            let plan = match headless::plan_file(&f.path, &f.original) {
+            let mut plan = match headless::plan_file(&f.path, &f.original) {
                 Ok(p) => p,
                 Err(e) => {
                     cx.update(|cx| error(tr("Upload failed"), &e, cx));
@@ -2706,6 +2716,9 @@ fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>
                     continue;
                 }
             };
+            if !record_path {
+                plan.entry.file_path = None;
+            }
             let then = Afterwards { task: task.clone(), entry: plan.entry.clone(), temporary: f.path != f.original };
             // `after_capture` didn't run on this branch, so don't let a default copy task
             // block `upload.clear_clipboard`.

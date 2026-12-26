@@ -55,13 +55,13 @@
 # crates/captare/src/app.rs
 "{path} will be watched once it is there." = "{path} will be watched once it is there."
 
-# crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/entry_menu.rs
+# crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/pin.rs
 "Cannot open image" = "Cannot open image"
 
 # crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Cannot open the link" = "Cannot open the link"
 
-# crates/captare/src/app.rs
+# crates/captare/src/app.rs, crates/captare/src/ui/main_window/history.rs
 "Cannot open the file or folder" = "Cannot open the file or folder"
 
 # crates/captare/src/app.rs, crates/captare/src/ui/toast.rs, crates/captare/src/ui/tools/actions.rs
@@ -1198,6 +1198,9 @@
 
 # crates/captare/src/ui/archive_window.rs
 "Extracting {name}…" = "Extracting {name}…"
+
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs
+"This file type cannot be opened directly from an archive or backup." = "This file type cannot be opened directly from an archive or backup."
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Saved {path}" = "Saved {path}"
@@ -2878,7 +2881,7 @@
 "The history database is unavailable." = "The history database is unavailable."
 
 # crates/captare/src/ui/history_window/mod.rs
-"This file type cannot be opened directly from an archive or backup." = "This file type cannot be opened directly from an archive or backup."
+"Cannot open file: {error}" = "Cannot open file: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/history.rs
 "Scanning Captare folders, archives, and backups…" = "Scanning Captare folders, archives, and backups…"

@@ -491,9 +491,10 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
     for (i, e) in g.members.iter().enumerate() {
         let base = captare_core::fsutil::sanitize_file_name(&e.name);
         let mut name = base.clone();
-        if !used.insert(name.to_lowercase()) {
-            name = format!("{i}-{base}");
-            used.insert(name.to_lowercase());
+        let mut n = i;
+        while !used.insert(name.to_lowercase()) {
+            name = format!("{n}-{base}");
+            n += 1;
         }
         let local = captare_core::fsutil::safe_join(&files_dir, &name)?;
         env.with(id, None, cancel, |reg, ctx| browse::download(reg, id, ctx, &e.path, &local)).with_context(|| format!("downloading {}", e.name))?;

@@ -660,9 +660,9 @@ impl HistoryWindow {
             return;
         }
         let known_src = self.source_info.get(&id).cloned();
-        if let Some(src) = &known_src
-            && src.is_remote()
-            && !allow_remote
+        if !allow_remote
+            && then.is_none()
+            && known_src.as_ref().is_some_and(|s| s.is_remote())
         {
             return;
         }
@@ -682,13 +682,11 @@ impl HistoryWindow {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let candidates = match known_src {
-                        Some(s) => vec![s],
-                        None => crate::history_sources::candidates_blocking(&hist, id),
-                    };
+                    let candidates = crate::history_sources::candidates_blocking(&hist, id);
                     if candidates.is_empty() {
                         return Ok(None);
                     }
+                    let mut first_locked = None;
                     let mut last_err = None;
                     for src in candidates {
                         if !src.reachable() {
@@ -696,8 +694,11 @@ impl HistoryWindow {
                             continue;
                         }
                         if src.is_remote() && !allow_remote {
-                            let thumb = crate::history_sources::cached_thumb(&src);
-                            return Ok(Some((src, None, thumb)));
+                            if first_locked.is_none() {
+                                let thumb = crate::history_sources::cached_thumb(&src);
+                                return Ok(Some((src, None, thumb)));
+                            }
+                            continue;
                         }
                         let pw = pw_map.get(src.container_path()).cloned().or_else(|| saved_pw.clone());
                         let key_file = key_map.get(src.container_path()).cloned().or_else(|| cfg_key.clone());
@@ -709,13 +710,16 @@ impl HistoryWindow {
                             }
                             Err(err) => {
                                 if captare_tools::archive::locked_out(&err).is_some() {
-                                    return Err((Some(src), err));
+                                    if first_locked.is_none() {
+                                        first_locked = Some((Some(src), err));
+                                    }
+                                    continue;
                                 }
                                 last_err = Some((Some(src), err));
                             }
                         }
                     }
-                    match last_err {
+                    match first_locked.or(last_err) {
                         Some(e) => Err(e),
                         None => Ok(None),
                     }
@@ -741,6 +745,10 @@ impl HistoryWindow {
                             if let Some(action) = queued {
                                 hw.run_with_path(id, p, action, cx);
                             }
+                        } else if let Some(action) = queued
+                            && !allow_remote
+                        {
+                            hw.ensure_source(id, true, Some(action), cx);
                         }
                     }
                     Err((maybe_src, err)) => {
@@ -779,10 +787,16 @@ impl HistoryWindow {
                 if let Some(s) = src
                     && let Some(direct) = s.direct_local_path()
                 {
-                    cx.spawn(async move |_, cx| {
-                        if let Ok(copy) = cx.background_spawn(async move { crate::history_sources::copy_for_open_blocking(&s, &direct) }).await {
-                            cx.update(|cx| AppState::get(cx).commands.send(Command::OpenPath { path: copy }));
-                        }
+                    cx.spawn(async move |this, cx| {
+                        let r = cx.background_spawn(async move { crate::history_sources::copy_for_open_blocking(&s, &direct) }).await;
+                        let _ = this.update(cx, |hw, cx| match r {
+                            Ok(copy) => AppState::get(cx).commands.send(Command::OpenPath { path: copy }),
+                            Err(e) => {
+                                log::warn!("cannot copy stored file for opening: {e:#}");
+                                hw.notice = Some(trf!("Cannot open file: {error}", error = format!("{e:#}")));
+                                cx.notify();
+                            }
+                        });
                     })
                     .detach();
                     return;
@@ -790,8 +804,8 @@ impl HistoryWindow {
                 commands.send(Command::OpenPath { path: p });
             }
             Action::Edit => crate::ui::editor::open_copy(p, cx),
-            Action::Pin => commands.send(Command::PinImage { path: p }),
-            Action::Reupload => crate::pipeline::upload_files(vec![p], None, cx),
+            Action::Pin => crate::ui::pin::open_copy(p, cx),
+            Action::Reupload => crate::pipeline::upload_files_as_copy(vec![p], None, cx),
             Action::Reveal => {
                 if let Some(s) = src.filter(|s| !s.is_remote() && s.container_path().exists()) {
                     commands.send(Command::RevealPath { path: s.container_path().to_path_buf() });
@@ -1190,15 +1204,19 @@ impl HistoryWindow {
                 }
             }
             Action::Pin => {
-                if let Some(p) = file {
+                if let Some(p) = live_file_opt(&e) {
                     commands.send(Command::PinImage { path: p });
+                } else if let Some(p) = file {
+                    crate::ui::pin::open_copy(p, cx);
                 } else if has_stored {
                     self.ensure_source(id, true, Some(Action::Pin), cx);
                 }
             }
             Action::Reupload => {
-                if let Some(p) = file {
+                if let Some(p) = live_file_opt(&e) {
                     crate::pipeline::upload_files(vec![p], None, cx);
+                } else if let Some(p) = file {
+                    crate::pipeline::upload_files_as_copy(vec![p], None, cx);
                 } else if has_stored {
                     self.ensure_source(id, true, Some(Action::Reupload), cx);
                 }

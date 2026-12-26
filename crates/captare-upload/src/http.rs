@@ -71,10 +71,10 @@ fn is_cross_origin_safe_header(name: &str) -> bool {
 /// it needs no "Allow Insecure HTTP" (local AI servers, LAN self-hosting).
 pub fn is_local_host(url: &Url) -> bool {
     match url.host() {
-        Some(url::Host::Ipv4(a)) => is_non_public_v4(a),
+        Some(url::Host::Ipv4(a)) => a.is_loopback() || a.is_private() || a.is_link_local(),
         Some(url::Host::Ipv6(a)) => {
             if let Some(v4) = a.to_ipv4_mapped() {
-                return is_non_public_v4(v4);
+                return v4.is_loopback() || v4.is_private() || v4.is_link_local();
             }
             let s0 = a.segments()[0];
             a.is_loopback() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
@@ -93,6 +93,16 @@ fn is_non_public_v4(a: std::net::Ipv4Addr) -> bool {
     a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast() || is_cgnat
 }
 
+fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(a) => is_non_public_v4(a),
+        std::net::IpAddr::V6(a) => {
+            let s0 = a.segments()[0];
+            a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 /// Whether `host` (name or address, IPv6 with or without brackets) is this machine.
 pub fn is_loopback_host(host: &str) -> bool {
     let h = host.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
@@ -108,29 +118,38 @@ pub fn guard_test_host(host: &str) -> Result<()> {
     Ok(())
 }
 
-/// Refuse loopback, private, link-local, unspecified and multicast addresses (and DNS
-/// names that resolve to them, unless a proxy is configured so hostnames don't leak).
+/// Refuse loopback, private, link-local, CGNAT, unspecified, broadcast and multicast addresses
+/// (and DNS names that resolve to them, unless a proxy is configured so hostnames don't leak).
 pub fn check_public(url: &Url, has_proxy: bool) -> Result<()> {
     if is_local_host(url) {
         bail!("refusing to download from a local or private address");
     }
-    if has_proxy {
-        return Ok(());
-    }
-    let Some(host) = url.host_str() else { bail!("URL has no host") };
-    let port = url.port_or_known_default().unwrap_or(80);
-    let addrs = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| anyhow::anyhow!("cannot resolve {host}: {e}"))?;
-    for addr in addrs {
-        let is_local = match addr.ip().to_canonical() {
-            std::net::IpAddr::V4(a) => is_non_public_v4(a),
-            std::net::IpAddr::V6(a) => {
-                let s0 = a.segments()[0];
-                a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
+    match url.host() {
+        Some(url::Host::Ipv4(a)) => {
+            if is_non_public_v4(a) {
+                bail!("refusing to download from a local or private address");
             }
-        };
-        if is_local {
-            bail!("refusing to download from a local or private address");
+            return Ok(());
         }
+        Some(url::Host::Ipv6(a)) => {
+            if is_non_public_ip(std::net::IpAddr::V6(a)) {
+                bail!("refusing to download from a local or private address");
+            }
+            return Ok(());
+        }
+        Some(url::Host::Domain(host)) => {
+            if has_proxy {
+                return Ok(());
+            }
+            let port = url.port_or_known_default().unwrap_or(80);
+            let addrs = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| anyhow::anyhow!("cannot resolve {host}: {e}"))?;
+            for addr in addrs {
+                if is_non_public_ip(addr.ip()) {
+                    bail!("refusing to download from a local or private address");
+                }
+            }
+        }
+        None => bail!("URL has no host"),
     }
     Ok(())
 }
@@ -1338,5 +1357,23 @@ mod tests {
     fn pct_encoding() {
         assert_eq!(pct("a b&c/d~"), "a%20b%26c%2Fd~");
         assert_eq!(pct("é"), "%C3%A9");
+    }
+
+    #[test]
+    fn public_and_local_host_rules() {
+        // Plain HTTP is only allowed automatically on loopback, RFC1918 private, link-local, or localhost.
+        assert!(is_local_host(&Url::parse("http://127.0.0.1:8080").unwrap()));
+        assert!(is_local_host(&Url::parse("http://10.0.0.5").unwrap()));
+        assert!(is_local_host(&Url::parse("http://192.168.1.1").unwrap()));
+        assert!(is_local_host(&Url::parse("http://[::ffff:127.0.0.1]").unwrap()));
+        assert!(!is_local_host(&Url::parse("http://100.64.0.1").unwrap()), "CGNAT must not allow unencrypted HTTP");
+        assert!(!is_local_host(&Url::parse("http://224.0.0.1").unwrap()));
+        assert!(!is_local_host(&Url::parse("http://255.255.255.255").unwrap()));
+
+        // check_public blocks CGNAT, multicast, broadcast, unspecified, IPv4-mapped IPv6, and allows public IPv6 literals.
+        for bad in ["http://127.0.0.1/a", "http://100.64.0.1/a", "http://0.0.0.0/a", "http://224.0.0.1/a", "http://[::ffff:10.0.0.1]/a", "http://[fe80::1]/a"] {
+            assert!(check_public(&Url::parse(bad).unwrap(), false).is_err(), "{bad} should be blocked");
+        }
+        assert!(check_public(&Url::parse("https://[2606:4700:4700::1111]/a").unwrap(), false).is_ok());
     }
 }

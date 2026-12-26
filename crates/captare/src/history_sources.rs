@@ -132,22 +132,26 @@ impl StoredSource {
     }
 }
 
+type StoredCache = (Instant, bool, HashMap<i64, StoredKind>);
+
 /// Non-blocking cache of which History ids exist in archives or backups, so rows and menus
-/// drawn on the UI thread never wait on SQLite.
-static STORED_IDS: Mutex<Option<(Instant, HashMap<i64, StoredKind>)>> = Mutex::new(None);
+/// drawn on the UI thread never wait on SQLite. The bool marks the map stale so readers keep
+/// seeing the last known set while a background refresh runs.
+static STORED_IDS: Mutex<Option<StoredCache>> = Mutex::new(None);
 /// Prevents spawning duplicate background refreshes.
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 /// One scan at a time.
 static SCANNING: AtomicBool = AtomicBool::new(false);
 
-/// Whether a file can be opened by an external app without risking execution of scripts
-/// or installers extracted from an archive.
+/// Whether a file can be opened by an external app without risking execution of scripts,
+/// installers, or active documents extracted from an archive or backup (allowlist).
 pub fn is_safe_to_open(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    if matches!(crate::archiving::kind_of(name), EntryKind::Image | EntryKind::Video | EntryKind::Text) {
+        return true;
+    }
     let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
-    !matches!(
-        ext.as_str(),
-        "exe" | "msi" | "msp" | "bat" | "cmd" | "ps1" | "psm1" | "vbs" | "vbe" | "js" | "jse" | "wsf" | "wsh" | "scr" | "com" | "pif" | "lnk" | "url" | "hta" | "cpl" | "reg" | "sh" | "desktop" | "appimage"
-    )
+    matches!(ext.as_str(), "pdf" | "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" | "aac" | "wma" | "weba" | "svgz")
 }
 
 /// Whether a member extension belongs to media/documents worth indexing from capture archives.
@@ -159,9 +163,12 @@ pub fn is_scanning() -> bool {
     SCANNING.load(Ordering::Relaxed)
 }
 
-/// Drop the cached set of archived/backed-up History ids so the next check refreshes it.
+/// Mark the cached set of archived/backed-up History ids stale so the next check refreshes
+/// it in the background without flashing entries as unstored meanwhile.
 pub fn invalidate() {
-    *STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    if let Some((_, stale, _)) = STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        *stale = true;
+    }
 }
 
 /// Refresh the cached map from the database (blocking; call off the UI thread).
@@ -178,7 +185,7 @@ pub fn refresh_cache_blocking(history: &Mutex<History>) {
             map.insert(id, StoredKind::Archive);
         }
     }
-    *STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), map));
+    *STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), false, map));
 }
 
 /// Fast, strictly non-blocking check whether a History entry has an archived or backup copy.
@@ -187,7 +194,7 @@ pub fn stored_kind(history_id: i64, cx: &App) -> Option<StoredKind> {
     let (hit, stale) = {
         let g = STORED_IDS.lock().unwrap_or_else(|e| e.into_inner());
         match g.as_ref() {
-            Some((at, map)) => (map.get(&history_id).copied(), at.elapsed() >= Duration::from_secs(10)),
+            Some((at, marked_stale, map)) => (map.get(&history_id).copied(), *marked_stale || at.elapsed() >= Duration::from_secs(10)),
             None => (None, true),
         }
     };
@@ -212,7 +219,8 @@ pub fn candidates_blocking(history: &Mutex<History>, history_id: i64) -> Vec<Sto
     if let Ok(bk) = h.backup_all_for(history_id) {
         all.extend(bk.into_iter().map(StoredSource::Backup));
     }
-    all.sort_by_key(|s| (!s.reachable(), s.is_remote()));
+    drop(h);
+    all.sort_by_cached_key(|s| (!s.reachable(), s.is_remote()));
     all
 }
 
@@ -222,7 +230,8 @@ pub fn lookup_blocking(history: &Mutex<History>, history_id: i64) -> Option<Stor
 }
 
 /// Copy a plain local mirror file into Captare's private scratch folder so opening it in an
-/// external app never overwrites the backup copy. Returns the scratch copy path.
+/// external app never overwrites the backup copy. Writes atomically via `.partial` and
+/// re-copies if the existing scratch copy differs in size or modification time.
 pub fn copy_for_open_blocking(src: &StoredSource, direct: &Path) -> Result<PathBuf> {
     let scratch = crate::archiving::scratch_dir();
     let dest = scratch.join("open").join(src.cache_key());
@@ -230,9 +239,27 @@ pub fn copy_for_open_blocking(src: &StoredSource, direct: &Path) -> Result<PathB
     let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
     captare_core::fsutil::ensure_private_dir(&dest)?;
     let fname = direct.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let out = dest.join(captare_core::fsutil::sanitize_file_name(fname));
-    if !out.exists() {
-        std::fs::copy(direct, &out)?;
+    let clean = captare_core::fsutil::sanitize_file_name(fname);
+    let out = dest.join(&clean);
+    let src_meta = std::fs::metadata(direct)?;
+    let src_stamp = (src_meta.len(), src_meta.modified().ok());
+    let fresh = std::fs::metadata(&out).ok().is_some_and(|m| (m.len(), m.modified().ok()) == src_stamp);
+    if !fresh {
+        let partial = dest.join(format!("{clean}.{}.partial", uuid::Uuid::new_v4().simple()));
+        let res = (|| -> std::io::Result<()> {
+            std::fs::copy(direct, &partial)?;
+            let f = std::fs::OpenOptions::new().write(true).open(&partial)?;
+            if let Some(m) = src_stamp.1 {
+                let _ = f.set_modified(m);
+            }
+            captare_core::fsutil::to_disk(&f)?;
+            drop(f);
+            std::fs::rename(&partial, &out)
+        })();
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(&partial);
+            return Err(e.into());
+        }
     }
     Ok(out)
 }
@@ -825,5 +852,15 @@ mod tests {
         assert_eq!(src_bk.container_path(), bk_arch.as_path());
         let out_bk = extract_blocking_in(&src_bk, &env, &Unlock::default(), scratch.path()).unwrap();
         assert_eq!(std::fs::read(&out_bk).unwrap(), b"bk-bytes");
+    }
+
+    #[test]
+    fn safe_to_open_uses_allowlist() {
+        for ok in ["a.png", "b.jpg", "c.mp4", "d.txt", "e.pdf", "f.mp3", "g.opus", "h.csv"] {
+            assert!(is_safe_to_open(Path::new(ok)), "{ok} should be allowed");
+        }
+        for bad in ["a.exe", "b.jar", "c.msc", "d.msix", "e.chm", "f.py", "g.iso", "h.run", "i.deb", "j.flatpakref", "k.docm", "l.desktop", "noext"] {
+            assert!(!is_safe_to_open(Path::new(bad)), "{bad} should be blocked");
+        }
     }
 }

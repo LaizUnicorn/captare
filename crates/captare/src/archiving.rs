@@ -545,7 +545,8 @@ pub fn clean_viewed(opened: &HashSet<i64>) {
         .chain(["remote", "links", "thumbs"].map(|d| dir.join(d)))
         .chain([work_dir()])
         .collect::<HashSet<_>>();
-    // Preserve folders extracted by History (`open/a-*`, `open/bk-*`) and CLI runs (`cli-*`).
+    // Preserve folders extracted by History (`open/a-*`, `open/bk-*`), running scans (`list-*`),
+    // backup planning (`backup-plan`), and CLI runs (`cli-*`).
     let is_history = |p: &Path| {
         p.parent() == Some(files.as_path())
             && p.file_name().is_some_and(|n| {
@@ -553,8 +554,14 @@ pub fn clean_viewed(opened: &HashSet<i64>) {
                 s.starts_with("a-") || s.starts_with("bk-")
             })
     };
-    let cli = |p: &Path| p.parent() == Some(dir.as_path()) && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(CLI_SCRATCH));
-    clean(&dir, &|p| keep.contains(p) || is_history(p) || cli(p));
+    let active_scratch = |p: &Path| {
+        p.parent() == Some(dir.as_path())
+            && p.file_name().is_some_and(|n| {
+                let s = n.to_string_lossy();
+                s.starts_with(CLI_SCRATCH) || s.starts_with("list-") || s == "backup-plan"
+            })
+    };
+    clean(&dir, &|p| keep.contains(p) || is_history(p) || active_scratch(p));
 }
 
 fn clean(dir: &Path, keep: &dyn Fn(&Path) -> bool) {

@@ -1141,6 +1141,7 @@ impl MainWindow {
                 StoredPreview::Locked(src, locked) => {
                     let label = src.label();
                     let container = src.container_path().to_path_buf();
+                    let cancel_src = src.clone();
                     let is_pw = matches!(locked, captare_tools::archive::Locked::Password);
                     let pw_count = self.stored_pw_input.read(cx).as_str().chars().count().min(40);
                     let box_bg = with_alpha(gpui::rgb(0x000000), 0.85);
@@ -1213,7 +1214,7 @@ impl MainWindow {
                                     .child(button("lb-unlock-cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
                                         cx.stop_propagation();
                                         mw.stored_pw_input.update(cx, |s, cx| s.emplace("", cx));
-                                        mw.stored.remove(&id);
+                                        mw.stored.insert(id, StoredPreview::Remote(cancel_src.clone()));
                                         cx.notify();
                                     }))),
                             );
@@ -1228,7 +1229,7 @@ impl MainWindow {
                                 })))
                                 .child(button("lb-unlock-cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
                                     cx.stop_propagation();
-                                    mw.stored.remove(&id);
+                                    mw.stored.insert(id, StoredPreview::Remote(cancel_src.clone()));
                                     cx.notify();
                                 }))),
                         );
@@ -1305,10 +1306,6 @@ impl MainWindow {
         if matches!(self.stored.get(&id), Some(StoredPreview::Loading)) {
             return;
         }
-        let known_src = match self.stored.get(&id) {
-            Some(StoredPreview::Remote(s) | StoredPreview::Locked(s, _) | StoredPreview::Failed(_, s)) => Some(s.clone()),
-            _ => None,
-        };
         self.stored.insert(id, StoredPreview::Loading);
         let hist = AppState::get(cx).history.clone();
         let st = AppState::get(cx);
@@ -1320,13 +1317,11 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
-                    let candidates = match known_src {
-                        Some(s) => vec![s],
-                        None => crate::history_sources::candidates_blocking(&hist, id),
-                    };
+                    let candidates = crate::history_sources::candidates_blocking(&hist, id);
                     if candidates.is_empty() {
                         return StoredPreview::Missing;
                     }
+                    let mut first_locked = None;
                     let mut last_err = None;
                     for src in candidates {
                         if !src.reachable() {
@@ -1334,7 +1329,10 @@ impl MainWindow {
                             continue;
                         }
                         if src.is_remote() && !allow_remote {
-                            return StoredPreview::Remote(src);
+                            if first_locked.is_none() {
+                                return StoredPreview::Remote(src);
+                            }
+                            continue;
                         }
                         let pw = pw_map.get(src.container_path()).cloned().or_else(|| saved_pw.clone());
                         let key_file = key_map.get(src.container_path()).cloned().or_else(|| cfg_key.clone());
@@ -1346,15 +1344,21 @@ impl MainWindow {
                             }
                             Err(err) => {
                                 if let Some(locked) = captare_tools::archive::locked_out(&err) {
-                                    return StoredPreview::Locked(src, locked);
+                                    if first_locked.is_none() {
+                                        first_locked = Some((src, locked));
+                                    }
+                                    continue;
                                 }
                                 last_err = Some((src, err));
                             }
                         }
                     }
-                    match last_err {
-                        Some((src, err)) => StoredPreview::Failed(format!("{err:#}"), src),
-                        None => StoredPreview::Missing,
+                    if let Some((src, locked)) = first_locked {
+                        StoredPreview::Locked(src, locked)
+                    } else if let Some((src, err)) = last_err {
+                        StoredPreview::Failed(format!("{err:#}"), src)
+                    } else {
+                        StoredPreview::Missing
                     }
                 })
                 .await;
@@ -1593,9 +1597,11 @@ impl MainWindow {
                                 }
                                 if let Some(direct) = src.direct_local_path() {
                                     cx.spawn(async move |cx| {
-                                        if let Ok(copy) = cx.background_spawn(async move { crate::history_sources::copy_for_open_blocking(&src, &direct) }).await {
-                                            cx.update(|cx| AppState::get(cx).commands.send(Command::OpenPath { path: copy }));
-                                        }
+                                        let r = cx.background_spawn(async move { crate::history_sources::copy_for_open_blocking(&src, &direct) }).await;
+                                        cx.update(|cx| match r {
+                                            Ok(copy) => AppState::get(cx).commands.send(Command::OpenPath { path: copy }),
+                                            Err(e) => crate::pipeline::error(tr("Cannot open the file or folder"), &e, cx),
+                                        });
                                     })
                                     .detach();
                                     return;

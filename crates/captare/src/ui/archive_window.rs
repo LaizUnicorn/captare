@@ -530,7 +530,13 @@ impl ArchiveWindow {
                     w.busy = None;
                 }
                 match res {
-                    Ok(Done::Opened(path)) => AppState::get(cx).commands.send(Command::OpenPath { path }),
+                    Ok(Done::Opened(path)) => {
+                        if !crate::history_sources::is_safe_to_open(&path) {
+                            w.notice = Some((tr("This file type cannot be opened directly from an archive or backup.").to_string(), true));
+                        } else {
+                            AppState::get(cx).commands.send(Command::OpenPath { path });
+                        }
+                    }
                     Ok(Done::Previewed(p, thumb)) => {
                         // Unlocked: an earlier "wrong password" no longer applies.
                         if w.notice.as_ref().is_some_and(|n| n.1) {
@@ -612,6 +618,7 @@ impl ArchiveWindow {
                 return;
             }
             if self.asking.is_some() {
+                self.password.update(cx, |s, cx| s.emplace("", cx));
                 self.asking = None;
             } else if self.menu.is_open() {
                 self.menu.close();
