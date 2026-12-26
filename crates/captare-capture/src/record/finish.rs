@@ -166,7 +166,10 @@ pub(crate) fn replace_file(from: &Path, to: &Path) -> Result<()> {
     let mut name = to.file_name().unwrap_or_default().to_os_string();
     name.push(".part");
     let part = to.with_file_name(name);
-    let r = std::fs::copy(from, &part).and_then(|_| std::fs::rename(&part, to));
+    let r = std::fs::copy(from, &part)
+        .and_then(|_| std::fs::OpenOptions::new().write(true).open(&part))
+        .and_then(|f| captare_core::fsutil::to_disk(&f))
+        .and_then(|_| std::fs::rename(&part, to));
     if r.is_err() {
         let _ = std::fs::remove_file(&part);
     }

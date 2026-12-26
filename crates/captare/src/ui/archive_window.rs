@@ -113,6 +113,8 @@ pub struct ArchiveWindow {
     asking: Option<(PathBuf, Locked, Job)>,
     /// Passwords typed this session, per archive.
     passwords: HashMap<PathBuf, SecretString>,
+    /// Private key files chosen this session, per archive (doesn't overwrite Settings).
+    key_files: HashMap<PathBuf, PathBuf>,
     /// A History entry whose file to open once the list has loaded.
     open_after_load: Option<i64>,
     previews: HashMap<i64, Preview>,
@@ -294,6 +296,7 @@ pub fn open(cx: &mut App) {
                 busy: None,
                 asking: None,
                 passwords: HashMap::new(),
+                key_files: HashMap::new(),
                 open_after_load: None,
                 previews: HashMap::new(),
                 viewing: None,
@@ -472,7 +475,8 @@ impl ArchiveWindow {
             .get(archive)
             .cloned()
             .or_else(|| AppState::get(cx).secrets.get(crate::archiving::PASSWORD_KEY).filter(|p| !p.is_empty()).map(|p| SecretString::from(p.to_string())));
-        Unlock { password, key_file: cfg.key_file.clone() }
+        let key_file = self.key_files.get(archive).cloned().or_else(|| cfg.key_file.clone());
+        Unlock { password, key_file }
     }
 
     /// Take a file (or a whole archive) out, then show, open or save it.
@@ -484,6 +488,14 @@ impl ArchiveWindow {
             },
             Job::ExtractAll(a, _) => (a.clone(), None),
         };
+        if matches!(job, Job::Open(_))
+            && let Some(f) = &file
+            && !crate::history_sources::is_safe_to_open(Path::new(&f.member))
+        {
+            self.notice = Some((tr("This file type cannot be opened directly from an archive or backup.").to_string(), true));
+            cx.notify();
+            return;
+        }
         let remote = match &file {
             Some(f) => f.remote.clone(),
             None => self.archives.iter().find(|a| a.path == archive_path).and_then(|a| a.remote.clone()),
@@ -526,7 +538,13 @@ impl ArchiveWindow {
                     w.busy = None;
                 }
                 match res {
-                    Ok(Done::Opened(path)) => AppState::get(cx).commands.send(Command::OpenPath { path }),
+                    Ok(Done::Opened(path)) => {
+                        if !crate::history_sources::is_safe_to_open(&path) {
+                            w.notice = Some((tr("This file type cannot be opened directly from an archive or backup.").to_string(), true));
+                        } else {
+                            AppState::get(cx).commands.send(Command::OpenPath { path });
+                        }
+                    }
                     Ok(Done::Previewed(p, thumb)) => {
                         // Unlocked: an earlier "wrong password" no longer applies.
                         if w.notice.as_ref().is_some_and(|n| n.1) {
@@ -608,6 +626,7 @@ impl ArchiveWindow {
                 return;
             }
             if self.asking.is_some() {
+                self.password.update(cx, |s, cx| s.emplace("", cx));
                 self.asking = None;
             } else if self.menu.is_open() {
                 self.menu.close();
@@ -628,9 +647,6 @@ impl ArchiveWindow {
             return;
         }
         match ev.keystroke.key.as_str() {
-            "escape" if self.asking.is_some() => self.asking = None,
-            "escape" if self.menu.is_open() => self.menu.close(),
-            "escape" if self.viewing.is_some() => self.viewing = None,
             k if self.viewing.is_some() && self.player.clone().is_some_and(|p| p.update(cx, |p, cx| p.key(k, cx))) => {}
             "left" | "up" if self.viewing.is_some() => self.step(-1, cx),
             "right" | "down" if self.viewing.is_some() => self.step(1, cx),
@@ -760,9 +776,9 @@ impl ArchiveWindow {
             let _ = this.update(cx, |w, cx| {
                 match r.map(|f| f.into_iter().next()) {
                     Ok(Some(file)) => {
-                        AppState::update_config(cx, |c| c.archive.key_file = Some(file));
-                        w.unlocked(None);
-                        if let Some((_, _, job)) = w.asking.take() {
+                        if let Some((archive, _, job)) = w.asking.take() {
+                            w.key_files.insert(archive.clone(), file);
+                            w.unlocked(Some(&archive));
                             w.run(job, cx);
                         }
                     }
@@ -1166,6 +1182,7 @@ impl ArchiveWindow {
         if let Some((archive, locked, _)) = &self.asking {
             let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let cancel = icon_button("close", tr("Cancel"), t).size(px(22.0)).on_click(cx.listener(|w, _, _, cx| {
+                w.password.update(cx, |s, cx| s.emplace("", cx));
                 w.asking = None;
                 cx.notify();
             }));
@@ -1209,6 +1226,8 @@ impl ArchiveWindow {
                                     .top_0()
                                     .bottom_0()
                                     .left(px(9.0))
+                                    .right(px(9.0))
+                                    .overflow_hidden()
                                     .flex()
                                     .items_center()
                                     .text_sm()

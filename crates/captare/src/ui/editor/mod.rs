@@ -778,6 +778,21 @@ pub fn open_file(path: PathBuf, cx: &mut App) {
     .detach();
 }
 
+/// Open an image as an untitled copy so Save / Done prompts Save As instead of overwriting
+/// a backup or saving into Captare's temporary scratch cache.
+pub fn open_copy(path: PathBuf, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let img = cx.background_spawn(async move { captare_image::encode::open(&path) }).await;
+        cx.update(|cx| match img {
+            Ok(img) => {
+                drop(open(img, EditorMode::Untitled, cx));
+            }
+            Err(e) => crate::pipeline::error(tr("Cannot open image"), &e, cx),
+        });
+    })
+    .detach();
+}
+
 fn cursor_label(c: CursorType) -> &'static str {
     match c {
         CursorType::Arrow => tr("Arrow"),

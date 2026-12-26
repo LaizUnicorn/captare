@@ -413,6 +413,14 @@ pub(super) fn clear_history(type_to_clear: bool, cx: &mut Context<MainWindow>) {
             }
             mw.close_preview();
             mw.history = Default::default();
+            mw.stored.clear();
+            mw.linked.clear();
+            mw.stored_passwords.clear();
+            mw.stored_key_files.clear();
+            mw.thumbs_checked.clear();
+            mw.hover_anim = None;
+            crate::history_sources::invalidate();
+            crate::ui::archive_window::refresh(cx);
             refresh_history(cx);
         });
     })
@@ -1133,6 +1141,7 @@ impl MainWindow {
                 StoredPreview::Locked(src, locked) => {
                     let label = src.label();
                     let container = src.container_path().to_path_buf();
+                    let cancel_src = src.clone();
                     let is_pw = matches!(locked, captare_tools::archive::Locked::Password);
                     let pw_count = self.stored_pw_input.read(cx).as_str().chars().count().min(40);
                     let box_bg = with_alpha(gpui::rgb(0x000000), 0.85);
@@ -1185,6 +1194,8 @@ impl MainWindow {
                                             .top_0()
                                             .bottom_0()
                                             .left(px(9.0))
+                                            .right(px(9.0))
+                                            .overflow_hidden()
                                             .flex()
                                             .items_center()
                                             .text_sm()
@@ -1192,15 +1203,36 @@ impl MainWindow {
                                             .child("•".repeat(pw_count)),
                                     ),
                             )
-                            .child(button("lb-unlock-go", tr("Unlock"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
-                                cx.stop_propagation();
-                                mw.submit_stored_password(id, container.clone(), cx);
-                            })));
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("lb-unlock-go", tr("Unlock"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                        cx.stop_propagation();
+                                        mw.submit_stored_password(id, container.clone(), cx);
+                                    })))
+                                    .child(button("lb-unlock-cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                        cx.stop_propagation();
+                                        mw.stored_pw_input.update(cx, |s, cx| s.emplace("", cx));
+                                        mw.stored.insert(id, StoredPreview::Remote(cancel_src.clone()));
+                                        cx.notify();
+                                    }))),
+                            );
                     } else {
-                        card_el = card_el.child(button("lb-unlock-key", tr("Choose Key File…"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
-                            cx.stop_propagation();
-                            mw.choose_stored_key(id, cx);
-                        })));
+                        card_el = card_el.child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(button("lb-unlock-key", tr("Choose Key File…"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                    cx.stop_propagation();
+                                    mw.choose_stored_key(id, container.clone(), cx);
+                                })))
+                                .child(button("lb-unlock-cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                    cx.stop_propagation();
+                                    mw.stored.insert(id, StoredPreview::Remote(cancel_src.clone()));
+                                    cx.notify();
+                                }))),
+                        );
                     }
                     return Some(at().child(card_el));
                 }
@@ -1233,7 +1265,7 @@ impl MainWindow {
         if !matches!(e.kind, EntryKind::Image | EntryKind::Video) {
             return None;
         }
-        if crate::ui::archive_window::is_archived(id, cx) {
+        if !matches!(self.stored.get(&id), Some(StoredPreview::Missing)) && crate::ui::archive_window::is_archived(id, cx) {
             return Some(at().child(button("lb-archived", tr("Open from Archive"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
                 cx.stop_propagation();
                 mw.load_stored(id, true, cx);
@@ -1264,6 +1296,7 @@ impl MainWindow {
                 mw.notice = Some((mw.page, report.summary_line(), false));
                 mw.history_dirty = true;
                 mw.thumbs_checked.clear();
+                mw.stored.clear();
                 cx.notify();
             });
         });
@@ -1273,40 +1306,63 @@ impl MainWindow {
         if matches!(self.stored.get(&id), Some(StoredPreview::Loading)) {
             return;
         }
-        let known_src = match self.stored.get(&id) {
-            Some(StoredPreview::Remote(s) | StoredPreview::Locked(s, _) | StoredPreview::Failed(_, s)) => Some(s.clone()),
-            _ => None,
-        };
         self.stored.insert(id, StoredPreview::Loading);
         let hist = AppState::get(cx).history.clone();
         let st = AppState::get(cx);
         let env = crate::archiving_remote::Env { registry: st.registry.clone(), config: st.config.clone(), secrets: st.secrets.clone() };
         let pw_map = self.stored_passwords.clone();
+        let key_map = self.stored_key_files.clone();
         let cfg_key = AppState::config(cx).archive.key_file.clone();
         let saved_pw = AppState::get(cx).secrets.get(crate::archiving::PASSWORD_KEY).filter(|p| !p.is_empty()).map(|p| captare_tools::archive::SecretString::from(p.to_string()));
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
-                    let Some(src) = known_src.or_else(|| crate::history_sources::lookup_blocking(&hist, id)) else {
+                    let candidates = crate::history_sources::candidates_blocking(&hist, id);
+                    if candidates.is_empty() {
                         return StoredPreview::Missing;
-                    };
-                    if src.is_remote() && !allow_remote {
-                        return StoredPreview::Remote(src);
                     }
-                    let pw = pw_map.get(src.container_path()).cloned().or(saved_pw);
-                    let unlock = captare_tools::archive::Unlock { password: pw, key_file: cfg_key };
-                    match crate::history_sources::extract_blocking(&src, &env, &unlock) {
-                        Ok(p) => {
-                            let _ = crate::history_sources::cached_thumb(&src).or_else(|| crate::history_sources::make_thumb_blocking(&src, &p));
-                            StoredPreview::Ready(p, src)
+                    let mut first_locked = None;
+                    let mut last_err = None;
+                    for src in candidates {
+                        if !src.reachable() {
+                            if last_err.is_none() {
+                                last_err = Some((src.clone(), anyhow::anyhow!("{} is missing or unreachable", src.label())));
+                            }
+                            continue;
                         }
-                        Err(err) => {
-                            if let Some(locked) = captare_tools::archive::locked_out(&err) {
-                                StoredPreview::Locked(src, locked)
-                            } else {
-                                StoredPreview::Failed(format!("{err:#}"), src)
+                        if src.is_remote() {
+                            if first_locked.is_some() {
+                                continue;
+                            }
+                            if !allow_remote {
+                                return StoredPreview::Remote(src);
                             }
                         }
+                        let pw = pw_map.get(src.container_path()).cloned().or_else(|| saved_pw.clone());
+                        let key_file = key_map.get(src.container_path()).cloned().or_else(|| cfg_key.clone());
+                        let unlock = captare_tools::archive::Unlock { password: pw, key_file };
+                        match crate::history_sources::extract_blocking(&src, &env, &unlock) {
+                            Ok(p) => {
+                                let _ = crate::history_sources::cached_thumb(&src).or_else(|| crate::history_sources::make_thumb_blocking(&src, &p));
+                                return StoredPreview::Ready(p, src);
+                            }
+                            Err(err) => {
+                                if let Some(locked) = captare_tools::archive::locked_out(&err) {
+                                    if first_locked.is_none() {
+                                        first_locked = Some((src, locked));
+                                    }
+                                    continue;
+                                }
+                                last_err = Some((src, err));
+                            }
+                        }
+                    }
+                    if let Some((src, locked)) = first_locked {
+                        StoredPreview::Locked(src, locked)
+                    } else if let Some((src, err)) = last_err {
+                        StoredPreview::Failed(format!("{err:#}"), src)
+                    } else {
+                        StoredPreview::Missing
                     }
                 })
                 .await;
@@ -1332,12 +1388,12 @@ impl MainWindow {
         self.load_stored(id, true, cx);
     }
 
-    fn choose_stored_key(&mut self, id: i64, cx: &mut Context<Self>) {
+    fn choose_stored_key(&mut self, id: i64, container: std::path::PathBuf, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { crate::ui::dialogs::open_file_dialog(tr("Choose Your Private Key File"), false, false, &[]) }).await;
             let _ = this.update(cx, |mw, cx| {
                 if let Ok(Some(file)) = r.map(|f| f.into_iter().next()) {
-                    AppState::update_config(cx, |c| c.archive.key_file = Some(file));
+                    mw.stored_key_files.insert(container, file);
                     mw.load_stored(id, true, cx);
                 }
                 cx.notify();
@@ -1377,15 +1433,16 @@ impl MainWindow {
             self.load_stored(e.id, false, cx);
         }
         let stored_ready = match self.stored.get(&e.id) {
-            Some(StoredPreview::Ready(p, _)) if p.exists() => Some(p.clone()),
+            Some(StoredPreview::Ready(p, src)) if p.exists() => Some((p.clone(), src.clone())),
             _ => None,
         };
+        let stored_path = stored_ready.as_ref().map(|(p, _)| p.clone());
         let linked = match self.linked.get(&e.id) {
             Some(Linked::Ready(p)) => Some(p.clone()),
             _ => None,
         };
         // What is shown: the live file, else its extracted archive/backup copy, else its link.
-        let source = file.clone().or(stored_ready.clone()).or(linked);
+        let source = file.clone().or(stored_path.clone()).or(linked);
         let thumb = on_disk.thumb;
         let player = self.player_for(source.as_deref().filter(|p| crate::ui::player::plays(p)), cx);
         let (picture, size, still, moves, playing, failed) = match &player {
@@ -1449,7 +1506,10 @@ impl MainWindow {
         };
         let zoom_controls = self.zoom_controls(cx);
         let only_linked = self.only_linked(&e, source.is_some(), t, cx);
-        let f_open = file.clone().or(stored_ready.clone());
+        let live_open = file.clone();
+        let stored_for_open = stored_ready.clone();
+        let stored_for_edit = stored_ready.clone().filter(|_| e.kind == EntryKind::Image);
+        let f_open = live_open.clone().or(stored_path.clone());
         let f_edit = f_open.clone().filter(|_| e.kind == EntryKind::Image);
         let url = e.best_url().map(str::to_string);
         let url2 = url.clone();
@@ -1532,11 +1592,38 @@ impl MainWindow {
                     )
                     .when(zoomable, |d| d.child(zoom_controls))
                     .when_some(f_open, |d, f| {
-                        d.child(button("lb-open", tr("Open"), ButtonKind::Normal, t).on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::OpenPath { path: f.clone() })))
+                        let stored_opt = if live_open.is_none() { stored_for_open.clone() } else { None };
+                        d.child(button("lb-open", tr("Open"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
+                            if let Some((p, src)) = stored_opt.clone() {
+                                if !crate::history_sources::is_safe_to_open(&p) {
+                                    crate::pipeline::notify_text(tr("Blocked"), tr("This file type cannot be opened directly from an archive or backup"), cx);
+                                    return;
+                                }
+                                if let Some(direct) = src.direct_local_path() {
+                                    cx.spawn(async move |cx| {
+                                        let r = cx.background_spawn(async move { crate::history_sources::copy_for_open_blocking(&src, &direct) }).await;
+                                        cx.update(|cx| match r {
+                                            Ok(copy) => AppState::get(cx).commands.send(Command::OpenPath { path: copy }),
+                                            Err(e) => crate::pipeline::error(tr("Cannot open the file or folder"), &e, cx),
+                                        });
+                                    })
+                                    .detach();
+                                    return;
+                                }
+                            }
+                            AppState::get(cx).commands.send(Command::OpenPath { path: f.clone() });
+                        }))
                     })
                     .when_some(f_edit, |d, f| {
+                        let is_stored = live_open.is_none() && stored_for_edit.is_some();
                         d.child(
-                            button("lb-edit", tr("Annotate"), ButtonKind::Normal, t).on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::EditImage { path: f.clone() })),
+                            button("lb-edit", tr("Annotate"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
+                                if is_stored {
+                                    crate::ui::editor::open_copy(f.clone(), cx);
+                                } else {
+                                    AppState::get(cx).commands.send(Command::EditImage { path: f.clone() });
+                                }
+                            }),
                         )
                     })
                     .when_some(url.filter(|_| no_file), |d, u| {

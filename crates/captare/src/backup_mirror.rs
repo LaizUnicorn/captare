@@ -239,8 +239,9 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
     let dest = target.map(|t| (t, cfg.uploader_options(&t.id)));
     let root = match &dest {
         None => {
+            std::fs::create_dir_all(&cfg.backup.folder).with_context(|| format!("creating {}", cfg.backup.folder.display()))?;
             let r = cfg.backup.folder.join(FOLDER);
-            captare_core::fsutil::ensure_private_dir(&r).with_context(|| format!("creating {}", r.display()))?;
+            captare_core::fsutil::ensure_dir(&r, 0o700).with_context(|| format!("creating {}", r.display()))?;
             s.place = cfg.backup.folder.display().to_string();
             r.display().to_string()
         }
@@ -293,6 +294,11 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
                     std::fs::create_dir_all(p)?;
                 }
                 let size = archive::copy_file(&member.path, &dst, &lock)?;
+                #[cfg(unix)]
+                if member.name == "History/history.sqlite3" {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o600));
+                }
                 recorded_source = Some((dst, None));
                 Ok(size)
             }

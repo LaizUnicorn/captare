@@ -352,6 +352,20 @@ thread_local! {
     static PINS: std::cell::RefCell<Vec<gpui::AnyWindowHandle>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Pin a stored copy (from an archive or backup) without linking back to the file path, so
+/// Annotate never overwrites a mirror backup or saves edits into Captare's scratch directory.
+pub fn open_copy(path: PathBuf, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let p = path.clone();
+        let r = cx.background_spawn(async move { captare_image::encode::open(&p) }).await;
+        cx.update(|cx| match r {
+            Ok(img) => open(img, None, cx),
+            Err(e) => crate::pipeline::error(tr("Cannot open image"), &e, cx),
+        });
+    })
+    .detach();
+}
+
 /// Close every pinned image.
 pub fn close_all(cx: &mut App) {
     let pins = PINS.with(|p| std::mem::take(&mut *p.borrow_mut()));

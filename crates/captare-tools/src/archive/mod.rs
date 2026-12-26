@@ -460,6 +460,10 @@ pub fn copy_file(src: &Path, dst: &Path, lock: &Lock) -> Result<u64> {
     match lock {
         Lock::None => {
             fs::copy(src, &tmp)?;
+            // Flush through a writable handle: Windows rejects FlushFileBuffers on read-only handles.
+            if let Ok(f) = fs::OpenOptions::new().write(true).open(&tmp) {
+                captare_core::fsutil::to_disk(&f)?;
+            }
             if blake3::Hasher::new().update_reader(File::open(&tmp)?)?.finalize() != want {
                 bail!("the copy of {} doesn't match it", src.display());
             }

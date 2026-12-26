@@ -589,6 +589,10 @@ pub fn edited_search_field(key: ElementId, current: &str, what: &str, window: &m
     (follow(&key, &state, current, window, cx), el)
 }
 
+pub fn follow_field(key: &ElementId, state: &gpui::Entity<EditableTextState>, current: &str, window: &mut Window, cx: &mut App) -> Option<String> {
+    follow(key, state, current, window, cx)
+}
+
 /// What was typed into the field `key`, when it differs from `current`; a `current` that
 /// changed elsewhere goes into the field.
 fn follow(key: &ElementId, state: &gpui::Entity<EditableTextState>, current: &str, window: &mut Window, cx: &mut App) -> Option<String> {

@@ -34,9 +34,9 @@ pub(crate) use pages::workflows::is_tool;
 mod sidebar;
 pub(crate) use history::{FileState, alert_corner, alert_disc};
 
-/// When the backups were looked at, those that need a look (name and what's wrong), and how
-/// many there are.
-type BackupHealth = (std::time::Instant, Vec<(String, FileState)>, usize);
+/// When the backups were looked at, which folder, those that need a look (name and what's
+/// wrong), and how many there are.
+type BackupHealth = (std::time::Instant, std::path::PathBuf, Vec<(String, FileState)>, usize);
 mod zoom;
 
 pub struct MainWindow {
@@ -88,6 +88,10 @@ pub struct MainWindow {
     stored: std::collections::HashMap<i64, history::StoredPreview>,
     /// Session passwords typed for locked archives/backups in the lightbox.
     stored_passwords: std::collections::HashMap<std::path::PathBuf, captare_tools::archive::SecretString>,
+    /// Session private key files chosen for locked archives/backups in the lightbox.
+    stored_key_files: std::collections::HashMap<std::path::PathBuf, std::path::PathBuf>,
+    /// Secret keys currently revealed in Settings (masked by default).
+    revealed_secrets: std::collections::HashSet<String>,
     /// Password input for unlocking an archive/backup inside the lightbox.
     stored_pw_input: gpui::Entity<gpui_ce_elements::editable_text::EditableTextState>,
     /// The full-screen preview surface: `Some(None)` while it opens.
@@ -300,6 +304,8 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 linked: Default::default(),
                 stored: Default::default(),
                 stored_passwords: Default::default(),
+                stored_key_files: Default::default(),
+                revealed_secrets: Default::default(),
                 stored_pw_input: cx.new(|cx| gpui_ce_elements::editable_text::EditableTextState::new(gpui_ce_elements::editable_text::StringStorage::default(), cx)),
                 view: Default::default(),
                 focus: cx.focus_handle(),
@@ -932,13 +938,83 @@ impl MainWindow {
     }
 
     fn bound_secret(&mut self, key: String, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = Theme::get(cx).clone();
         let current = AppState::get(cx).secrets.get(&key).unwrap_or("").to_string();
-        let (edited, el) = edited_text_field(ElementId::Name(format!("secret-{key}").into()), &current, placeholder.into(), window, cx);
+        let revealed = self.revealed_secrets.contains(&key);
+        let id = ElementId::Name(format!("secret-{key}").into());
+        let state = gpui_ce_elements::editable_text::EditableTextState::use_keyed_init(id.clone(), window, cx, {
+            let initial = current.clone();
+            move |_, _| gpui_ce_elements::editable_text::StringStorage::from(initial)
+        });
+        let edited = follow_field(&id, &state, &current, window, cx);
         if let Some(now) = edited {
-            AppState::get_mut(cx).secrets.set_typed(key, now);
+            AppState::get_mut(cx).secrets.set_typed(key.clone(), now);
             save_soon(cx);
         }
-        el.into_any_element()
+        let dot_count = state.read(cx).as_str().chars().count().min(48);
+        let input = gpui_ce_elements::editable_text::text_input(id)
+            .state(state.downgrade())
+            .placeholder(placeholder)
+            .placeholder_color(t.text_muted)
+            .caret_color(hsla(t.accent))
+            .w_full()
+            .whitespace_nowrap()
+            .min_w_0()
+            .overflow_x_scroll()
+            .px_2()
+            .py(px(5.0))
+            .rounded(px(t.radius))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .text_sm()
+            .text_color(if revealed { t.text } else { with_alpha(t.text, 0.0) });
+        let field = if revealed {
+            div().relative().flex_1().min_w_0().child(input)
+        } else {
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .child(input)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(9.0))
+                        .right(px(9.0))
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .text_sm()
+                        .text_color(t.text)
+                        .child("•".repeat(dot_count)),
+                )
+        };
+        let key_toggle = key.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .w_full()
+            .min_w_0()
+            .child(field)
+            .child(
+                button(
+                    ElementId::Name(format!("secret-toggle-{key}").into()),
+                    if revealed { tr("Hide") } else { tr("Show") },
+                    ButtonKind::Normal,
+                    &t,
+                )
+                .on_click(cx.listener(move |mw, _, _, cx| {
+                    if !mw.revealed_secrets.remove(&key_toggle) {
+                        mw.revealed_secrets.insert(key_toggle.clone());
+                    }
+                    cx.notify();
+                })),
+            )
+            .into_any_element()
     }
 
     fn toggle(&self, id: &str, on: bool, f: impl Fn(&mut Config) + 'static, t: &Theme) -> gpui::Stateful<gpui::Div> {

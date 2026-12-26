@@ -3539,9 +3539,6 @@
 "Back up the history and its thumbnails" = "Kopiuj historię i jej miniatury"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer" = "Kopiuj ustawienia, przepływy pracy i własne programy wysyłające. Hasła i klucze pozostają zaszyfrowane dla tego komputera"
-
-# crates/captare/src/ui/main_window/pages/backup.rs
 "Back Up To" = "Kopiuj do"
 
 # crates/captare/src/ui/main_window/pages/backup.rs

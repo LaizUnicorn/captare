@@ -260,11 +260,38 @@ fn is_junk(name: &str) -> bool {
     name.starts_with('.') || ["desktop.ini", "thumbs.db"].contains(&lower.as_str()) || lower.ends_with(".partial") || lower.ends_with(".tmp")
 }
 
+fn path_starts_with(path: &Path, prefix: &Path) -> bool {
+    if prefix.as_os_str().is_empty() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let mut p = path.components();
+        for b in prefix.components() {
+            let Some(a) = p.next() else { return false };
+            if !a.as_os_str().to_string_lossy().eq_ignore_ascii_case(&b.as_os_str().to_string_lossy()) {
+                return false;
+            }
+        }
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(prefix)
+    }
+}
+
 /// Add the files under `dir` to `out`, named `prefix/…` with `/` separators. `keep` says
-/// which files go in; `skip` folders are left out (the backups themselves).
-fn walk(dir: &Path, prefix: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> bool, skip: &[PathBuf], seen: &mut HashSet<PathBuf>, out: &mut Vec<Member>) {
-    fn visit(dir: &Path, rel: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> bool, skip: &[PathBuf], seen: &mut HashSet<PathBuf>, out: &mut Vec<Member>, depth: usize) {
-        if depth > 16 || skip.iter().any(|s| dir.starts_with(s)) {
+/// which files go in; `skip` folders are left out (the backups themselves). When `skip_backups`
+/// is true (the backup folder is an ancestor of `dir`), only backup archives and the mirror
+/// subfolder are skipped instead of the entire capture folder.
+fn walk(dir: &Path, prefix: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> bool, skip: (&[PathBuf], Option<&Path>), seen: &mut HashSet<PathBuf>, out: &mut Vec<Member>) {
+    fn visit(dir: &Path, rel: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> bool, skip: (&[PathBuf], Option<&Path>), seen: &mut HashSet<PathBuf>, out: &mut Vec<Member>, depth: usize) {
+        let (skip_dirs, skip_mirror) = skip;
+        if depth > 16 || skip_dirs.iter().any(|s| path_starts_with(dir, s)) {
+            return;
+        }
+        if skip_mirror.is_some_and(|m| path_starts_with(dir, m)) {
             return;
         }
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -275,6 +302,9 @@ fn walk(dir: &Path, prefix: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> boo
             let name = e.file_name().to_string_lossy().to_string();
             let Ok(meta) = e.metadata() else { continue };
             if is_junk(&name) || meta.file_type().is_symlink() {
+                continue;
+            }
+            if skip_mirror.is_some() && meta.is_file() && is_backup_name(&name) {
                 continue;
             }
             let path = e.path();
@@ -296,7 +326,16 @@ pub(crate) fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<H
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     // Never the backups themselves, nor what a run works with.
-    let skip = vec![b.folder.clone(), work.to_path_buf(), crate::archiving::scratch_dir()];
+    let mirror_dir = if b.folder.as_os_str().is_empty() { None } else { Some(b.folder.join(crate::backup_mirror::FOLDER)) };
+    let base_skip = vec![b.folder.clone(), work.to_path_buf(), crate::archiving::scratch_dir()];
+    let work_skip = vec![work.to_path_buf(), crate::archiving::scratch_dir()];
+    let skip_for = |dir: &Path| {
+        if !b.folder.as_os_str().is_empty() && path_starts_with(dir, &b.folder) {
+            (work_skip.as_slice(), mirror_dir.as_deref())
+        } else {
+            (base_skip.as_slice(), None)
+        }
+    };
     let newer = |m: &std::fs::Metadata| since.is_none_or(|s| m.modified().is_ok_and(|t| t > s));
     let second = cfg.output.second_dir.clone();
     for (on, dir, prefix) in [(b.include_screenshots, &cfg.output.screenshots_dir, "Screenshots"), (b.include_screenshots, &second, "Second Folder"), (b.include_recordings, &cfg.recording.output_dir, "Recordings")] {
@@ -306,23 +345,36 @@ pub(crate) fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<H
         // Archives go in when chosen; other files when their folder is.
         let keep = |name: &str, m: &std::fs::Metadata| if is_archive_name(name) { b.include_archives } else { on } && newer(m);
         let before = out.len();
-        walk(dir, prefix, &keep, &skip, &mut seen, &mut out);
+        walk(dir, prefix, &keep, skip_for(dir), &mut seen, &mut out);
         log::debug!("backup: {} files from {} ({prefix})", out.len() - before, dir.display());
     }
     if b.include_history {
         let copy = work.join("history.sqlite3");
         let _ = std::fs::remove_file(&copy);
         history.lock().map_err(|_| anyhow!("the history database is unavailable"))?.copy_to(&copy).context("copying the history database")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o600));
+        }
         let meta = std::fs::metadata(&copy)?;
         out.push(Member { path: copy, name: "History/history.sqlite3".into(), size: meta.len(), modified: meta.modified().unwrap_or_else(|_| SystemTime::now()), may_go: false });
         let before = out.len();
-        walk(&captare_core::paths::thumbnails_dir(), "History/thumbnails", &|_, m| newer(m), &skip, &mut seen, &mut out);
+        let thumbs = captare_core::paths::thumbnails_dir();
+        walk(&thumbs, "History/thumbnails", &|_, m| newer(m), skip_for(&thumbs), &mut seen, &mut out);
         // Thumbnails come and go with the entries of the history while a backup runs.
         out[before..].iter_mut().for_each(|m| m.may_go = true);
     }
     if b.include_settings {
         let before = out.len();
-        walk(&captare_core::paths::config_dir(), "Settings", &|_, _| true, &skip, &mut seen, &mut out);
+        // On non-Windows, secrets.toml (and any secrets.toml.unreadable* copies) is plaintext:
+        // leave it out unless the backup is encrypted.
+        let keep_setting = |name: &str, _: &std::fs::Metadata| {
+            let is_secrets = name.to_ascii_lowercase().starts_with("secrets.toml");
+            !(is_secrets && !cfg!(windows) && !b.encrypt)
+        };
+        let cfg_dir = captare_core::paths::config_dir();
+        walk(&cfg_dir, "Settings", &keep_setting, skip_for(&cfg_dir), &mut seen, &mut out);
         log::debug!("backup: {} settings files", out.len() - before);
     }
     Ok(out)
@@ -498,7 +550,7 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
             s.link = r.url;
         }
         (None, _) => {
-            captare_core::fsutil::ensure_private_dir(&b.folder).with_context(|| format!("creating {}", b.folder.display()))?;
+            std::fs::create_dir_all(&b.folder).with_context(|| format!("creating {}", b.folder.display()))?;
             let made = archive::make(&Group { dir: b.folder.clone(), stem, members, folder: None }, &opts, &CANCEL)?;
             crate::integrity::record_file(history, &cfg.integrity, &made.path);
             record_backup_rows(history, &backup_rows, &made.path, None);
@@ -633,10 +685,22 @@ pub fn run(manual: bool, cx: &mut App) {
     let lock = match lock(&cfg, &AppState::get(cx).secrets) {
         Ok(l) => l,
         Err(e) => {
+            if !manual {
+                let now = chrono::Local::now().timestamp();
+                AppState::update_config(cx, |c| c.backup.last_run = c.backup.last_run.max(now - c.backup.interval.hours() * 3600 + 3600));
+            }
             crate::pipeline::error(tr("Backup"), &e, cx);
             return;
         }
     };
+    struct RunningGuard;
+    impl Drop for RunningGuard {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                RUNNING.store(false, Ordering::SeqCst);
+            }
+        }
+    }
     RUNNING.store(true, Ordering::SeqCst);
     CANCEL.store(false, Ordering::SeqCst);
     cx.refresh_windows();
@@ -644,7 +708,12 @@ pub fn run(manual: bool, cx: &mut App) {
     let env = crate::archiving_remote::Env { registry: AppState::get(cx).registry.clone(), config: cfg.clone(), secrets: AppState::get(cx).secrets.clone() };
     log::info!("{} backup started", if manual { "a" } else { "the scheduled" });
     cx.spawn(async move |cx| {
-        let r = cx.background_spawn(async move { run_blocking(&cfg, lock, &history, &env, chrono::Local::now()) }).await;
+        let r = cx
+            .background_spawn(async move {
+                let _guard = RunningGuard;
+                run_blocking(&cfg, lock, &history, &env, chrono::Local::now())
+            })
+            .await;
         cx.update(|cx| {
             RUNNING.store(false, Ordering::SeqCst);
             crate::ui::tools_remote::save_secrets(captare_upload::browse::take_updated_secrets(), cx);
@@ -864,5 +933,28 @@ pub(crate) mod tests {
         assert!(collect(&cfg, None, &h, &work).unwrap().iter().all(|m| m.may_go == m.name.starts_with("History/thumbnails/")));
         // Changes only: nothing is newer than now.
         assert!(collect(&cfg, Some(SystemTime::now() + Duration::from_secs(60)), &h, &work).unwrap().iter().all(|m| m.name.starts_with("History/")));
+    }
+
+    #[test]
+    fn backup_folder_as_ancestor_still_collects_captures() {
+        let t = tempfile::tempdir().unwrap();
+        let backups = t.path().join("Captare");
+        let shots = backups.join("Screenshots");
+        let mirror = backups.join(crate::backup_mirror::FOLDER);
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::create_dir_all(&mirror).unwrap();
+        std::fs::write(shots.join("keep.png"), "k").unwrap();
+        std::fs::write(shots.join(n("2026-01-01 1200 Full")), "skip").unwrap();
+        std::fs::write(mirror.join("mirrored.png"), "skip").unwrap();
+        let mut cfg = Config::default();
+        cfg.output.screenshots_dir = shots;
+        cfg.recording.output_dir = PathBuf::new();
+        cfg.backup.folder = backups;
+        (cfg.backup.include_history, cfg.backup.include_settings, cfg.backup.include_archives) = (false, false, false);
+        let h = Mutex::new(History::open_in_memory().unwrap());
+        let work = t.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let names: Vec<String> = collect(&cfg, None, &h, &work).unwrap().into_iter().map(|m| m.name).collect();
+        assert_eq!(names, ["Screenshots/keep.png"]);
     }
 }

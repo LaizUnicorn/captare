@@ -253,6 +253,10 @@ pub struct HistoryWindow {
     source_errors: HashMap<i64, String>,
     /// Session passwords typed for locked archives/backups.
     passwords: HashMap<PathBuf, captare_tools::archive::SecretString>,
+    /// Session private key files chosen for locked archives/backups (doesn't overwrite Settings).
+    key_files: HashMap<PathBuf, PathBuf>,
+    /// Actions queued while an entry's archive/backup copy is still extracting.
+    pending_actions: HashMap<i64, Action>,
     /// Locked archive/backup waiting for a password or key: (container, lock, entry id, pending action).
     asking_unlock: Option<(PathBuf, captare_tools::archive::Locked, i64, Option<Action>)>,
     /// Password input for the inline unlock banner.
@@ -405,6 +409,8 @@ fn open_view(stats: bool, cx: &mut App) {
                 source_loading: std::collections::HashSet::new(),
                 source_errors: HashMap::new(),
                 passwords: HashMap::new(),
+                key_files: HashMap::new(),
+                pending_actions: HashMap::new(),
                 asking_unlock: None,
                 unlock_password,
                 focus,
@@ -518,13 +524,13 @@ impl HistoryWindow {
                         let archived_ids = h.all_archived_history_ids().unwrap_or_default();
                         let backup_ids = h.all_backup_history_ids().unwrap_or_default();
                         let stored = |id: &i64| archived_ids.contains(id) || backup_ids.contains(id);
+                        drop(h);
                         states.retain(|id, st| !matches!(st, crate::ui::main_window::FileState::Missing | crate::ui::main_window::FileState::NotSaved) || !stored(id));
                         if hide {
                             let gone = |id: &i64| states.get(id) == Some(&crate::ui::main_window::FileState::Missing);
                             entries.retain(|e| !gone(&e.id) || stored(&e.id));
                             states.retain(|id, _| entries.iter().any(|e| e.id == *id));
                         }
-                        drop(h);
                         page.images.extend(entries.iter().filter_map(|e| grid_image(e, keep).map(|p| (e.id, p))));
                         page.states.extend(states);
                         page.entries.extend(entries);
@@ -616,6 +622,7 @@ impl HistoryWindow {
         if self.selected != Some(id) || self.marked.len() > 1 {
             self.confirm_delete = false;
             self.stop_editing();
+            self.unlock_password.update(cx, |s, cx| s.emplace("", cx));
         }
         self.selected = Some(id);
         self.anchor = Some(id);
@@ -647,12 +654,15 @@ impl HistoryWindow {
             return;
         }
         if self.source_loading.contains(&id) {
+            if let Some(action) = then {
+                self.pending_actions.insert(id, action);
+            }
             return;
         }
         let known_src = self.source_info.get(&id).cloned();
-        if let Some(src) = &known_src
-            && src.is_remote()
-            && !allow_remote
+        if !allow_remote
+            && then.is_none()
+            && known_src.as_ref().is_some_and(|s| s.is_remote())
         {
             return;
         }
@@ -660,38 +670,68 @@ impl HistoryWindow {
         let st = AppState::get(cx);
         let env = crate::archiving_remote::Env { registry: st.registry.clone(), config: st.config.clone(), secrets: st.secrets.clone() };
         let pw_map = self.passwords.clone();
+        let key_map = self.key_files.clone();
         let cfg_key = AppState::config(cx).archive.key_file.clone();
         let saved_pw = AppState::get(cx).secrets.get(crate::archiving::PASSWORD_KEY).filter(|p| !p.is_empty()).map(|p| captare_tools::archive::SecretString::from(p.to_string()));
+        if let Some(action) = then {
+            self.pending_actions.insert(id, action);
+        }
         self.source_loading.insert(id);
         self.source_errors.remove(&id);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let src = known_src.or_else(|| crate::history_sources::lookup_blocking(&hist, id));
-                    let Some(src) = src else {
+                    let candidates = crate::history_sources::candidates_blocking(&hist, id);
+                    if candidates.is_empty() {
                         return Ok(None);
-                    };
-                    if src.is_remote() && !allow_remote {
-                        let thumb = crate::history_sources::cached_thumb(&src);
-                        return Ok(Some((src, None, thumb)));
                     }
-                    if !src.reachable() {
-                        return Err((Some(src.clone()), anyhow::anyhow!("{} is missing or unreachable", src.label())));
-                    }
-                    let pw = pw_map.get(src.container_path()).cloned().or(saved_pw);
-                    let unlock = captare_tools::archive::Unlock { password: pw, key_file: cfg_key };
-                    match crate::history_sources::extract_blocking(&src, &env, &unlock) {
-                        Ok(path) => {
-                            let thumb = crate::history_sources::cached_thumb(&src).or_else(|| crate::history_sources::make_thumb_blocking(&src, &path));
-                            Ok(Some((src, Some(path), thumb)))
+                    let mut first_locked = None;
+                    let mut last_err = None;
+                    for src in candidates {
+                        if !src.reachable() {
+                            if last_err.is_none() {
+                                last_err = Some((Some(src.clone()), anyhow::anyhow!("{} is missing or unreachable", src.label())));
+                            }
+                            continue;
                         }
-                        Err(err) => Err((Some(src), err)),
+                        if src.is_remote() {
+                            if first_locked.is_some() {
+                                continue;
+                            }
+                            if !allow_remote {
+                                let thumb = crate::history_sources::cached_thumb(&src);
+                                return Ok(Some((src, None, thumb)));
+                            }
+                        }
+                        let pw = pw_map.get(src.container_path()).cloned().or_else(|| saved_pw.clone());
+                        let key_file = key_map.get(src.container_path()).cloned().or_else(|| cfg_key.clone());
+                        let unlock = captare_tools::archive::Unlock { password: pw, key_file };
+                        match crate::history_sources::extract_blocking(&src, &env, &unlock) {
+                            Ok(path) => {
+                                let thumb = crate::history_sources::cached_thumb(&src).or_else(|| crate::history_sources::make_thumb_blocking(&src, &path));
+                                return Ok(Some((src, Some(path), thumb)));
+                            }
+                            Err(err) => {
+                                if captare_tools::archive::locked_out(&err).is_some() {
+                                    if first_locked.is_none() {
+                                        first_locked = Some((Some(src), err));
+                                    }
+                                    continue;
+                                }
+                                last_err = Some((Some(src), err));
+                            }
+                        }
+                    }
+                    match first_locked.or(last_err) {
+                        Some(e) => Err(e),
+                        None => Ok(None),
                     }
                 })
                 .await;
             let _ = this.update(cx, |hw, cx| {
                 hw.source_loading.remove(&id);
+                let queued = hw.pending_actions.remove(&id);
                 match result {
                     Ok(None) => {}
                     Ok(Some((src, maybe_path, maybe_thumb))) => {
@@ -706,9 +746,13 @@ impl HistoryWindow {
                             if hw.asking_unlock.as_ref().is_some_and(|(_, _, aid, _)| *aid == id) {
                                 hw.asking_unlock = None;
                             }
-                            if let Some(action) = then {
+                            if let Some(action) = queued {
                                 hw.run_with_path(id, p, action, cx);
                             }
+                        } else if let Some(action) = queued
+                            && !allow_remote
+                        {
+                            hw.ensure_source(id, true, Some(action), cx);
                         }
                     }
                     Err((maybe_src, err)) => {
@@ -718,7 +762,7 @@ impl HistoryWindow {
                             hw.source_info.insert(id, src);
                             if let Some(locked) = captare_tools::archive::locked_out(&err) {
                                 hw.passwords.remove(&container);
-                                hw.asking_unlock = Some((container, locked, id, then));
+                                hw.asking_unlock = Some((container, locked, id, queued));
                                 hw.source_errors.insert(id, msg);
                                 cx.notify();
                                 return;
@@ -733,15 +777,46 @@ impl HistoryWindow {
         .detach();
     }
 
-    /// Execute an action directly on a resolved local file path (extracted or live).
-    fn run_with_path(&mut self, _id: i64, p: PathBuf, action: Action, cx: &mut Context<Self>) {
+    /// Execute an action directly on a stored file copy (never mutating a backup or saving
+    /// edits into Captare's temporary scratch directory).
+    fn run_with_path(&mut self, id: i64, p: PathBuf, action: Action, cx: &mut Context<Self>) {
         let commands = AppState::get(cx).commands.clone();
+        let src = self.source_info.get(&id).cloned();
         match action {
-            Action::OpenFile => commands.send(Command::OpenPath { path: p }),
-            Action::Edit => commands.send(Command::EditImage { path: p }),
-            Action::Pin => commands.send(Command::PinImage { path: p }),
-            Action::Reupload => crate::pipeline::upload_files(vec![p], None, cx),
-            Action::Reveal => commands.send(Command::RevealPath { path: p }),
+            Action::OpenFile => {
+                if !crate::history_sources::is_safe_to_open(&p) {
+                    self.notice = Some(tr("This file type cannot be opened directly from an archive or backup.").to_string());
+                    return;
+                }
+                if let Some(s) = src
+                    && let Some(direct) = s.direct_local_path()
+                {
+                    cx.spawn(async move |this, cx| {
+                        let r = cx.background_spawn(async move { crate::history_sources::copy_for_open_blocking(&s, &direct) }).await;
+                        let _ = this.update(cx, |hw, cx| match r {
+                            Ok(copy) => AppState::get(cx).commands.send(Command::OpenPath { path: copy }),
+                            Err(e) => {
+                                log::warn!("cannot copy stored file for opening: {e:#}");
+                                hw.notice = Some(trf!("Cannot open file: {error}", error = format!("{e:#}")));
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                    return;
+                }
+                commands.send(Command::OpenPath { path: p });
+            }
+            Action::Edit => crate::ui::editor::open_copy(p, cx),
+            Action::Pin => crate::ui::pin::open_copy(p, cx),
+            Action::Reupload => crate::pipeline::upload_files_as_copy(vec![p], None, cx),
+            Action::Reveal => {
+                if let Some(s) = src.filter(|s| !s.is_remote() && s.container_path().exists()) {
+                    commands.send(Command::RevealPath { path: s.container_path().to_path_buf() });
+                } else {
+                    commands.send(Command::RevealPath { path: p });
+                }
+            }
             _ => {}
         }
     }
@@ -763,12 +838,12 @@ impl HistoryWindow {
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { crate::ui::dialogs::open_file_dialog(tr("Choose Your Private Key File"), false, false, &[]) }).await;
             let _ = this.update(cx, |hw, cx| {
-                if let Ok(Some(file)) = r.map(|f| f.into_iter().next()) {
-                    AppState::update_config(cx, |c| c.archive.key_file = Some(file));
-                    if let Some((_, _, id, then)) = hw.asking_unlock.take() {
-                        hw.source_errors.remove(&id);
-                        hw.ensure_source(id, true, then, cx);
-                    }
+                if let Ok(Some(file)) = r.map(|f| f.into_iter().next())
+                    && let Some((container, _, id, then)) = hw.asking_unlock.take()
+                {
+                    hw.key_files.insert(container, file);
+                    hw.source_errors.remove(&id);
+                    hw.ensure_source(id, true, then, cx);
                 }
                 cx.notify();
             });
@@ -1090,8 +1165,10 @@ impl HistoryWindow {
         let has_stored = stored_src.is_some() || crate::history_sources::stored_kind(id, cx).is_some();
         match action {
             Action::OpenFile => {
-                if let Some(p) = file {
+                if let Some(p) = live_file_opt(&e) {
                     commands.send(Command::OpenPath { path: p });
+                } else if let Some(p) = file {
+                    self.run_with_path(id, p, Action::OpenFile, cx);
                 } else if has_stored {
                     self.ensure_source(id, true, Some(Action::OpenFile), cx);
                 }
@@ -1122,22 +1199,28 @@ impl HistoryWindow {
                 }
             }
             Action::Edit => {
-                if let Some(p) = file {
+                if let Some(p) = live_file_opt(&e) {
                     commands.send(Command::EditImage { path: p });
+                } else if let Some(p) = file {
+                    crate::ui::editor::open_copy(p, cx);
                 } else if has_stored {
                     self.ensure_source(id, true, Some(Action::Edit), cx);
                 }
             }
             Action::Pin => {
-                if let Some(p) = file {
+                if let Some(p) = live_file_opt(&e) {
                     commands.send(Command::PinImage { path: p });
+                } else if let Some(p) = file {
+                    crate::ui::pin::open_copy(p, cx);
                 } else if has_stored {
                     self.ensure_source(id, true, Some(Action::Pin), cx);
                 }
             }
             Action::Reupload => {
-                if let Some(p) = file {
+                if let Some(p) = live_file_opt(&e) {
                     crate::pipeline::upload_files(vec![p], None, cx);
+                } else if let Some(p) = file {
+                    crate::pipeline::upload_files_as_copy(vec![p], None, cx);
                 } else if has_stored {
                     self.ensure_source(id, true, Some(Action::Reupload), cx);
                 }
@@ -1589,6 +1672,10 @@ impl HistoryWindow {
             // Drawn last, above everything else.
             .children(menu)
     }
+}
+
+pub(crate) fn live_file_opt(e: &HistoryEntry) -> Option<PathBuf> {
+    e.file_path.clone().filter(|p| p.exists())
 }
 
 pub(crate) fn kind_icon(k: EntryKind) -> &'static str {

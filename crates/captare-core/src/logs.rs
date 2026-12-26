@@ -469,7 +469,13 @@ impl State {
         let today = Local::now().date_naive();
         let full = |f: &File| f.metadata().is_ok_and(|m| m.len() > MAX_FILE);
         if !self.file.as_ref().is_some_and(|(d, f)| *d == today && !full(f)) {
+            let new_day = self.file.as_ref().is_some_and(|(d, _)| *d != today);
+            let keep_days = self.settings.as_ref().map(|s| s.keep_days).unwrap_or(14);
             self.file = None;
+            if new_day {
+                let limit = std::time::Duration::from_secs(u64::from(keep_days.max(1)) * 24 * 60 * 60);
+                let _ = clean_dir(&dir(), limit, MAX_TOTAL);
+            }
             match open_for(today) {
                 Ok(f) => self.file = Some((today, f)),
                 Err(e) => return self.note_failure(&e),
