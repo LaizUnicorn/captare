@@ -2877,6 +2877,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "The history database is unavailable." = "The history database is unavailable."
 
+# crates/captare/src/ui/history_window/mod.rs
+"This file type cannot be opened directly from an archive or backup." = "This file type cannot be opened directly from an archive or backup."
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/history.rs
 "Scanning Captare folders, archives, and backups…" = "Scanning Captare folders, archives, and backups…"
 
@@ -3283,6 +3286,12 @@
 # crates/captare/src/ui/main_window/history.rs
 "{index} of {count}" = "{index} of {count}"
 
+# crates/captare/src/ui/main_window/history.rs
+"Blocked" = "Blocked"
+
+# crates/captare/src/ui/main_window/history.rs
+"This file type cannot be opened directly from an archive or backup" = "This file type cannot be opened directly from an archive or backup"
+
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/tools/body.rs
 "Open Link" = "Open Link"
 
@@ -3333,6 +3342,12 @@
 
 # crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Other" = "Other"
+
+# crates/captare/src/ui/main_window/mod.rs
+"Hide" = "Hide"
+
+# crates/captare/src/ui/main_window/mod.rs
+"Show" = "Show"
 
 # crates/captare/src/ui/main_window/pages/about.rs
 "Changelog" = "Changelog"
@@ -3674,7 +3689,13 @@
 "Back up the history and its thumbnails" = "Back up the history and its thumbnails"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer" = "Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer"
+"Back up settings, workflows and custom uploaders. Passwords stay encrypted for this Windows account; custom uploader (.sxcu) files may contain keys" = "Back up settings, workflows and custom uploaders. Passwords stay encrypted for this Windows account; custom uploader (.sxcu) files may contain keys"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up settings, workflows, custom uploaders and passwords inside the encrypted backup" = "Back up settings, workflows, custom uploaders and passwords inside the encrypted backup"
+
+# crates/captare/src/ui/main_window/pages/backup.rs
+"Back up settings, workflows and custom uploaders. Saved passwords (secrets.toml) are skipped unless backup encryption is turned on; custom uploader (.sxcu) files may contain keys" = "Back up settings, workflows and custom uploaders. Saved passwords (secrets.toml) are skipped unless backup encryption is turned on; custom uploader (.sxcu) files may contain keys"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
 "Back Up To" = "Back Up To"

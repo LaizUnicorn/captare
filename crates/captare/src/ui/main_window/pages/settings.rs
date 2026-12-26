@@ -409,13 +409,15 @@ impl MainWindow {
                     let (edited, field) = edited_text_field(ElementId::Name("log-days-custom".into()), &self.log_days_draft, "14".into(), window, cx);
                     if let Some(now) = edited {
                         let digits: String = now.chars().filter(|c| c.is_ascii_digit()).take(4).collect();
-                        self.log_days_draft = digits.clone();
                         if let Ok(n) = digits.parse::<u32>() {
                             let clamped = n.clamp(1, 3650);
+                            self.log_days_draft = clamped.to_string();
                             AppState::update_config(cx, |c| c.logging.keep_days = clamped);
+                        } else {
+                            self.log_days_draft = digits;
                         }
                     }
-                    let cur = logging.keep_days;
+                    let cur = logging.keep_days.max(1);
                     d.child(row(
                         tr("Custom Log Retention"),
                         Some(tr("Exact number of days to keep log files and crash reports (1–3650)")),

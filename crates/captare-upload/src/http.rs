@@ -71,8 +71,11 @@ fn is_cross_origin_safe_header(name: &str) -> bool {
 /// it needs no "Allow Insecure HTTP" (local AI servers, LAN self-hosting).
 pub fn is_local_host(url: &Url) -> bool {
     match url.host() {
-        Some(url::Host::Ipv4(a)) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        Some(url::Host::Ipv4(a)) => is_non_public_v4(a),
         Some(url::Host::Ipv6(a)) => {
+            if let Some(v4) = a.to_ipv4_mapped() {
+                return is_non_public_v4(v4);
+            }
             let s0 = a.segments()[0];
             a.is_loopback() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
         }
@@ -84,10 +87,16 @@ pub fn is_local_host(url: &Url) -> bool {
     }
 }
 
+fn is_non_public_v4(a: std::net::Ipv4Addr) -> bool {
+    let oct = a.octets();
+    let is_cgnat = oct[0] == 100 && (oct[1] & 0xc0) == 64;
+    a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast() || is_cgnat
+}
+
 /// Whether `host` (name or address, IPv6 with or without brackets) is this machine.
 pub fn is_loopback_host(host: &str) -> bool {
     let h = host.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
-    h == "localhost" || h.ends_with(".localhost") || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback())
+    h == "localhost" || h.ends_with(".localhost") || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.to_canonical().is_loopback())
 }
 
 /// Test copies (debug build + `CAPTARE_TEST_HOME`) connect only to this machine; anything
@@ -110,18 +119,17 @@ pub fn check_public(url: &Url, has_proxy: bool) -> Result<()> {
     }
     let Some(host) = url.host_str() else { bail!("URL has no host") };
     let port = url.port_or_known_default().unwrap_or(80);
-    if let Ok(addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)) {
-        for addr in addrs {
-            let is_local = match addr.ip() {
-                std::net::IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast(),
-                std::net::IpAddr::V6(a) => {
-                    let s0 = a.segments()[0];
-                    a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
-                }
-            };
-            if is_local {
-                bail!("refusing to download from a local or private address");
+    let addrs = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| anyhow::anyhow!("cannot resolve {host}: {e}"))?;
+    for addr in addrs {
+        let is_local = match addr.ip().to_canonical() {
+            std::net::IpAddr::V4(a) => is_non_public_v4(a),
+            std::net::IpAddr::V6(a) => {
+                let s0 = a.segments()[0];
+                a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
             }
+        };
+        if is_local {
+            bail!("refusing to download from a local or private address");
         }
     }
     Ok(())

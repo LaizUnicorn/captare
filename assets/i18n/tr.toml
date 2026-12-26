@@ -3539,9 +3539,6 @@
 "Back up the history and its thumbnails" = "Geçmişi ve küçük resimlerini yedekle"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer" = "Ayarları, iş akışlarını ve özel yükleyicileri yedekle. Parolalar ve anahtarlar bu bilgisayar için şifreli kalır"
-
-# crates/captare/src/ui/main_window/pages/backup.rs
 "Back Up To" = "Yedekleme yeri"
 
 # crates/captare/src/ui/main_window/pages/backup.rs

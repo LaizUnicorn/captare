@@ -215,6 +215,8 @@ impl HistoryWindow {
                                             .top_0()
                                             .bottom_0()
                                             .left(px(9.0))
+                                            .right(px(9.0))
+                                            .overflow_hidden()
                                             .flex()
                                             .items_center()
                                             .text_sm()
@@ -228,6 +230,7 @@ impl HistoryWindow {
                                     .gap_2()
                                     .child(button("hw-unlock-go", tr("Unlock"), ButtonKind::Primary, t).on_click(cx.listener(|hw, _, _, cx| hw.submit_unlock_password(cx))))
                                     .child(button("hw-unlock-no", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(|hw, _, _, cx| {
+                                        hw.unlock_password.update(cx, |s, cx| s.emplace("", cx));
                                         hw.asking_unlock = None;
                                         cx.notify();
                                     }))),
@@ -257,7 +260,7 @@ impl HistoryWindow {
                 );
             }
             if let Some(err) = src_err
-                && self.asking_unlock.is_none()
+                && !self.asking_unlock.as_ref().is_some_and(|(_, _, aid, _)| *aid == id)
             {
                 panel = panel.child(div().text_xs().text_color(t.danger).child(err));
             }

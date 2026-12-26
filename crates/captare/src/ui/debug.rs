@@ -310,7 +310,7 @@ impl Render for LogWindow {
             .child(div().flex_1())
             .child(
                 div()
-                    .id("debug-log-folder")
+                    .id("debug-log-folder-link")
                     .min_w_0()
                     .truncate()
                     .cursor_pointer()

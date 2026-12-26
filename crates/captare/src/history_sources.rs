@@ -135,8 +135,25 @@ impl StoredSource {
 /// Non-blocking cache of which History ids exist in archives or backups, so rows and menus
 /// drawn on the UI thread never wait on SQLite.
 static STORED_IDS: Mutex<Option<(Instant, HashMap<i64, StoredKind>)>> = Mutex::new(None);
+/// Prevents spawning duplicate background refreshes.
+static REFRESHING: AtomicBool = AtomicBool::new(false);
 /// One scan at a time.
 static SCANNING: AtomicBool = AtomicBool::new(false);
+
+/// Whether a file can be opened by an external app without risking execution of scripts
+/// or installers extracted from an archive.
+pub fn is_safe_to_open(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    !matches!(
+        ext.as_str(),
+        "exe" | "msi" | "msp" | "bat" | "cmd" | "ps1" | "psm1" | "vbs" | "vbe" | "js" | "jse" | "wsf" | "wsh" | "scr" | "com" | "pif" | "lnk" | "url" | "hta" | "cpl" | "reg" | "sh" | "desktop" | "appimage"
+    )
+}
+
+/// Whether a member extension belongs to media/documents worth indexing from capture archives.
+fn is_indexable_archive_member(name: &str) -> bool {
+    matches!(crate::archiving::kind_of(name), EntryKind::Image | EntryKind::Video | EntryKind::Text)
+}
 
 pub fn is_scanning() -> bool {
     SCANNING.load(Ordering::Relaxed)
@@ -151,9 +168,9 @@ pub fn invalidate() {
 pub fn refresh_cache_blocking(history: &Mutex<History>) {
     let Ok(h) = history.lock() else { return };
     let mut map = HashMap::new();
-    if let Ok(bk) = h.all_backup_history_ids() {
-        for id in bk {
-            map.insert(id, StoredKind::Backup);
+    if let Ok(bk) = h.all_backup_history_kinds() {
+        for (id, is_mirror) in bk {
+            map.insert(id, if is_mirror { StoredKind::BackupMirror } else { StoredKind::Backup });
         }
     }
     if let Ok(ar) = h.all_archived_history_ids() {
@@ -164,50 +181,60 @@ pub fn refresh_cache_blocking(history: &Mutex<History>) {
     *STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), map));
 }
 
-/// Fast, non-blocking check whether a History entry has an archived or backup copy.
+/// Fast, strictly non-blocking check whether a History entry has an archived or backup copy.
+/// Never queries SQLite on the UI thread; refreshes stale cache asynchronously.
 pub fn stored_kind(history_id: i64, cx: &App) -> Option<StoredKind> {
-    let stale = {
+    let (hit, stale) = {
         let g = STORED_IDS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, map)) = g.as_ref() {
-            if at.elapsed() < Duration::from_secs(10) {
-                return map.get(&history_id).copied();
-            }
-            true
-        } else {
-            true
+        match g.as_ref() {
+            Some((at, map)) => (map.get(&history_id).copied(), at.elapsed() >= Duration::from_secs(10)),
+            None => (None, true),
         }
     };
-    if stale
-        && let Ok(h) = AppState::get(cx).history.try_lock()
-    {
-        let mut map = HashMap::new();
-        if let Ok(bk) = h.all_backup_history_ids() {
-            for id in bk {
-                map.insert(id, StoredKind::Backup);
-            }
-        }
-        if let Ok(ar) = h.all_archived_history_ids() {
-            for id in ar {
-                map.insert(id, StoredKind::Archive);
-            }
-        }
-        let hit = map.get(&history_id).copied();
-        *STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), map));
-        return hit;
+    if stale && !REFRESHING.swap(true, Ordering::SeqCst) {
+        let hist = AppState::get(cx).history.clone();
+        std::thread::spawn(move || {
+            refresh_cache_blocking(&hist);
+            REFRESHING.store(false, Ordering::SeqCst);
+        });
     }
-    STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|(_, m)| m.get(&history_id).copied())
+    hit
 }
 
-/// Look up the best archived or backup source for `history_id` (archive first, then backup).
+/// All candidate archived or backup sources for `history_id` (archives first, then local
+/// mirror, then local backup archive, then remote backup). Reachable entries come first.
+pub fn candidates_blocking(history: &Mutex<History>, history_id: i64) -> Vec<StoredSource> {
+    let Ok(h) = history.lock() else { return Vec::new() };
+    let mut all = Vec::new();
+    if let Ok(ar) = h.archived_all_for(history_id) {
+        all.extend(ar.into_iter().map(StoredSource::Archive));
+    }
+    if let Ok(bk) = h.backup_all_for(history_id) {
+        all.extend(bk.into_iter().map(StoredSource::Backup));
+    }
+    all.sort_by_key(|s| (!s.reachable(), s.is_remote()));
+    all
+}
+
+/// Look up the best reachable archived or backup source for `history_id`.
 pub fn lookup_blocking(history: &Mutex<History>, history_id: i64) -> Option<StoredSource> {
-    let h = history.lock().ok()?;
-    if let Ok(Some(a)) = h.archived_for(history_id) {
-        return Some(StoredSource::Archive(a));
+    candidates_blocking(history, history_id).into_iter().next()
+}
+
+/// Copy a plain local mirror file into Captare's private scratch folder so opening it in an
+/// external app never overwrites the backup copy. Returns the scratch copy path.
+pub fn copy_for_open_blocking(src: &StoredSource, direct: &Path) -> Result<PathBuf> {
+    let scratch = crate::archiving::scratch_dir();
+    let dest = scratch.join("open").join(src.cache_key());
+    let lock = archive::making(&dest);
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    captare_core::fsutil::ensure_private_dir(&dest)?;
+    let fname = direct.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let out = dest.join(captare_core::fsutil::sanitize_file_name(fname));
+    if !out.exists() {
+        std::fs::copy(direct, &out)?;
     }
-    if let Ok(Some(b)) = h.backup_for(history_id) {
-        return Some(StoredSource::Backup(b));
-    }
-    None
+    Ok(out)
 }
 
 /// Build an [`Unlock`] from session passwords, the saved archive password, and configured key file.
@@ -359,40 +386,71 @@ fn is_capture_backup_member(member: &str) -> bool {
     BACKUP_CAPTURE_PREFIXES.iter().any(|p| member.starts_with(p))
 }
 
+/// Disposable private directory under Captare's scratch folder for `archive::list` calls,
+/// removed as soon as listing finishes so decrypted copies never linger.
+struct ListTemp(PathBuf);
+
+impl ListTemp {
+    fn new(archive: &Path) -> Option<Self> {
+        let digest = captare_core::integrity::hash_bytes(captare_core::integrity::HashAlgorithm::Sha3_256, archive.to_string_lossy().as_bytes());
+        let hex = digest.split_once(':').map_or(digest.as_str(), |(_, h)| h);
+        let dir = crate::archiving::scratch_dir().join(format!("list-{}-{}", std::process::id(), &hex[..12]));
+        let _ = std::fs::remove_dir_all(&dir);
+        captare_core::fsutil::ensure_private_dir(&dir).ok()?;
+        Some(Self(dir))
+    }
+}
+
+impl Drop for ListTemp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn is_junk(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     name.starts_with('.') || ["desktop.ini", "thumbs.db"].contains(&lower.as_str()) || lower.ends_with(".partial") || lower.ends_with(".tmp")
 }
 
 /// Find an existing History entry id matching `orig_path` or `(file_name, size)`, or create
-/// a new History entry for an unindexed archived/backed-up file.
-fn link_or_create_entry(h: &History, orig_path: Option<&Path>, file_name: &str, kind: EntryKind, size: u64, modified: DateTime<Local>) -> Result<i64> {
-    if let Some(p) = orig_path {
-        let ids = h.ids_for_file(p)?;
-        if let Some(&id) = ids.first() {
-            return Ok(id);
-        }
+/// a new History entry when allowed (`allow_create`, preventing manual scans from evicting
+/// genuine entries when `max_entries > 0`).
+fn link_existing_or_create(h: &History, orig_path: Option<&Path>, file_name: &str, kind: EntryKind, size: u64, modified: DateTime<Local>, allow_create: bool) -> Option<i64> {
+    if let Some(p) = orig_path
+        && let Ok(ids) = h.ids_for_file(p)
+        && let Some(&id) = ids.first()
+    {
+        return Some(id);
     }
-    if size > 0 {
-        let ids = h.ids_for_name_and_size(file_name, size)?;
-        if let Some(&id) = ids.first() {
-            return Ok(id);
-        }
+    if size > 0
+        && let Ok(ids) = h.ids_for_name_and_size(file_name, size)
+        && let Some(&id) = ids.first()
+    {
+        return Some(id);
+    }
+    if !allow_create {
+        return None;
     }
     let mut entry = HistoryEntry::new(kind, file_name);
     entry.created = modified;
     entry.size = (size > 0).then_some(size);
-    Ok(h.add(&entry)?)
+    h.add(&entry).ok()
 }
 
 /// Scan Captare directories, local archives, and local backup folders (both `Captare Backup ...`
 /// archives and `Captare Mirror/`) for unindexed files. Blocking; run on a background thread.
 pub fn scan_all_blocking(cfg: &Config, history: &Mutex<History>, unlock: &Unlock) -> ScanReport {
     let mut report = ScanReport::default();
-    let scratch = crate::archiving::scratch_dir();
+    if !cfg.history.enabled {
+        return report;
+    }
+    let max_entries = cfg.history.max_entries;
+    let can_add_entry = |h: &History| max_entries == 0 || h.count().unwrap_or(u64::MAX) < u64::from(max_entries);
 
-    // 1. Live files in Captare directories.
-    report.folder_files = crate::found_files::scan_capture_dirs_blocking(cfg, history);
+    // 1. Live files in Captare directories (only when Maximum Entries is All, matching found_files::wanted).
+    if max_entries == 0 {
+        report.folder_files = crate::found_files::scan_capture_dirs_blocking(cfg, history);
+    }
 
     // 2. Unindexed archives inside Captare directories.
     let known_archives = history.lock().ok().and_then(|h| h.archive_sources().ok()).unwrap_or_default();
@@ -413,7 +471,9 @@ pub fn scan_all_blocking(cfg: &Config, history: &Mutex<History>, unlock: &Unlock
         if known_archives.contains(&ap) {
             continue;
         }
-        match archive::list(&ap, unlock, &scratch) {
+        // Use a disposable private dir inside scratch so decrypted .7z.age / .zip.age copies vanish immediately after listing.
+        let Some(list_tmp) = ListTemp::new(&ap) else { continue };
+        match archive::list(&ap, unlock, &list_tmp.0) {
             Ok(members) => {
                 report.archives_scanned += 1;
                 let modified: DateTime<Local> = std::fs::metadata(&ap).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH).into();
@@ -423,7 +483,7 @@ pub fn scan_all_blocking(cfg: &Config, history: &Mutex<History>, unlock: &Unlock
                 let mut rows = Vec::new();
                 for (member, size) in members {
                     let fname = member.rsplit('/').next().unwrap_or(&member);
-                    if is_junk(fname) {
+                    if is_junk(fname) || !is_indexable_archive_member(fname) {
                         continue;
                     }
                     let kind = crate::archiving::kind_of(fname);
@@ -435,20 +495,17 @@ pub fn scan_all_blocking(cfg: &Config, history: &Mutex<History>, unlock: &Unlock
                     } else {
                         Some(guess2)
                     };
-                    if let Ok(hid) = link_or_create_entry(&h, orig.as_deref(), fname, kind, size, modified) {
-                        let already = h.has_archived_member(&ap, &member).unwrap_or(false);
-                        if !already {
-                            rows.push(ArchivedFile {
-                                id: 0,
-                                archive: ap.clone(),
-                                member,
-                                kind,
-                                size,
-                                modified,
-                                history_id: Some(hid),
-                                remote: None,
-                            });
-                        }
+                    if let Some(hid) = link_existing_or_create(&h, orig.as_deref(), fname, kind, size, modified, can_add_entry(&h)) {
+                        rows.push(ArchivedFile {
+                            id: 0,
+                            archive: ap.clone(),
+                            member,
+                            kind,
+                            size,
+                            modified,
+                            history_id: Some(hid),
+                            remote: None,
+                        });
                     }
                 }
                 if !rows.is_empty() {
@@ -473,7 +530,7 @@ pub fn scan_all_blocking(cfg: &Config, history: &Mutex<History>, unlock: &Unlock
 
     // 3. Local backup folder: Captare Mirror/ and Full/Changes backup archives.
     let backup_folder = &cfg.backup.folder;
-    if backup_folder.is_dir() {
+    if !backup_folder.as_os_str().is_empty() && backup_folder.is_dir() {
         let known_backups = history.lock().ok().and_then(|h| h.backup_sources().ok()).unwrap_or_default();
 
         // 3a. Mirror backup folder.
@@ -497,13 +554,17 @@ pub fn scan_all_blocking(cfg: &Config, history: &Mutex<History>, unlock: &Unlock
                     continue;
                 }
                 let Ok(meta) = std::fs::metadata(&mp) else { continue };
-                let size = meta.len();
+                let is_encrypted = archive::is_single_file(&mp);
+                let size = if is_encrypted { 0 } else { meta.len() };
                 let modified: DateTime<Local> = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH).into();
                 let raw_name = mp.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let plain_name = raw_name.strip_suffix(".age").or_else(|| raw_name.strip_suffix(".AGE")).unwrap_or(&raw_name);
+                if !is_indexable_archive_member(plain_name) {
+                    continue;
+                }
                 let kind = crate::archiving::kind_of(plain_name);
                 let orig = original_path_for_backup_member(cfg, &member);
-                if let Ok(hid) = link_or_create_entry(&h, orig.as_deref(), plain_name, kind, size, modified) {
+                if let Some(hid) = link_existing_or_create(&h, orig.as_deref(), plain_name, kind, size, modified, can_add_entry(&h)) {
                     rows.push(BackupFile {
                         id: 0,
                         source: mp,
@@ -545,7 +606,8 @@ pub fn scan_all_blocking(cfg: &Config, history: &Mutex<History>, unlock: &Unlock
             if known_backups.contains(&bp) {
                 continue;
             }
-            match archive::list(&bp, unlock, &scratch) {
+            let Some(list_tmp) = ListTemp::new(&bp) else { continue };
+            match archive::list(&bp, unlock, &list_tmp.0) {
                 Ok(members) => {
                     report.backups_scanned += 1;
                     let modified: DateTime<Local> = std::fs::metadata(&bp).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH).into();
@@ -556,12 +618,12 @@ pub fn scan_all_blocking(cfg: &Config, history: &Mutex<History>, unlock: &Unlock
                             continue;
                         }
                         let fname = member.rsplit('/').next().unwrap_or(&member);
-                        if is_junk(fname) {
+                        if is_junk(fname) || !is_indexable_archive_member(fname) {
                             continue;
                         }
                         let kind = crate::archiving::kind_of(fname);
                         let orig = original_path_for_backup_member(cfg, &member);
-                        if let Ok(hid) = link_or_create_entry(&h, orig.as_deref(), fname, kind, size, modified) {
+                        if let Some(hid) = link_existing_or_create(&h, orig.as_deref(), fname, kind, size, modified, can_add_entry(&h)) {
                             rows.push(BackupFile {
                                 id: 0,
                                 source: bp.clone(),
@@ -637,12 +699,19 @@ pub fn scan_all(cx: &mut App, on_done: impl FnOnce(ScanReport, &mut App) + 'stat
     if SCANNING.swap(true, Ordering::SeqCst) {
         return;
     }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SCANNING.store(false, Ordering::SeqCst);
+        }
+    }
     let cfg = AppState::config(cx).clone();
     let history = AppState::get(cx).history.clone();
     let unlock = unlock_for(Path::new(""), &HashMap::new(), cx);
     cx.spawn(async move |cx| {
+        let _guard = Guard;
         let report = cx.background_spawn(async move { scan_all_blocking(&cfg, &history, &unlock) }).await;
-        SCANNING.store(false, Ordering::SeqCst);
+        drop(_guard);
         cx.update(|cx| {
             crate::ui::main_window::refresh_history(cx);
             crate::ui::history_window::refresh(cx);
@@ -713,6 +782,7 @@ mod tests {
         cfg.output.screenshots_dir = shots.clone();
         cfg.recording.output_dir = shots.clone();
         cfg.backup.folder = backups.clone();
+        cfg.history.max_entries = 0;
         let history = Mutex::new(History::open_in_memory().unwrap());
 
         let report = scan_all_blocking(&cfg, &history, &Unlock::default());

@@ -3554,9 +3554,6 @@
 "Back up the history and its thumbnails" = "De geschiedenis en de miniaturen back-uppen"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer" = "Instellingen, workflows en eigen uploaders back-uppen. Wachtwoorden en sleutels blijven versleuteld voor deze computer"
-
-# crates/captare/src/ui/main_window/pages/backup.rs
 "Back Up To" = "Back-up naar"
 
 # crates/captare/src/ui/main_window/pages/backup.rs

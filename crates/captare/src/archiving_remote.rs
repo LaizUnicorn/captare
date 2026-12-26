@@ -489,12 +489,13 @@ fn pack_group(env: &Env, id: &str, g: &RemoteGroup, opts: &Options, history: &Mu
     let mut members = Vec::with_capacity(g.members.len());
     let mut used = HashSet::new();
     for (i, e) in g.members.iter().enumerate() {
-        let mut name = e.name.clone();
+        let base = captare_core::fsutil::sanitize_file_name(&e.name);
+        let mut name = base.clone();
         if !used.insert(name.to_lowercase()) {
-            name = format!("{i}-{}", e.name);
+            name = format!("{i}-{base}");
             used.insert(name.to_lowercase());
         }
-        let local = files_dir.join(&name);
+        let local = captare_core::fsutil::safe_join(&files_dir, &name)?;
         env.with(id, None, cancel, |reg, ctx| browse::download(reg, id, ctx, &e.path, &local)).with_context(|| format!("downloading {}", e.name))?;
         let size = std::fs::metadata(&local)?.len();
         if e.size.is_some_and(|s| s != size) {

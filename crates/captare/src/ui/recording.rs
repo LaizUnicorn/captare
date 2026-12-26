@@ -484,7 +484,10 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         let opts = cx.update(|cx| options(&origin, shown, &task, names, cx));
         let (mut opts, reserved) = match opts {
             Ok(o) => o,
-            Err(e) => return fail(&e, reply, cx),
+            Err(e) => {
+                cx.update(|cx| close_windows(reused_bar, reused_borders, reused_cam, cx));
+                return fail(&e, reply, cx);
+            }
         };
         if !gif {
             check_devices(&mut opts, cx).await;
@@ -508,9 +511,13 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         let ask = opts.clone();
         let prepared = match cx.background_spawn(t.follow(async move { record::prepare(&ask) })).await {
             Ok(p) => p,
-            Err(e) => return fail(&e, reply, cx),
+            Err(e) => {
+                cx.update(|cx| close_windows(reused_bar, reused_borders, reused_cam, cx));
+                return fail(&e, reply, cx);
+            }
         };
         if CANCEL.load(Ordering::SeqCst) {
+            cx.update(|cx| close_windows(reused_bar, reused_borders, reused_cam, cx));
             log::info!("{t}recording cancelled before the countdown");
             return crate::command::reply(reply, Reply::cancelled());
         }

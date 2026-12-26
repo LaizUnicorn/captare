@@ -539,11 +539,22 @@ fn clean_scratch() {
 pub fn clean_viewed(opened: &HashSet<i64>) {
     let dir = scratch_dir();
     let files = dir.join("open");
-    let keep = opened.iter().map(|id| files.join(id.to_string())).chain(["remote", "links"].map(|d| dir.join(d))).chain([work_dir()]).collect::<HashSet<_>>();
-    // Nor what a `captare archive extract` running now works with (its own folder,
-    // removed when it ends; leftovers go at the app's next start).
+    let keep = opened
+        .iter()
+        .map(|id| files.join(id.to_string()))
+        .chain(["remote", "links", "thumbs"].map(|d| dir.join(d)))
+        .chain([work_dir()])
+        .collect::<HashSet<_>>();
+    // Preserve folders extracted by History (`open/a-*`, `open/bk-*`) and CLI runs (`cli-*`).
+    let is_history = |p: &Path| {
+        p.parent() == Some(files.as_path())
+            && p.file_name().is_some_and(|n| {
+                let s = n.to_string_lossy();
+                s.starts_with("a-") || s.starts_with("bk-")
+            })
+    };
     let cli = |p: &Path| p.parent() == Some(dir.as_path()) && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(CLI_SCRATCH));
-    clean(&dir, &|p| keep.contains(p) || cli(p));
+    clean(&dir, &|p| keep.contains(p) || is_history(p) || cli(p));
 }
 
 fn clean(dir: &Path, keep: &dyn Fn(&Path) -> bool) {

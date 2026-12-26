@@ -3554,9 +3554,6 @@
 "Back up the history and its thumbnails" = "备份历史记录及其缩略图"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer" = "备份设置、工作流和自定义上传器。密码和密钥仍为此计算机加密"
-
-# crates/captare/src/ui/main_window/pages/backup.rs
 "Back Up To" = "备份到"
 
 # crates/captare/src/ui/main_window/pages/backup.rs

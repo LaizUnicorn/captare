@@ -3554,9 +3554,6 @@
 "Back up the history and its thumbnails" = "履歴とそのサムネイルをバックアップ"
 
 # crates/captare/src/ui/main_window/pages/backup.rs
-"Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer" = "設定、ワークフロー、カスタム アップローダーをバックアップします。パスワードとキーはこのコンピューター用に暗号化されたままです"
-
-# crates/captare/src/ui/main_window/pages/backup.rs
 "Back Up To" = "バックアップ先"
 
 # crates/captare/src/ui/main_window/pages/backup.rs

@@ -264,7 +264,7 @@ fn is_junk(name: &str) -> bool {
 /// which files go in; `skip` folders are left out (the backups themselves).
 fn walk(dir: &Path, prefix: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> bool, skip: &[PathBuf], seen: &mut HashSet<PathBuf>, out: &mut Vec<Member>) {
     fn visit(dir: &Path, rel: &str, keep: &dyn Fn(&str, &std::fs::Metadata) -> bool, skip: &[PathBuf], seen: &mut HashSet<PathBuf>, out: &mut Vec<Member>, depth: usize) {
-        if depth > 16 || skip.iter().any(|s| dir.starts_with(s)) {
+        if depth > 16 || skip.iter().any(|s| !s.as_os_str().is_empty() && dir.starts_with(s)) {
             return;
         }
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -322,7 +322,12 @@ pub(crate) fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<H
     }
     if b.include_settings {
         let before = out.len();
-        walk(&captare_core::paths::config_dir(), "Settings", &|_, _| true, &skip, &mut seen, &mut out);
+        // On non-Windows, secrets.toml is plaintext: leave it out unless the backup is encrypted.
+        let keep_setting = |name: &str, _: &std::fs::Metadata| {
+            let is_secrets = name.eq_ignore_ascii_case("secrets.toml");
+            !(is_secrets && !cfg!(windows) && !b.encrypt)
+        };
+        walk(&captare_core::paths::config_dir(), "Settings", &keep_setting, &skip, &mut seen, &mut out);
         log::debug!("backup: {} settings files", out.len() - before);
     }
     Ok(out)
@@ -498,7 +503,7 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
             s.link = r.url;
         }
         (None, _) => {
-            captare_core::fsutil::ensure_private_dir(&b.folder).with_context(|| format!("creating {}", b.folder.display()))?;
+            std::fs::create_dir_all(&b.folder).with_context(|| format!("creating {}", b.folder.display()))?;
             let made = archive::make(&Group { dir: b.folder.clone(), stem, members, folder: None }, &opts, &CANCEL)?;
             crate::integrity::record_file(history, &cfg.integrity, &made.path);
             record_backup_rows(history, &backup_rows, &made.path, None);

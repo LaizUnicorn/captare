@@ -23,12 +23,13 @@ impl MainWindow {
         if b.destination.is_some() || !AppState::config(cx).integrity.enabled {
             return None;
         }
-        let stale = self.backup_health.as_ref().is_none_or(|(at, _, _)| at.elapsed() > std::time::Duration::from_secs(30));
+        let stale = self.backup_health.as_ref().is_none_or(|(at, f, _, _)| f != &b.folder || at.elapsed() > std::time::Duration::from_secs(30));
         if stale {
             // Marked fresh now, so one look runs at a time.
-            let kept = self.backup_health.take().map(|(_, bad, n)| (bad, n)).unwrap_or_default();
-            self.backup_health = Some((std::time::Instant::now(), kept.0, kept.1));
+            let kept = self.backup_health.take().filter(|(_, f, _, _)| f == &b.folder).map(|(_, _, bad, n)| (bad, n)).unwrap_or_default();
+            self.backup_health = Some((std::time::Instant::now(), b.folder.clone(), kept.0, kept.1));
             let (folder, hist) = (b.folder.clone(), AppState::get(cx).history.clone());
+            let folder_key = folder.clone();
             cx.spawn(async move |this, cx| {
                 let found = cx
                     .background_spawn(async move {
@@ -48,13 +49,13 @@ impl MainWindow {
                     })
                     .await;
                 let _ = this.update(cx, |mw, cx| {
-                    mw.backup_health = Some((std::time::Instant::now(), found.0, found.1));
+                    mw.backup_health = Some((std::time::Instant::now(), folder_key, found.0, found.1));
                     cx.notify();
                 });
             })
             .detach();
         }
-        let (_, bad, total) = self.backup_health.as_ref()?;
+        let (_, _, bad, total) = self.backup_health.as_ref()?;
         if *total == 0 {
             return None;
         }
@@ -180,7 +181,13 @@ impl MainWindow {
                 .child(row(tr("History"), Some(tr("Back up the history and its thumbnails")), self.toggle("backup-history", b.include_history, |c| c.backup.include_history = !c.backup.include_history, t), t))
                 .child(row(
                     tr("Settings"),
-                    Some(tr("Back up settings, workflows and custom uploaders. Passwords and keys stay encrypted for this computer")),
+                    Some(if cfg!(windows) {
+                        tr("Back up settings, workflows and custom uploaders. Passwords stay encrypted for this Windows account; custom uploader (.sxcu) files may contain keys")
+                    } else if b.encrypt {
+                        tr("Back up settings, workflows, custom uploaders and passwords inside the encrypted backup")
+                    } else {
+                        tr("Back up settings, workflows and custom uploaders. Saved passwords (secrets.toml) are skipped unless backup encryption is turned on; custom uploader (.sxcu) files may contain keys")
+                    }),
                     self.toggle("backup-settings", b.include_settings, |c| c.backup.include_settings = !c.backup.include_settings, t),
                     t,
                 ))
@@ -254,8 +261,13 @@ impl MainWindow {
                         .when(b.destination.is_none(), |d| {
                             let dir = b.folder.clone();
                             d.child(icon_text_button("backup-open", "folder", tr("Open Backup Folder"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
-                                let _ = captare_core::fsutil::ensure_private_dir(&dir);
-                                AppState::get(cx).commands.send(Command::OpenPath { path: dir.clone() });
+                                let d = dir.clone();
+                                let open = dir.clone();
+                                cx.spawn(async move |cx| {
+                                    let _ = cx.background_spawn(async move { std::fs::create_dir_all(&d) }).await;
+                                    cx.update(|cx| AppState::get(cx).commands.send(Command::OpenPath { path: open }));
+                                })
+                                .detach();
                             }))
                         }),
                 ))

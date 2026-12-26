@@ -240,7 +240,7 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
     let root = match &dest {
         None => {
             let r = cfg.backup.folder.join(FOLDER);
-            captare_core::fsutil::ensure_private_dir(&r).with_context(|| format!("creating {}", r.display()))?;
+            std::fs::create_dir_all(&r).with_context(|| format!("creating {}", r.display()))?;
             s.place = cfg.backup.folder.display().to_string();
             r.display().to_string()
         }

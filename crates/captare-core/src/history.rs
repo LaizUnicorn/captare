@@ -1048,6 +1048,13 @@ impl History {
         Ok(())
     }
 
+    /// All archived copies for a history entry, newest first (for fallback if the newest is gone).
+    pub fn archived_all_for(&self, history_id: i64) -> Result<Vec<ArchivedFile>> {
+        let mut stmt = self.conn.prepare(&format!("SELECT {ARCHIVE_COLS} FROM archive_files WHERE history_id=?1 ORDER BY (dest IS NOT NULL) ASC, id DESC"))?;
+        let rows = stmt.query_map(params![history_id], row_to_archived)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Best backup copy for a history entry (prefers local mirror, then local archive, then remote).
     pub fn backup_for(&self, history_id: i64) -> Result<Option<BackupFile>> {
         Ok(self
@@ -1061,6 +1068,24 @@ impl History {
                 row_to_backup,
             )
             .optional()?)
+    }
+
+    /// All backup copies for a history entry, ordered local mirror → local archive → remote.
+    pub fn backup_all_for(&self, history_id: i64) -> Result<Vec<BackupFile>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {BACKUP_COLS} FROM backup_files WHERE history_id=?1
+             ORDER BY (dest IS NOT NULL) ASC, mirror DESC, modified DESC, id DESC"
+        ))?;
+        let rows = stmt.query_map(params![history_id], row_to_backup)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// History entry ids that have at least one backup copy recorded, and whether a local
+    /// mirror copy exists for each.
+    pub fn all_backup_history_kinds(&self) -> Result<std::collections::HashMap<i64, bool>> {
+        let mut stmt = self.conn.prepare("SELECT history_id, MAX(mirror) FROM backup_files WHERE history_id IS NOT NULL GROUP BY history_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// History entry ids that have at least one backup copy recorded.
