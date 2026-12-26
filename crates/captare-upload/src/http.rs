@@ -90,15 +90,20 @@ pub fn is_local_host(url: &Url) -> bool {
 fn is_non_public_v4(a: std::net::Ipv4Addr) -> bool {
     let oct = a.octets();
     let is_cgnat = oct[0] == 100 && (oct[1] & 0xc0) == 64;
-    a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast() || is_cgnat
+    let is_benchmark = oct[0] == 198 && (oct[1] == 18 || oct[1] == 19);
+    let is_reserved = oct[0] >= 240;
+    let is_this_net = oct[0] == 0;
+    a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast() || is_cgnat || is_benchmark || is_reserved || is_this_net
 }
 
 fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
     match ip.to_canonical() {
         std::net::IpAddr::V4(a) => is_non_public_v4(a),
         std::net::IpAddr::V6(a) => {
-            let s0 = a.segments()[0];
-            a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
+            let seg = a.segments();
+            let s0 = seg[0];
+            let is_nat64 = seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0;
+            a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80 || is_nat64
         }
     }
 }
@@ -1370,8 +1375,19 @@ mod tests {
         assert!(!is_local_host(&Url::parse("http://224.0.0.1").unwrap()));
         assert!(!is_local_host(&Url::parse("http://255.255.255.255").unwrap()));
 
-        // check_public blocks CGNAT, multicast, broadcast, unspecified, IPv4-mapped IPv6, and allows public IPv6 literals.
-        for bad in ["http://127.0.0.1/a", "http://100.64.0.1/a", "http://0.0.0.0/a", "http://224.0.0.1/a", "http://[::ffff:10.0.0.1]/a", "http://[fe80::1]/a"] {
+        // check_public blocks CGNAT, multicast, broadcast, unspecified, reserved, benchmark, NAT64, IPv4-mapped IPv6, and allows public IPv6 literals.
+        for bad in [
+            "http://127.0.0.1/a",
+            "http://100.64.0.1/a",
+            "http://0.0.0.0/a",
+            "http://0.1.2.3/a",
+            "http://198.18.0.1/a",
+            "http://240.0.0.1/a",
+            "http://224.0.0.1/a",
+            "http://[::ffff:10.0.0.1]/a",
+            "http://[fe80::1]/a",
+            "https://[64:ff9b::127.0.0.1]/a",
+        ] {
             assert!(check_public(&Url::parse(bad).unwrap(), false).is_err(), "{bad} should be blocked");
         }
         assert!(check_public(&Url::parse("https://[2606:4700:4700::1111]/a").unwrap(), false).is_ok());

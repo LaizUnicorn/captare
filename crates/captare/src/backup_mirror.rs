@@ -241,7 +241,7 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
         None => {
             std::fs::create_dir_all(&cfg.backup.folder).with_context(|| format!("creating {}", cfg.backup.folder.display()))?;
             let r = cfg.backup.folder.join(FOLDER);
-            captare_core::fsutil::ensure_private_dir(&r).with_context(|| format!("creating {}", r.display()))?;
+            captare_core::fsutil::ensure_dir(&r, 0o700).with_context(|| format!("creating {}", r.display()))?;
             s.place = cfg.backup.folder.display().to_string();
             r.display().to_string()
         }

@@ -690,15 +690,19 @@ impl HistoryWindow {
                     let mut last_err = None;
                     for src in candidates {
                         if !src.reachable() {
-                            last_err = Some((Some(src.clone()), anyhow::anyhow!("{} is missing or unreachable", src.label())));
+                            if last_err.is_none() {
+                                last_err = Some((Some(src.clone()), anyhow::anyhow!("{} is missing or unreachable", src.label())));
+                            }
                             continue;
                         }
-                        if src.is_remote() && !allow_remote {
-                            if first_locked.is_none() {
+                        if src.is_remote() {
+                            if first_locked.is_some() {
+                                continue;
+                            }
+                            if !allow_remote {
                                 let thumb = crate::history_sources::cached_thumb(&src);
                                 return Ok(Some((src, None, thumb)));
                             }
-                            continue;
                         }
                         let pw = pw_map.get(src.container_path()).cloned().or_else(|| saved_pw.clone());
                         let key_file = key_map.get(src.container_path()).cloned().or_else(|| cfg_key.clone());

@@ -2719,7 +2719,7 @@ fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>
             if !record_path {
                 plan.entry.file_path = None;
             }
-            let then = Afterwards { task: task.clone(), entry: plan.entry.clone(), temporary: f.path != f.original };
+            let then = Afterwards { task: task.clone(), entry: plan.entry.clone(), temporary: f.path != f.original || !record_path };
             // `after_capture` didn't run on this branch, so don't let a default copy task
             // block `upload.clear_clipboard`.
             let mut upload_task = task.clone();

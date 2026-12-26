@@ -1325,14 +1325,18 @@ impl MainWindow {
                     let mut last_err = None;
                     for src in candidates {
                         if !src.reachable() {
-                            last_err = Some((src.clone(), anyhow::anyhow!("{} is missing or unreachable", src.label())));
-                            continue;
-                        }
-                        if src.is_remote() && !allow_remote {
-                            if first_locked.is_none() {
-                                return StoredPreview::Remote(src);
+                            if last_err.is_none() {
+                                last_err = Some((src.clone(), anyhow::anyhow!("{} is missing or unreachable", src.label())));
                             }
                             continue;
+                        }
+                        if src.is_remote() {
+                            if first_locked.is_some() {
+                                continue;
+                            }
+                            if !allow_remote {
+                                return StoredPreview::Remote(src);
+                            }
                         }
                         let pw = pw_map.get(src.container_path()).cloned().or_else(|| saved_pw.clone());
                         let key_file = key_map.get(src.container_path()).cloned().or_else(|| cfg_key.clone());

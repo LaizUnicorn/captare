@@ -138,6 +138,8 @@ type StoredCache = (Instant, bool, HashMap<i64, StoredKind>);
 /// drawn on the UI thread never wait on SQLite. The bool marks the map stale so readers keep
 /// seeing the last known set while a background refresh runs.
 static STORED_IDS: Mutex<Option<StoredCache>> = Mutex::new(None);
+/// Incremented on every `invalidate()` so an in-flight refresh doesn't clear a newer mark.
+static CACHE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Prevents spawning duplicate background refreshes.
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 /// One scan at a time.
@@ -151,7 +153,7 @@ pub fn is_safe_to_open(path: &Path) -> bool {
         return true;
     }
     let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
-    matches!(ext.as_str(), "pdf" | "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" | "aac" | "wma" | "weba" | "svgz")
+    matches!(ext.as_str(), "pdf" | "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" | "aac" | "wma" | "weba")
 }
 
 /// Whether a member extension belongs to media/documents worth indexing from capture archives.
@@ -166,6 +168,7 @@ pub fn is_scanning() -> bool {
 /// Mark the cached set of archived/backed-up History ids stale so the next check refreshes
 /// it in the background without flashing entries as unstored meanwhile.
 pub fn invalidate() {
+    CACHE_GEN.fetch_add(1, Ordering::SeqCst);
     if let Some((_, stale, _)) = STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         *stale = true;
     }
@@ -173,6 +176,7 @@ pub fn invalidate() {
 
 /// Refresh the cached map from the database (blocking; call off the UI thread).
 pub fn refresh_cache_blocking(history: &Mutex<History>) {
+    let gen_before = CACHE_GEN.load(Ordering::SeqCst);
     let Ok(h) = history.lock() else { return };
     let mut map = HashMap::new();
     if let Ok(bk) = h.all_backup_history_kinds() {
@@ -185,7 +189,8 @@ pub fn refresh_cache_blocking(history: &Mutex<History>) {
             map.insert(id, StoredKind::Archive);
         }
     }
-    *STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), false, map));
+    let stale_after = CACHE_GEN.load(Ordering::SeqCst) != gen_before;
+    *STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), stale_after, map));
 }
 
 /// Fast, strictly non-blocking check whether a History entry has an archived or backup copy.
@@ -230,8 +235,8 @@ pub fn lookup_blocking(history: &Mutex<History>, history_id: i64) -> Option<Stor
 }
 
 /// Copy a plain local mirror file into Captare's private scratch folder so opening it in an
-/// external app never overwrites the backup copy. Writes atomically via `.partial` and
-/// re-copies if the existing scratch copy differs in size or modification time.
+/// external app never overwrites the backup copy. Writes atomically via `.partial`, clears
+/// read-only before flushing, and avoids overwriting an existing copy the user modified.
 pub fn copy_for_open_blocking(src: &StoredSource, direct: &Path) -> Result<PathBuf> {
     let scratch = crate::archiving::scratch_dir();
     let dest = scratch.join("open").join(src.cache_key());
@@ -240,26 +245,47 @@ pub fn copy_for_open_blocking(src: &StoredSource, direct: &Path) -> Result<PathB
     captare_core::fsutil::ensure_private_dir(&dest)?;
     let fname = direct.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let clean = captare_core::fsutil::sanitize_file_name(fname);
-    let out = dest.join(&clean);
+    let mut out = dest.join(&clean);
     let src_meta = std::fs::metadata(direct)?;
     let src_stamp = (src_meta.len(), src_meta.modified().ok());
-    let fresh = std::fs::metadata(&out).ok().is_some_and(|m| (m.len(), m.modified().ok()) == src_stamp);
-    if !fresh {
-        let partial = dest.join(format!("{clean}.{}.partial", uuid::Uuid::new_v4().simple()));
-        let res = (|| -> std::io::Result<()> {
-            std::fs::copy(direct, &partial)?;
-            let f = std::fs::OpenOptions::new().write(true).open(&partial)?;
+    if let Ok(existing) = std::fs::metadata(&out) {
+        let ex_stamp = (existing.len(), existing.modified().ok());
+        if ex_stamp == src_stamp {
+            return Ok(out);
+        }
+        // Preserve edits made externally in the previously opened scratch copy.
+        if let (Some(ex_m), Some(src_m)) = (ex_stamp.1, src_stamp.1)
+            && ex_m > src_m
+        {
+            let tag = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let (stem, ext) = match clean.rsplit_once('.') {
+                Some((s, e)) => (s, format!(".{e}")),
+                None => (clean.as_str(), String::new()),
+            };
+            out = dest.join(format!("{stem}-copy-{tag}{ext}"));
+        }
+    }
+    let partial = dest.join(format!("{clean}.{}.partial", uuid::Uuid::new_v4().simple()));
+    let res = (|| -> std::io::Result<()> {
+        std::fs::copy(direct, &partial)?;
+        if let Ok(mut perms) = std::fs::metadata(&partial).map(|m| m.permissions())
+            && perms.readonly()
+        {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(&partial, perms);
+        }
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&partial) {
             if let Some(m) = src_stamp.1 {
                 let _ = f.set_modified(m);
             }
             captare_core::fsutil::to_disk(&f)?;
-            drop(f);
-            std::fs::rename(&partial, &out)
-        })();
-        if let Err(e) = res {
-            let _ = std::fs::remove_file(&partial);
-            return Err(e.into());
         }
+        std::fs::rename(&partial, &out)
+    })();
+    if let Err(e) = res {
+        let _ = std::fs::remove_file(&partial);
+        return Err(e.into());
     }
     Ok(out)
 }
@@ -859,8 +885,44 @@ mod tests {
         for ok in ["a.png", "b.jpg", "c.mp4", "d.txt", "e.pdf", "f.mp3", "g.opus", "h.csv"] {
             assert!(is_safe_to_open(Path::new(ok)), "{ok} should be allowed");
         }
-        for bad in ["a.exe", "b.jar", "c.msc", "d.msix", "e.chm", "f.py", "g.iso", "h.run", "i.deb", "j.flatpakref", "k.docm", "l.desktop", "noext"] {
+        for bad in ["a.exe", "b.jar", "c.msc", "d.msix", "e.chm", "f.py", "g.iso", "h.run", "i.deb", "j.flatpakref", "k.docm", "l.desktop", "m.svg", "n.svgz", "noext"] {
             assert!(!is_safe_to_open(Path::new(bad)), "{bad} should be blocked");
         }
+    }
+
+    #[test]
+    fn copy_for_open_handles_readonly_and_preserves_newer_edits() {
+        let t = tempfile::tempdir().unwrap();
+        let src_file = t.path().join("ro.png");
+        std::fs::write(&src_file, b"orig").unwrap();
+        let mut perms = std::fs::metadata(&src_file).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&src_file, perms).unwrap();
+        let src = StoredSource::Backup(BackupFile {
+            id: 999991,
+            source: src_file.clone(),
+            member: "Screenshots/ro.png".into(),
+            kind: EntryKind::Image,
+            size: 4,
+            modified: Local::now(),
+            history_id: None,
+            remote: None,
+            mirror: true,
+        });
+        let first = copy_for_open_blocking(&src, &src_file).unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"orig");
+        // Simulate external edit making the scratch copy newer than the mirror source.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&first, b"edited-by-user").unwrap();
+        let second = copy_for_open_blocking(&src, &src_file).unwrap();
+        assert_ne!(first, second, "newer user edits in scratch copy must be kept");
+        assert_eq!(std::fs::read(&first).unwrap(), b"edited-by-user");
+        assert_eq!(std::fs::read(&second).unwrap(), b"orig");
+        // Clean up test scratch dir and read-only bit so tempdir deletes cleanly.
+        let mut p = std::fs::metadata(&src_file).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        let _ = std::fs::set_permissions(&src_file, p);
+        let _ = std::fs::remove_dir_all(crate::archiving::scratch_dir().join("open").join(src.cache_key()));
     }
 }

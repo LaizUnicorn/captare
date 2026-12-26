@@ -1193,14 +1193,14 @@
 # crates/captare/src/tray.rs
 "Captare: recording" = "Captare: recording"
 
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs
+"This file type cannot be opened directly from an archive or backup." = "This file type cannot be opened directly from an archive or backup."
+
 # crates/captare/src/ui/archive_window.rs
 "Taking {name} out of the archive…" = "Taking {name} out of the archive…"
 
 # crates/captare/src/ui/archive_window.rs
 "Extracting {name}…" = "Extracting {name}…"
-
-# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs
-"This file type cannot be opened directly from an archive or backup." = "This file type cannot be opened directly from an archive or backup."
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/tools/body.rs, crates/captare/src/ui/tools_extra/jobs.rs, crates/captare/src/ui/tools_more/bgremove.rs, crates/captare/src/ui/tools_more/photo.rs, crates/captare/src/ui/tools_more/pixel/mod.rs
 "Saved {path}" = "Saved {path}"

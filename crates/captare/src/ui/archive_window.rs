@@ -488,6 +488,14 @@ impl ArchiveWindow {
             },
             Job::ExtractAll(a, _) => (a.clone(), None),
         };
+        if matches!(job, Job::Open(_))
+            && let Some(f) = &file
+            && !crate::history_sources::is_safe_to_open(Path::new(&f.member))
+        {
+            self.notice = Some((tr("This file type cannot be opened directly from an archive or backup.").to_string(), true));
+            cx.notify();
+            return;
+        }
         let remote = match &file {
             Some(f) => f.remote.clone(),
             None => self.archives.iter().find(|a| a.path == archive_path).and_then(|a| a.remote.clone()),

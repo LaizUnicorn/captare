@@ -329,20 +329,23 @@ pub(crate) fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<H
     let mirror_dir = if b.folder.as_os_str().is_empty() { None } else { Some(b.folder.join(crate::backup_mirror::FOLDER)) };
     let base_skip = vec![b.folder.clone(), work.to_path_buf(), crate::archiving::scratch_dir()];
     let work_skip = vec![work.to_path_buf(), crate::archiving::scratch_dir()];
+    let skip_for = |dir: &Path| {
+        if !b.folder.as_os_str().is_empty() && path_starts_with(dir, &b.folder) {
+            (work_skip.as_slice(), mirror_dir.as_deref())
+        } else {
+            (base_skip.as_slice(), None)
+        }
+    };
     let newer = |m: &std::fs::Metadata| since.is_none_or(|s| m.modified().is_ok_and(|t| t > s));
     let second = cfg.output.second_dir.clone();
     for (on, dir, prefix) in [(b.include_screenshots, &cfg.output.screenshots_dir, "Screenshots"), (b.include_screenshots, &second, "Second Folder"), (b.include_recordings, &cfg.recording.output_dir, "Recordings")] {
         if (!on && !b.include_archives) || dir.as_os_str().is_empty() {
             continue;
         }
-        // If the backup folder is a strict ancestor of a capture root, skip only backup
-        // archives and `Captare Mirror/` rather than dropping every capture under it.
-        let ancestor = !b.folder.as_os_str().is_empty() && path_starts_with(dir, &b.folder) && !path_starts_with(&b.folder, dir);
-        let skip = if ancestor { (work_skip.as_slice(), mirror_dir.as_deref()) } else { (base_skip.as_slice(), None) };
         // Archives go in when chosen; other files when their folder is.
         let keep = |name: &str, m: &std::fs::Metadata| if is_archive_name(name) { b.include_archives } else { on } && newer(m);
         let before = out.len();
-        walk(dir, prefix, &keep, skip, &mut seen, &mut out);
+        walk(dir, prefix, &keep, skip_for(dir), &mut seen, &mut out);
         log::debug!("backup: {} files from {} ({prefix})", out.len() - before, dir.display());
     }
     if b.include_history {
@@ -357,7 +360,8 @@ pub(crate) fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<H
         let meta = std::fs::metadata(&copy)?;
         out.push(Member { path: copy, name: "History/history.sqlite3".into(), size: meta.len(), modified: meta.modified().unwrap_or_else(|_| SystemTime::now()), may_go: false });
         let before = out.len();
-        walk(&captare_core::paths::thumbnails_dir(), "History/thumbnails", &|_, m| newer(m), (base_skip.as_slice(), None), &mut seen, &mut out);
+        let thumbs = captare_core::paths::thumbnails_dir();
+        walk(&thumbs, "History/thumbnails", &|_, m| newer(m), skip_for(&thumbs), &mut seen, &mut out);
         // Thumbnails come and go with the entries of the history while a backup runs.
         out[before..].iter_mut().for_each(|m| m.may_go = true);
     }
@@ -369,7 +373,8 @@ pub(crate) fn collect(cfg: &Config, since: Option<SystemTime>, history: &Mutex<H
             let is_secrets = name.to_ascii_lowercase().starts_with("secrets.toml");
             !(is_secrets && !cfg!(windows) && !b.encrypt)
         };
-        walk(&captare_core::paths::config_dir(), "Settings", &keep_setting, (base_skip.as_slice(), None), &mut seen, &mut out);
+        let cfg_dir = captare_core::paths::config_dir();
+        walk(&cfg_dir, "Settings", &keep_setting, skip_for(&cfg_dir), &mut seen, &mut out);
         log::debug!("backup: {} settings files", out.len() - before);
     }
     Ok(out)
@@ -691,7 +696,9 @@ pub fn run(manual: bool, cx: &mut App) {
     struct RunningGuard;
     impl Drop for RunningGuard {
         fn drop(&mut self) {
-            RUNNING.store(false, Ordering::SeqCst);
+            if std::thread::panicking() {
+                RUNNING.store(false, Ordering::SeqCst);
+            }
         }
     }
     RUNNING.store(true, Ordering::SeqCst);

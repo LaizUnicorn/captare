@@ -255,15 +255,37 @@ pub fn claim(replace: bool) -> bool {
         }
         Ok(None) if replace => {
             log::warn!("taking over the control socket from the running instance");
+            acquire_lock_when_free();
             true
         }
         Ok(None) => false,
         // Better two instances than none.
         Err(e) => {
             log::warn!("instance lock unavailable: {e}");
+            acquire_lock_when_free();
             true
         }
     }
+}
+
+/// When an instance started without the lock (`--replace` or a temporary lock error),
+/// claim the lock as soon as the previous owner exits so `running_pid()` stays accurate
+/// without deleting our own live token or socket.
+fn acquire_lock_when_free() {
+    let path = lock_path();
+    let _ = std::thread::Builder::new().name("captare-lock".into()).spawn(move || {
+        for i in 0.. {
+            if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Ok(Some(f)) = lock::acquire(&path) {
+                std::mem::forget(f);
+                log::debug!("IPC: acquired instance lock after takeover");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(if i < 40 { 50 } else { 250 }));
+        }
+    });
 }
 
 /// What a starting `captare` does: `send` its command to the running instance (`true` when
@@ -558,7 +580,7 @@ pub fn serve(commands: Commands) -> anyhow::Result<()> {
         const MAX_CONNS: usize = 16;
         let active = Arc::new(AtomicUsize::new(0));
         for conn in listener.incoming() {
-            let conn = match conn {
+            let mut conn = match conn {
                 Ok(c) => c,
                 Err(e) => {
                     log::debug!("IPC: a connection failed: {e}");
@@ -568,19 +590,20 @@ pub fn serve(commands: Commands) -> anyhow::Result<()> {
             if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNS {
                 active.fetch_sub(1, Ordering::SeqCst);
                 log::warn!("IPC: refused connection, {MAX_CONNS} already active");
+                let _ = conn.write_all(b"busy\n");
                 continue;
             }
-            let active = active.clone();
+            struct ConnGuard(Arc<AtomicUsize>);
+            impl Drop for ConnGuard {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let _guard = ConnGuard(active.clone());
             let token = token.clone();
             let commands = commands.clone();
-            let _ = std::thread::Builder::new().name("captare-ipc-conn".into()).spawn(move || {
-                struct ConnGuard(Arc<AtomicUsize>);
-                impl Drop for ConnGuard {
-                    fn drop(&mut self) {
-                        self.0.fetch_sub(1, Ordering::SeqCst);
-                    }
-                }
-                let _guard = ConnGuard(active);
+            if let Err(e) = std::thread::Builder::new().name("captare-ipc-conn".into()).spawn(move || {
+                let _guard = _guard;
                 let _ = conn.set_recv_timeout(Some(IO_TIMEOUT));
                 let _ = conn.set_send_timeout(Some(IO_TIMEOUT));
                 let mut reader = BufReader::new(conn);
@@ -652,7 +675,9 @@ pub fn serve(commands: Commands) -> anyhow::Result<()> {
                     log::warn!("IPC: cannot answer: {e}");
                     WAITERS.fetch_sub(1, Ordering::SeqCst);
                 }
-            });
+            }) {
+                log::warn!("IPC: cannot spawn connection handler: {e}");
+            }
         }
     })?;
     log::debug!("IPC: listening in {}", d.display());
