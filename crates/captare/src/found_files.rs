@@ -32,6 +32,16 @@ fn wanted(cfg: &Config) -> bool {
     cfg.history.enabled && cfg.history.max_entries == 0
 }
 
+/// Scan Captare's capture directories once (blocking) and return how many new files were
+/// added to History. Used by the manual "Scan Archives & Backups" action.
+pub fn scan_capture_dirs_blocking(cfg: &Config, history: &Mutex<History>) -> usize {
+    let Ok(mut s) = Search::new(cfg, history, false) else { return 0 };
+    while !s.todo.is_empty() {
+        s.go_on(history, Duration::from_secs(30));
+    }
+    s.added
+}
+
 /// Look for new files soon, unless that was just done. For when Captare starts and Home opens.
 pub fn look(after: Duration, cx: &mut App) {
     if !wanted(AppState::config(cx)) || LAST.lock().is_ok_and(|l| l.is_some_and(|t| t.elapsed() < PAUSE)) {

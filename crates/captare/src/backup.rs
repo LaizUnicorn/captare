@@ -458,6 +458,7 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
     if members.is_empty() {
         bail!("{}", nothing_to_back_up(b, full));
     }
+    let backup_rows = backup_file_rows(history, &members);
     let stem = format!("{PREFIX}{} {}", now.format("%Y-%m-%d %H%M"), if full { FULL } else { CHANGES });
     let opts = Options { format: cfg.archive.format, level: cfg.archive.level, lock };
     let mut s = Summary { full, at: now.timestamp(), files: members.len(), bytes_in: members.iter().map(|m| m.size).sum(), ..Default::default() };
@@ -500,19 +501,25 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
             captare_core::fsutil::ensure_private_dir(&b.folder).with_context(|| format!("creating {}", b.folder.display()))?;
             let made = archive::make(&Group { dir: b.folder.clone(), stem, members, folder: None }, &opts, &CANCEL)?;
             crate::integrity::record_file(history, &cfg.integrity, &made.path);
+            record_backup_rows(history, &backup_rows, &made.path, None);
             s.name = made.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             s.bytes_out = made.size;
             s.place = b.folder.display().to_string();
             let names: Vec<String> = std::fs::read_dir(&b.folder)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| is_archive_name(n)).collect();
             for old in to_remove(&names, b.keep as usize) {
-                match std::fs::remove_file(b.folder.join(&old)) {
+                let old_path = b.folder.join(&old);
+                match std::fs::remove_file(&old_path) {
                     Ok(()) => {
+                        if let Ok(h) = history.lock() {
+                            let _ = h.forget_backup_source(&old_path);
+                        }
                         log::info!("removed the old backup {old}");
                         s.removed += 1;
                     }
                     Err(e) => log::log!(level(log::Level::Warn), "cannot remove the old backup {old}: {e}"),
                 }
             }
+            crate::history_sources::invalidate();
         }
         (Some(id), _) => {
             let out = work.join("out");
@@ -536,6 +543,9 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
                 crate::archiving_remote::same_there(env, id, up, &made.path, &work, &CANCEL).context("checking the uploaded backup")?;
             }
             log::debug!("{name} is on {id} ({} ms)", ms(t));
+            let remote_info = captare_core::history::RemoteArchive { dest: id.clone(), path: up.path.clone(), size: Some(made.size) };
+            let display_path = PathBuf::from(format!("{}/{}", env.name(id), name));
+            record_backup_rows(history, &backup_rows, &display_path, Some(remote_info));
             let _ = std::fs::remove_file(&made.path);
             s.name = name;
             s.bytes_out = made.size;
@@ -545,12 +555,16 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
                 let Some(e) = listed.iter().find(|e| e.name == old) else { continue };
                 match env.with(id, None, &CANCEL, |reg, ctx| browse::delete(reg, id, ctx, &e.path)) {
                     Ok(()) => {
+                        if let Ok(h) = history.lock() {
+                            let _ = h.forget_backup_source(&PathBuf::from(format!("{}/{old}", env.name(id))));
+                        }
                         log::info!("removed the old backup {old} from {id}");
                         s.removed += 1;
                     }
                     Err(e) => log::log!(level(log::Level::Warn), "cannot remove the old backup {old} from {id}: {e:#}"),
                 }
             }
+            crate::history_sources::invalidate();
         }
     }
     if full && let Err(e) = crate::backup_mirror::set_last_full_chain(chain) {
@@ -559,6 +573,51 @@ pub fn run_blocking_with(cfg: &Config, lock: Lock, history: &Mutex<History>, env
     }
     log::info!("backup {} made in {}: {} files, {} → {} bytes, {} old backups removed ({} ms)", s.name, s.place, s.files, s.bytes_in, s.bytes_out, s.removed, ms(t));
     Ok(s)
+}
+
+/// Snapshot capture-folder members and their matching History ids before packing a backup.
+fn backup_file_rows(history: &Mutex<History>, members: &[Member]) -> Vec<captare_core::history::BackupFile> {
+    let Ok(h) = history.lock() else { return Vec::new() };
+    let mut rows = Vec::new();
+    for m in members {
+        if !crate::history_sources::is_backup_capture_member(&m.name) {
+            continue;
+        }
+        let ids = h.ids_for_file(&m.path).unwrap_or_default();
+        if ids.is_empty() {
+            continue;
+        }
+        let base = captare_core::history::BackupFile {
+            id: 0,
+            source: PathBuf::new(),
+            member: m.name.clone(),
+            kind: crate::archiving::kind_of(&m.name),
+            size: m.size,
+            modified: m.modified.into(),
+            history_id: None,
+            remote: None,
+            mirror: false,
+        };
+        for id in ids {
+            rows.push(captare_core::history::BackupFile { history_id: Some(id), ..base.clone() });
+        }
+    }
+    rows
+}
+
+fn record_backup_rows(history: &Mutex<History>, rows: &[captare_core::history::BackupFile], source: &Path, remote: Option<captare_core::history::RemoteArchive>) {
+    if rows.is_empty() {
+        return;
+    }
+    let stamped: Vec<_> = rows
+        .iter()
+        .map(|r| captare_core::history::BackupFile { source: source.to_path_buf(), remote: remote.clone(), ..r.clone() })
+        .collect();
+    if let Ok(h) = history.lock()
+        && let Err(e) = h.add_backup_files(&stamped)
+    {
+        log::warn!("cannot index backup {}: {e:#}", source.display());
+    }
 }
 
 /// Back up in the background. `manual` runs report success too; automatic ones only problems.

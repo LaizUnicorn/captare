@@ -320,6 +320,21 @@ impl History {
              );
              CREATE INDEX IF NOT EXISTS archive_files_archive ON archive_files(archive);
              CREATE INDEX IF NOT EXISTS archive_files_history ON archive_files(history_id);
+             CREATE TABLE IF NOT EXISTS backup_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL,
+                member TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                modified INTEGER NOT NULL,
+                history_id INTEGER,
+                dest TEXT,
+                remote TEXT,
+                remote_size INTEGER,
+                mirror INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS backup_files_source ON backup_files(source);
+             CREATE INDEX IF NOT EXISTS backup_files_history ON backup_files(history_id);
              CREATE TABLE IF NOT EXISTS file_hashes (
                 path TEXT PRIMARY KEY,
                 hash TEXT NOT NULL,
@@ -585,6 +600,7 @@ impl History {
         self.conn.execute("DELETE FROM file_hashes WHERE path=(SELECT file_path FROM history WHERE id=?1)", params![id])?;
         self.conn.execute("DELETE FROM history WHERE id=?1", params![id])?;
         self.conn.execute("UPDATE archive_files SET history_id=NULL WHERE history_id=?1", params![id])?;
+        self.conn.execute("UPDATE backup_files SET history_id=NULL WHERE history_id=?1", params![id])?;
         log::debug!("entry {id} deleted");
         Ok(())
     }
@@ -597,6 +613,7 @@ impl History {
         let n = text_index::clear(&self.conn, self.indexed.get())?;
         self.found_cleared()?;
         self.conn.execute("UPDATE archive_files SET history_id=NULL", [])?;
+        self.conn.execute("UPDATE backup_files SET history_id=NULL", [])?;
         if let Err(e) = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
             log::warn!("history cleared, but its write-ahead file couldn't be emptied: {e}");
         }
@@ -636,6 +653,8 @@ impl History {
         if !ids.is_empty() {
             log::debug!("removed {} entries beyond the newest {max}", ids.len());
             let mut stmt = self.conn.prepare("UPDATE archive_files SET history_id=NULL WHERE history_id=?1")?;
+            ids.iter().try_for_each(|id| stmt.execute(params![id]).map(drop))?;
+            let mut stmt = self.conn.prepare("UPDATE backup_files SET history_id=NULL WHERE history_id=?1")?;
             ids.iter().try_for_each(|id| stmt.execute(params![id]).map(drop))?;
         }
         Ok(ids)
@@ -949,6 +968,139 @@ impl History {
         Ok(())
     }
 
+    /// History entry ids that have at least one archived copy recorded.
+    pub fn all_archived_history_ids(&self) -> Result<std::collections::HashSet<i64>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT history_id FROM archive_files WHERE history_id IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Archive paths already recorded in `archive_files`.
+    pub fn archive_sources(&self) -> Result<std::collections::HashSet<PathBuf>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT archive FROM archive_files")?;
+        let rows = stmt.query_map([], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Record files kept in a backup (archive or mirror), in one transaction.
+    pub fn add_backup_files(&self, files: &[BackupFile]) -> Result<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut exists = tx.prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM backup_files WHERE source=?1 AND member=?2 AND history_id IS ?3)",
+            )?;
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO backup_files (source, member, kind, size, modified, history_id, dest, remote, remote_size, mirror)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )?;
+            for f in files {
+                let src = f.source.to_string_lossy();
+                if exists.query_row(params![src.as_ref(), f.member, f.history_id], |r| r.get::<_, bool>(0))? {
+                    continue;
+                }
+                stmt.execute(params![
+                    src.as_ref(),
+                    f.member,
+                    f.kind.as_str(),
+                    f.size as i64,
+                    f.modified.timestamp_millis(),
+                    f.history_id,
+                    f.remote.as_ref().map(|r| r.dest.as_str()),
+                    f.remote.as_ref().map(|r| r.path.as_str()),
+                    f.remote.as_ref().and_then(|r| r.size).map(|s| s as i64),
+                    f.mirror,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        log::debug!("{} backup files recorded", files.len());
+        Ok(())
+    }
+
+    /// Replace all recorded rows for one backup source (used when re-indexing a mirror file).
+    pub fn replace_backup_source(&self, source: &Path, files: &[BackupFile]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM backup_files WHERE source=?1", params![source.to_string_lossy()])?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO backup_files (source, member, kind, size, modified, history_id, dest, remote, remote_size, mirror)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )?;
+            for f in files {
+                stmt.execute(params![
+                    f.source.to_string_lossy(),
+                    f.member,
+                    f.kind.as_str(),
+                    f.size as i64,
+                    f.modified.timestamp_millis(),
+                    f.history_id,
+                    f.remote.as_ref().map(|r| r.dest.as_str()),
+                    f.remote.as_ref().map(|r| r.path.as_str()),
+                    f.remote.as_ref().and_then(|r| r.size).map(|s| s as i64),
+                    f.mirror,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Best backup copy for a history entry (prefers local mirror, then local archive, then remote).
+    pub fn backup_for(&self, history_id: i64) -> Result<Option<BackupFile>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {BACKUP_COLS} FROM backup_files WHERE history_id=?1
+                     ORDER BY (dest IS NOT NULL) ASC, mirror DESC, modified DESC, id DESC LIMIT 1"
+                ),
+                params![history_id],
+                row_to_backup,
+            )
+            .optional()?)
+    }
+
+    /// History entry ids that have at least one backup copy recorded.
+    pub fn all_backup_history_ids(&self) -> Result<std::collections::HashSet<i64>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT history_id FROM backup_files WHERE history_id IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Backup archive or mirror paths already recorded in `backup_files`.
+    pub fn backup_sources(&self) -> Result<std::collections::HashSet<PathBuf>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT source FROM backup_files")?;
+        let rows = stmt.query_map([], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Forget a backup archive or mirror file (removed by retention or deleted).
+    pub fn forget_backup_source(&self, source: &Path) -> Result<()> {
+        let n = self.conn.execute("DELETE FROM backup_files WHERE source=?1", params![source.to_string_lossy()])?;
+        log::debug!("forgot the {n} files of backup {}", source.display());
+        Ok(())
+    }
+
+    /// Find history entries matching a file name and byte size (used when scanning
+    /// unindexed archives or backups to link back to existing entries without duplicating).
+    pub fn ids_for_name_and_size(&self, file_name: &str, size: u64) -> Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM history WHERE file_name=?1 COLLATE NOCASE AND size=?2")?;
+        let rows = stmt.query_map(params![file_name, size as i64], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Whether an archive source already has a row for `member`.
+    pub fn has_archived_member(&self, archive: &Path, member: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM archive_files WHERE archive=?1 AND member=?2)",
+            params![archive.to_string_lossy(), member],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The programs captured, by name.
     pub fn programs(&self) -> Result<Vec<String>> {
         // As for the hosts below.
@@ -974,6 +1126,57 @@ impl History {
 }
 
 const ARCHIVE_COLS: &str = "id, archive, member, kind, size, modified, history_id, dest, remote, remote_size";
+const BACKUP_COLS: &str = "id, source, member, kind, size, modified, history_id, dest, remote, remote_size, mirror";
+
+/// A file kept inside a backup (either a Full/Changes backup archive or a mirror copy).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackupFile {
+    pub id: i64,
+    /// Backup archive path, or local mirror file path (display name when `remote` is `Some`).
+    pub source: PathBuf,
+    /// Path inside the backup archive (`Screenshots/...`), or mirror relative path.
+    pub member: String,
+    pub kind: EntryKind,
+    pub size: u64,
+    pub modified: DateTime<Local>,
+    pub history_id: Option<i64>,
+    pub remote: Option<RemoteArchive>,
+    /// True when stored as a standalone file (plain or `.age`) in a mirror backup.
+    pub mirror: bool,
+}
+
+impl BackupFile {
+    /// The file name without folders inside the backup.
+    pub fn file_name(&self) -> &str {
+        let name = if self.member.is_empty() {
+            self.source.file_name().and_then(|n| n.to_str()).unwrap_or("")
+        } else {
+            self.member.rsplit('/').next().unwrap_or(&self.member)
+        };
+        name.strip_suffix(".age").or_else(|| name.strip_suffix(".AGE")).unwrap_or(name)
+    }
+}
+
+fn row_to_backup(r: &rusqlite::Row<'_>) -> rusqlite::Result<BackupFile> {
+    let source: String = r.get(1)?;
+    let kind: String = r.get(3)?;
+    let size: i64 = r.get(4)?;
+    let modified: i64 = r.get(5)?;
+    Ok(BackupFile {
+        id: r.get(0)?,
+        source: PathBuf::from(source),
+        member: r.get(2)?,
+        kind: EntryKind::parse(&kind),
+        size: size.max(0) as u64,
+        modified: Local.timestamp_millis_opt(modified).single().unwrap_or_else(Local::now),
+        history_id: r.get(6)?,
+        remote: match (r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?) {
+            (Some(dest), Some(path)) => Some(RemoteArchive { dest, path, size: r.get::<_, Option<i64>>(9)?.and_then(|s| u64::try_from(s).ok()) }),
+            _ => None,
+        },
+        mirror: r.get(10)?,
+    })
+}
 
 /// Where an archive kept on a destination (not on this computer) is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1102,6 +1305,53 @@ mod tests {
         h.update_urls(&e).unwrap();
         let back = h.get(e.id).unwrap().unwrap();
         assert_eq!((back.file_path, back.url.as_deref()), (Some(PathBuf::from("/shots/bug.png")), Some("https://x.example/a")));
+    }
+
+    #[test]
+    fn backup_files_prefer_local_mirror_and_clear_with_history() {
+        let h = History::open_in_memory().unwrap();
+        let mut e = HistoryEntry::new(EntryKind::Image, "shot.png");
+        e.size = Some(42);
+        let id = h.add(&e).unwrap();
+        assert_eq!(h.ids_for_name_and_size("SHOT.PNG", 42).unwrap(), vec![id]);
+
+        let now = Local::now();
+        let remote = BackupFile {
+            id: 0,
+            source: PathBuf::from("S3/Captare Backup 2026-01-01 0000 Full.7z"),
+            member: "Screenshots/shot.png".into(),
+            kind: EntryKind::Image,
+            size: 42,
+            modified: now,
+            history_id: Some(id),
+            remote: Some(RemoteArchive { dest: "s3".into(), path: "b/full.7z".into(), size: Some(100) }),
+            mirror: false,
+        };
+        let local_arch = BackupFile {
+            source: PathBuf::from("/backups/Captare Backup 2026-01-01 0000 Full.7z"),
+            remote: None,
+            ..remote.clone()
+        };
+        let local_mirror = BackupFile {
+            source: PathBuf::from("/backups/Captare Mirror/Screenshots/shot.png"),
+            mirror: true,
+            ..local_arch.clone()
+        };
+        h.add_backup_files(&[remote.clone(), local_arch.clone(), local_mirror.clone()]).unwrap();
+        // Duplicates are skipped.
+        h.add_backup_files(std::slice::from_ref(&local_mirror)).unwrap();
+        assert_eq!(h.backup_sources().unwrap().len(), 3);
+        assert_eq!(h.all_backup_history_ids().unwrap(), std::collections::HashSet::from([id]));
+        // Local mirror wins over local archive, which wins over remote.
+        assert_eq!(h.backup_for(id).unwrap().unwrap().source, local_mirror.source);
+        h.forget_backup_source(&local_mirror.source).unwrap();
+        assert_eq!(h.backup_for(id).unwrap().unwrap().source, local_arch.source);
+        h.forget_backup_source(&local_arch.source).unwrap();
+        assert_eq!(h.backup_for(id).unwrap().unwrap().source, remote.source);
+        // Deleting the history entry detaches backup rows without deleting them.
+        h.delete(id).unwrap();
+        assert!(h.backup_for(id).unwrap().is_none());
+        assert_eq!(h.backup_sources().unwrap().len(), 1);
     }
 
     #[test]

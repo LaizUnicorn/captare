@@ -12,6 +12,7 @@ mod app;
 mod archiving;
 mod archiving_remote;
 mod found_files;
+mod history_sources;
 mod backup;
 mod backup_mirror;
 mod browser;

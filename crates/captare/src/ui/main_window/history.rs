@@ -22,6 +22,16 @@ pub(super) enum Linked {
     Failed(String),
 }
 
+/// State of an entry backed by an archive or backup inside the Home lightbox.
+pub(super) enum StoredPreview {
+    Loading,
+    Ready(std::path::PathBuf, crate::history_sources::StoredSource),
+    Remote(crate::history_sources::StoredSource),
+    Locked(crate::history_sources::StoredSource, captare_tools::archive::Locked),
+    Missing,
+    Failed(String, crate::history_sources::StoredSource),
+}
+
 /// The largest file loaded from a link.
 const MAX_LINKED: u64 = 2 << 30;
 
@@ -974,7 +984,7 @@ impl MainWindow {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().flex().items_center().gap_3().pr(px(12.0)).child(heading(tr("Home"), t)).children(count).child(div().flex_1()).child(favorites_button).child(view_button).child(
+            .child(div().flex().items_center().gap_3().pr(px(12.0)).child(heading(tr("Home"), t)).children(count).child(div().flex_1()).child(icon_button("archive", tr("Scan Captare Folders, Archives & Backups"), t).on_click(cx.listener(|mw, _, _, cx| mw.scan_all_sources(cx)))).child(favorites_button).child(view_button).child(
                 button("clear-history", tr("Clear History"), ButtonKind::Danger, t).when(nothing_to_clear, |b| b.opacity(0.5)).on_click(cx.listener(move |_, _, _, cx| clear_history(type_to_clear, cx))),
             ))
             .child(div().flex().flex_wrap().gap_3().items_center().pr(px(12.0)).child(div().flex_1().min_w(px(220.0)).flex().items_center().gap_1().child(div().flex_1().min_w_0().child(search_el)).child(search_help("history-search-help", &typed, t))).child(segmented(
@@ -1027,8 +1037,17 @@ impl MainWindow {
                             && let Some((id, kind, file, linked)) = todo.next()
                         {
                             let record = file.as_deref().and_then(|p| hist.lock().ok()?.hash_record(p).ok().flatten());
-                            let state = FileState::of(kind, file.as_deref(), linked, record.as_ref());
-                            found.push((id, card_picture(id, kind, file, keep), state));
+                            let mut state = FileState::of(kind, file.as_deref(), linked, record.as_ref());
+                            let mut pic = card_picture(id, kind, file.clone(), keep);
+                            if matches!(state, Some(FileState::Missing | FileState::NotSaved))
+                                && let Some(src) = crate::history_sources::lookup_blocking(&hist, id)
+                            {
+                                state = None;
+                                if pic.is_none() {
+                                    pic = crate::history_sources::cached_thumb(&src);
+                                }
+                            }
+                            found.push((id, pic, state));
                         }
                         (todo, found)
                     })
@@ -1073,20 +1092,151 @@ impl MainWindow {
         self.player.clone()
     }
 
-    /// For a picture or video that is no longer on this computer: a button that gets it from
-    /// its archive or its link (only on request: nothing is contacted by just looking).
+    /// For a picture or video that is no longer on this computer: load it inline from its
+    /// archive or backup (prompting for password/key if encrypted, or on click if remote),
+    /// or from its link.
     fn only_linked(&mut self, e: &HistoryEntry, here: bool, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        if here || !matches!(e.kind, EntryKind::Image | EntryKind::Video) {
+        if here {
             return None;
         }
         let id = e.id;
         let at = || div().absolute().bottom(px(16.0)).left_0().right_0().flex().flex_col().items_center().gap_2().text_sm().text_color(gpui::rgb(0xeeeeee));
+        if let Some(st) = self.stored.get(&id) {
+            match st {
+                StoredPreview::Loading => return Some(at().child(tr("Loading from archive/backup…"))),
+                StoredPreview::Ready(_, _) => return None,
+                StoredPreview::Remote(src) => {
+                    let sk = src.stored_kind();
+                    let label = src.label();
+                    let is_archive = matches!(sk, crate::history_sources::StoredKind::Archive);
+                    return Some(
+                        at().child(div().text_xs().text_color(gpui::rgb(0xcccccc)).child(format!("{} · {label}", sk.badge())))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("lb-load-stored", tr("Load from Archive/Backup"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                        cx.stop_propagation();
+                                        mw.load_stored(id, true, cx);
+                                    })))
+                                    .when(is_archive, |d| {
+                                        d.child(button("lb-archived", tr("Open in Archive Window"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                            cx.stop_propagation();
+                                            mw.close_preview();
+                                            crate::ui::archive_window::open_history_entry(id, cx);
+                                            cx.notify();
+                                        })))
+                                    }),
+                            ),
+                    );
+                }
+                StoredPreview::Locked(src, locked) => {
+                    let label = src.label();
+                    let container = src.container_path().to_path_buf();
+                    let is_pw = matches!(locked, captare_tools::archive::Locked::Password);
+                    let pw_count = self.stored_pw_input.read(cx).as_str().chars().count().min(40);
+                    let box_bg = with_alpha(gpui::rgb(0x000000), 0.85);
+                    let mut card_el = div()
+                        .id("lb-unlock-card")
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .px_4()
+                        .py_3()
+                        .rounded(px(t.radius))
+                        .bg(box_bg)
+                        .border_1()
+                        .border_color(with_alpha(t.accent, 0.5))
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(div().text_sm().child(trf!("{name} is locked", name = label)));
+                    if is_pw {
+                        let c2 = container.clone();
+                        card_el = card_el
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(240.0))
+                                    .on_key_down(cx.listener(move |mw, ev: &gpui::KeyDownEvent, _, cx| {
+                                        if ev.keystroke.key == "enter" {
+                                            cx.stop_propagation();
+                                            mw.submit_stored_password(id, c2.clone(), cx);
+                                        }
+                                    }))
+                                    .child(
+                                        gpui_ce_elements::editable_text::text_input("lb-unlock-pw")
+                                            .state(self.stored_pw_input.downgrade())
+                                            .placeholder(tr("Password"))
+                                            .placeholder_color(t.text_muted)
+                                            .caret_color(hsla(t.accent))
+                                            .w_full()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded(px(t.radius))
+                                            .border_1()
+                                            .border_color(t.border)
+                                            .bg(t.surface)
+                                            .text_sm()
+                                            .text_color(gpui::transparent_black()),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .left(px(9.0))
+                                            .flex()
+                                            .items_center()
+                                            .text_sm()
+                                            .text_color(t.text)
+                                            .child("•".repeat(pw_count)),
+                                    ),
+                            )
+                            .child(button("lb-unlock-go", tr("Unlock"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                cx.stop_propagation();
+                                mw.submit_stored_password(id, container.clone(), cx);
+                            })));
+                    } else {
+                        card_el = card_el.child(button("lb-unlock-key", tr("Choose Key File…"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                            cx.stop_propagation();
+                            mw.choose_stored_key(id, cx);
+                        })));
+                    }
+                    return Some(at().child(card_el));
+                }
+                StoredPreview::Failed(err, src) => {
+                    let is_archive = matches!(src.stored_kind(), crate::history_sources::StoredKind::Archive);
+                    return Some(
+                        at().child(div().max_w(px(640.0)).px_3().py_2().rounded(px(6.0)).bg(with_alpha(gpui::rgb(0x000000), 0.8)).text_color(gpui::rgb(0xffb4b4)).child(err.clone()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("lb-retry-stored", tr("Retry"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                        cx.stop_propagation();
+                                        mw.load_stored(id, true, cx);
+                                    })))
+                                    .when(is_archive, |d| {
+                                        d.child(button("lb-archived", tr("Open in Archive Window"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                            cx.stop_propagation();
+                                            mw.close_preview();
+                                            crate::ui::archive_window::open_history_entry(id, cx);
+                                            cx.notify();
+                                        })))
+                                    }),
+                            ),
+                    );
+                }
+                StoredPreview::Missing => {}
+            }
+        }
+        if !matches!(e.kind, EntryKind::Image | EntryKind::Video) {
+            return None;
+        }
         if crate::ui::archive_window::is_archived(id, cx) {
             return Some(at().child(button("lb-archived", tr("Open from Archive"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
                 cx.stop_propagation();
-                mw.close_preview();
-                crate::ui::archive_window::open_history_entry(id, cx);
-                cx.notify();
+                mw.load_stored(id, true, cx);
             }))));
         }
         let url = e.url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
@@ -1100,6 +1250,100 @@ impl MainWindow {
             Some(Linked::Failed(err)) => at().child(div().max_w(px(640.0)).px_3().py_2().rounded(px(6.0)).bg(with_alpha(gpui::rgb(0x000000), 0.8)).text_color(gpui::rgb(0xffb4b4)).child(err.clone())).child(load),
             _ => at().child(load),
         })
+    }
+
+    fn scan_all_sources(&mut self, cx: &mut Context<Self>) {
+        if crate::history_sources::is_scanning() {
+            return;
+        }
+        self.notice = Some((self.page, tr("Scanning Captare folders, archives, and backups…").to_string(), false));
+        cx.notify();
+        let ent = cx.entity();
+        crate::history_sources::scan_all(cx, move |report, cx| {
+            ent.update(cx, |mw, cx| {
+                mw.notice = Some((mw.page, report.summary_line(), false));
+                mw.history_dirty = true;
+                mw.thumbs_checked.clear();
+                cx.notify();
+            });
+        });
+    }
+
+    fn load_stored(&mut self, id: i64, allow_remote: bool, cx: &mut Context<Self>) {
+        if matches!(self.stored.get(&id), Some(StoredPreview::Loading)) {
+            return;
+        }
+        let known_src = match self.stored.get(&id) {
+            Some(StoredPreview::Remote(s) | StoredPreview::Locked(s, _) | StoredPreview::Failed(_, s)) => Some(s.clone()),
+            _ => None,
+        };
+        self.stored.insert(id, StoredPreview::Loading);
+        let hist = AppState::get(cx).history.clone();
+        let st = AppState::get(cx);
+        let env = crate::archiving_remote::Env { registry: st.registry.clone(), config: st.config.clone(), secrets: st.secrets.clone() };
+        let pw_map = self.stored_passwords.clone();
+        let cfg_key = AppState::config(cx).archive.key_file.clone();
+        let saved_pw = AppState::get(cx).secrets.get(crate::archiving::PASSWORD_KEY).filter(|p| !p.is_empty()).map(|p| captare_tools::archive::SecretString::from(p.to_string()));
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    let Some(src) = known_src.or_else(|| crate::history_sources::lookup_blocking(&hist, id)) else {
+                        return StoredPreview::Missing;
+                    };
+                    if src.is_remote() && !allow_remote {
+                        return StoredPreview::Remote(src);
+                    }
+                    let pw = pw_map.get(src.container_path()).cloned().or(saved_pw);
+                    let unlock = captare_tools::archive::Unlock { password: pw, key_file: cfg_key };
+                    match crate::history_sources::extract_blocking(&src, &env, &unlock) {
+                        Ok(p) => {
+                            let _ = crate::history_sources::cached_thumb(&src).or_else(|| crate::history_sources::make_thumb_blocking(&src, &p));
+                            StoredPreview::Ready(p, src)
+                        }
+                        Err(err) => {
+                            if let Some(locked) = captare_tools::archive::locked_out(&err) {
+                                StoredPreview::Locked(src, locked)
+                            } else {
+                                StoredPreview::Failed(format!("{err:#}"), src)
+                            }
+                        }
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |mw, cx| {
+                if let StoredPreview::Locked(ref src, _) = res {
+                    mw.stored_passwords.remove(src.container_path());
+                }
+                mw.stored.insert(id, res);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn submit_stored_password(&mut self, id: i64, container: std::path::PathBuf, cx: &mut Context<Self>) {
+        let pw = self.stored_pw_input.read(cx).as_str().to_string();
+        if pw.is_empty() {
+            return;
+        }
+        self.stored_pw_input.update(cx, |s, cx| s.emplace("", cx));
+        self.stored_passwords.insert(container, captare_tools::archive::SecretString::from(pw));
+        self.load_stored(id, true, cx);
+    }
+
+    fn choose_stored_key(&mut self, id: i64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { crate::ui::dialogs::open_file_dialog(tr("Choose Your Private Key File"), false, false, &[]) }).await;
+            let _ = this.update(cx, |mw, cx| {
+                if let Ok(Some(file)) = r.map(|f| f.into_iter().next()) {
+                    AppState::update_config(cx, |c| c.archive.key_file = Some(file));
+                    mw.load_stored(id, true, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn load_link(&mut self, id: i64, url: String, name: String, cx: &mut Context<Self>) {
@@ -1128,12 +1372,20 @@ impl MainWindow {
         let n = self.history.len();
         let on_disk = self.on_disk.get(&e).clone();
         let file = on_disk.file;
+        // Automatically look up local archive/backup copies when the live file isn't on disk.
+        if file.is_none() && !self.stored.contains_key(&e.id) {
+            self.load_stored(e.id, false, cx);
+        }
+        let stored_ready = match self.stored.get(&e.id) {
+            Some(StoredPreview::Ready(p, _)) if p.exists() => Some(p.clone()),
+            _ => None,
+        };
         let linked = match self.linked.get(&e.id) {
             Some(Linked::Ready(p)) => Some(p.clone()),
             _ => None,
         };
-        // What is shown: the file, or what its link gave when it is only on a destination.
-        let source = file.clone().or(linked);
+        // What is shown: the live file, else its extracted archive/backup copy, else its link.
+        let source = file.clone().or(stored_ready.clone()).or(linked);
         let thumb = on_disk.thumb;
         let player = self.player_for(source.as_deref().filter(|p| crate::ui::player::plays(p)), cx);
         let (picture, size, still, moves, playing, failed) = match &player {
@@ -1197,15 +1449,20 @@ impl MainWindow {
         };
         let zoom_controls = self.zoom_controls(cx);
         let only_linked = self.only_linked(&e, source.is_some(), t, cx);
-        let f_open = file.clone();
-        let f_edit = file.clone().filter(|_| e.kind == EntryKind::Image);
+        let f_open = file.clone().or(stored_ready.clone());
+        let f_edit = f_open.clone().filter(|_| e.kind == EntryKind::Image);
         let url = e.best_url().map(str::to_string);
         let url2 = url.clone();
-        let no_file = file.is_none();
+        let no_file = f_open.is_none();
+        let stored_meta = match self.stored.get(&e.id) {
+            Some(StoredPreview::Ready(_, src)) => Some(format!("{} ({})", src.stored_kind().badge(), src.label())),
+            _ => None,
+        };
         let meta = [
             Some(e.created.format("%Y-%m-%d %H:%M").to_string()),
             e.width.zip(e.height).map(|(w, h)| format!("{w} × {h}")),
             e.size.map(human_size),
+            stored_meta,
             Some(trf!("{index} of {count}", index = i + 1, count = n)),
         ]
         .into_iter()

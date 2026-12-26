@@ -285,13 +285,16 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
             break;
         }
         let stored = stored_name(&member.name, encrypted);
+        let mut recorded_source: Option<(PathBuf, Option<captare_core::history::RemoteArchive>)> = None;
         let r: Result<u64> = (|| match &dest {
             None => {
                 let dst = captare_core::fsutil::safe_join(Path::new(&root), &stored)?;
                 if let Some(p) = dst.parent() {
                     std::fs::create_dir_all(p)?;
                 }
-                archive::copy_file(&member.path, &dst, &lock)
+                let size = archive::copy_file(&member.path, &dst, &lock)?;
+                recorded_source = Some((dst, None));
+                Ok(size)
             }
             Some((t, o)) => {
                 // What goes up: the file itself, or its encrypted copy.
@@ -376,6 +379,8 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
                         }
                     }
                     seen.remote = Some(arrived.clone());
+                    let rpath = join(&dir, &arrived);
+                    recorded_source = Some((PathBuf::from(format!("{}/{stored}", t.name)), Some(captare_core::history::RemoteArchive { dest: t.id.clone(), path: rpath, size: Some(size) })));
                     to_check.entry(dir).or_default().push((arrived, size, member.name.clone()));
                 }
                 if encrypted {
@@ -391,6 +396,27 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
                 s.bytes_out += size;
                 seen.sent = now.timestamp();
                 m.files.insert(member.name.clone(), seen);
+                if let Some((source, remote)) = recorded_source
+                    && crate::history_sources::is_backup_capture_member(&member.name)
+                    && let Ok(h) = history.lock()
+                {
+                    let ids = h.ids_for_file(&member.path).unwrap_or_default();
+                    let rows: Vec<_> = ids
+                        .into_iter()
+                        .map(|id| captare_core::history::BackupFile {
+                            id: 0,
+                            source: source.clone(),
+                            member: member.name.clone(),
+                            kind: crate::archiving::kind_of(&member.name),
+                            size: member.size,
+                            modified: member.modified.into(),
+                            history_id: Some(id),
+                            remote: remote.clone(),
+                            mirror: true,
+                        })
+                        .collect();
+                    let _ = h.replace_backup_source(&source, &rows);
+                }
                 if s.files.is_multiple_of(SAVE_EVERY) {
                     save(&m)?;
                 }
@@ -422,6 +448,7 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
         }
     }
     save(&m)?;
+    crate::history_sources::invalidate();
     let _ = std::fs::remove_dir_all(&work);
     log::info!("mirror backup to {}: {} files sent ({} → {} bytes), {} unchanged, {} not sent ({} ms)", s.place, s.files, s.bytes_in, s.bytes_out, s.unchanged, errors.len(), ms(t));
     if !errors.is_empty() {

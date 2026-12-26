@@ -150,6 +150,7 @@ impl HistoryWindow {
                         },
                         t,
                     ))
+                    .child(icon_button("archive", tr("Scan Captare Folders, Archives & Backups"), t).on_click(cx.listener(|hw, _, _, cx| hw.scan_all_sources(cx))))
                     .child(icon_button("folder", tr("Import Pictures and Videos from a Folder…"), t).on_click(|_, _, cx| crate::found_files::import(cx)))
                     .child(icon_button("last", tr("Refresh"), t).on_click(cx.listener(|hw, _, _, cx| hw.reload(cx))))
                     .when(!narrow && !stats, |d| d.child(div().text_xs().text_color(t.text_muted).child(count.clone()))),

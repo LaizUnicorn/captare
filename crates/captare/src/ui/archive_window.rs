@@ -157,6 +157,7 @@ pub fn available(cx: &App) -> bool {
 pub fn refresh(cx: &mut App) {
     // What was archived changed: asked for again when next needed.
     *ARCHIVED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::history_sources::invalidate();
     cx.defer(|cx| {
         if let Some(h) = cx.try_global::<ArchiveHandle>().and_then(|g| g.0) {
             let _ = h.update(cx, |w, _, cx| w.reload(cx));
