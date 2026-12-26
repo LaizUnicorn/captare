@@ -371,19 +371,65 @@ impl MainWindow {
                     t,
                 ))
                 .group(log_fold, false, |d| {
-                    d.child(row(
+                    let presets = [7u32, 14, 30, 60, 90];
+                    let is_custom = self.custom_log_days || !presets.contains(&logging.keep_days);
+                    let selected_preset = if is_custom { 0u32 } else { logging.keep_days };
+                    let ent = cx.entity();
+                    let d = d.child(row(
                         tr("Keep Log Files"),
                         Some(tr("Older logs and crash reports are deleted")),
                         segmented(
                             "log-days",
-                            &[(7u32, tr("1 Week")), (14, tr("2 Weeks")), (30, tr("30 Days")), (90, tr("90 Days"))],
-                            &logging.keep_days,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.logging.keep_days = v);
-                                cx.refresh_windows();
+                            &[(7u32, tr("1 Week")), (14, tr("2 Weeks")), (30, tr("30 Days")), (60, tr("60 Days")), (90, tr("90 Days")), (0, tr("Custom"))],
+                            &selected_preset,
+                            move |v, cx| {
+                                ent.update(cx, |mw, cx| {
+                                    if v == 0 {
+                                        mw.custom_log_days = true;
+                                        mw.log_days_draft = AppState::config(cx).logging.keep_days.to_string();
+                                    } else {
+                                        mw.custom_log_days = false;
+                                        mw.log_days_draft.clear();
+                                        AppState::update_config(cx, |c| c.logging.keep_days = v);
+                                    }
+                                    cx.refresh_windows();
+                                });
                             },
                             t,
                         ),
+                        t,
+                    ));
+                    if !is_custom {
+                        return d;
+                    }
+                    if !self.custom_log_days {
+                        self.custom_log_days = true;
+                        self.log_days_draft = logging.keep_days.to_string();
+                    }
+                    let (edited, field) = edited_text_field(ElementId::Name("log-days-custom".into()), &self.log_days_draft, "14".into(), window, cx);
+                    if let Some(now) = edited {
+                        let digits: String = now.chars().filter(|c| c.is_ascii_digit()).take(4).collect();
+                        self.log_days_draft = digits.clone();
+                        if let Ok(n) = digits.parse::<u32>() {
+                            let clamped = n.clamp(1, 3650);
+                            AppState::update_config(cx, |c| c.logging.keep_days = clamped);
+                        }
+                    }
+                    let cur = logging.keep_days;
+                    d.child(row(
+                        tr("Custom Log Retention"),
+                        Some(tr("Exact number of days to keep log files and crash reports (1–3650)")),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().w(px(72.0)).child(field))
+                            .child(stepper("log-days-step", trn!("{n} day", "{n} days", cur), 84.0, false, t, cx, |mw, delta, shift, cx| {
+                                let next = (AppState::config(cx).logging.keep_days as i64 + delta * if shift { 10 } else { 1 }).clamp(1, 3650) as u32;
+                                mw.log_days_draft = next.to_string();
+                                AppState::update_config(cx, |c| c.logging.keep_days = next);
+                                cx.notify();
+                            })),
                         t,
                     ))
                 })

@@ -84,6 +84,12 @@ pub struct MainWindow {
     hover_anim: Option<(i64, gpui::Entity<crate::ui::player::Player>, gpui::Subscription)>,
     /// Files that are only on a destination, loaded from their link for the preview.
     linked: std::collections::HashMap<i64, history::Linked>,
+    /// Files backed by an archive or backup, loaded inline for the preview.
+    stored: std::collections::HashMap<i64, history::StoredPreview>,
+    /// Session passwords typed for locked archives/backups in the lightbox.
+    stored_passwords: std::collections::HashMap<std::path::PathBuf, captare_tools::archive::SecretString>,
+    /// Password input for unlocking an archive/backup inside the lightbox.
+    stored_pw_input: gpui::Entity<gpui_ce_elements::editable_text::EditableTextState>,
     /// The full-screen preview surface: `Some(None)` while it opens.
     fullscreen: Option<Option<AnyWindowHandle>>,
     focus: gpui::FocusHandle,
@@ -108,6 +114,9 @@ pub struct MainWindow {
     custom: pages::custom_uploaders::CustomState,
     /// Settings → Archive: a public key being pasted, and why it was refused.
     archive_key_draft: String,
+    /// Whether the user selected Custom for Debug Log retention days.
+    custom_log_days: bool,
+    log_days_draft: String,
     archive_key_error: Option<String>,
     /// Settings: what the search box starts with, and how often it was set from outside.
     settings_search: (u32, String),
@@ -273,6 +282,8 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 notice: None,
                 custom: Default::default(),
                 archive_key_draft: String::new(),
+                custom_log_days: false,
+                log_days_draft: String::new(),
                 archive_key_error: None,
                 settings_search: (0, String::new()),
                 settings_section: crate::debug_hooks::value(crate::debug_hooks::SETTINGS_SECTION),
@@ -287,6 +298,9 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 player: None,
                 hover_anim: None,
                 linked: Default::default(),
+                stored: Default::default(),
+                stored_passwords: Default::default(),
+                stored_pw_input: cx.new(|cx| gpui_ce_elements::editable_text::EditableTextState::new(gpui_ce_elements::editable_text::StringStorage::default(), cx)),
                 view: Default::default(),
                 focus: cx.focus_handle(),
             };
