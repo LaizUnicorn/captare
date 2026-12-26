@@ -143,6 +143,23 @@ mod lock {
         }
     }
 
+    /// Wait until the instance lock is free and take it. Used after `--replace` so this
+    /// process claims ownership immediately when its predecessor exits without polling.
+    pub fn acquire_blocking(path: &Path) -> std::io::Result<File> {
+        let f = open(path)?;
+        let fl = whole_file(libc::F_WRLCK as libc::c_short);
+        loop {
+            // SAFETY: valid fd and a fully initialized flock struct.
+            if unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETLKW, &fl) } == 0 {
+                return Ok(f);
+            }
+            let e = std::io::Error::last_os_error();
+            if e.raw_os_error() != Some(libc::EINTR) {
+                return Err(e);
+            }
+        }
+    }
+
     /// Pid of the process holding the lock, if any (`None` when free or never created).
     pub fn holder(path: &Path) -> Option<u32> {
         let meta = std::fs::symlink_metadata(path).ok()?;
@@ -189,6 +206,15 @@ mod lock {
         }
     }
 
+    /// Wait until the instance lock is free and take it. Used after `--replace` so this
+    /// process claims ownership immediately when its predecessor exits without polling.
+    pub fn acquire_blocking(path: &Path) -> std::io::Result<File> {
+        let f = open(path)?;
+        f.lock()?;
+        let _ = std::fs::write(pid_path(path), std::process::id().to_string());
+        Ok(f)
+    }
+
     /// Pid of the process holding the lock, if any (`None` when free or never created;
     /// `Some(0)` when it is held but the pid file is missing).
     pub fn holder(path: &Path) -> Option<u32> {
@@ -212,6 +238,10 @@ mod lock {
 
     pub fn acquire(_path: &Path) -> std::io::Result<Option<File>> {
         Ok(None)
+    }
+
+    pub fn acquire_blocking(_path: &Path) -> std::io::Result<File> {
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "instance locking unsupported"))
     }
 
     pub fn holder(_path: &Path) -> Option<u32> {
@@ -269,21 +299,17 @@ pub fn claim(replace: bool) -> bool {
 }
 
 /// When an instance started without the lock (`--replace` or a temporary lock error),
-/// claim the lock as soon as the previous owner exits so `running_pid()` stays accurate
-/// without deleting our own live token or socket.
+/// wait on a blocking lock until the previous owner exits so `running_pid()` stays
+/// accurate without polling or deleting our own live token or socket.
 fn acquire_lock_when_free() {
     let path = lock_path();
-    let _ = std::thread::Builder::new().name("captare-lock".into()).spawn(move || {
-        for i in 0.. {
-            if SHUTTING_DOWN.load(Ordering::SeqCst) {
-                return;
-            }
-            if let Ok(Some(f)) = lock::acquire(&path) {
-                std::mem::forget(f);
-                log::debug!("IPC: acquired instance lock after takeover");
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(if i < 40 { 50 } else { 250 }));
+    let _ = std::thread::Builder::new().name("captare-lock".into()).spawn(move || match lock::acquire_blocking(&path) {
+        Ok(f) => {
+            std::mem::forget(f);
+            log::debug!("IPC: acquired instance lock after takeover");
+        }
+        Err(e) => {
+            log::warn!("IPC: cannot wait for instance lock: {e}");
         }
     });
 }

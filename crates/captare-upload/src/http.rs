@@ -90,20 +90,28 @@ pub fn is_local_host(url: &Url) -> bool {
 fn is_non_public_v4(a: std::net::Ipv4Addr) -> bool {
     let oct = a.octets();
     let is_cgnat = oct[0] == 100 && (oct[1] & 0xc0) == 64;
-    let is_benchmark = oct[0] == 198 && (oct[1] == 18 || oct[1] == 19);
     let is_reserved = oct[0] >= 240;
     let is_this_net = oct[0] == 0;
-    a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast() || is_cgnat || is_benchmark || is_reserved || is_this_net
+    a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast() || is_cgnat || is_reserved || is_this_net
 }
 
-fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
+fn is_benchmark_v4(a: std::net::Ipv4Addr) -> bool {
+    let oct = a.octets();
+    oct[0] == 198 && (oct[1] == 18 || oct[1] == 19)
+}
+
+fn is_non_public_ip(ip: std::net::IpAddr, literal: bool) -> bool {
     match ip.to_canonical() {
-        std::net::IpAddr::V4(a) => is_non_public_v4(a),
+        std::net::IpAddr::V4(a) => is_non_public_v4(a) || (literal && is_benchmark_v4(a)),
         std::net::IpAddr::V6(a) => {
             let seg = a.segments();
             let s0 = seg[0];
             let is_nat64 = seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0;
-            a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80 || is_nat64
+            if is_nat64 {
+                let embedded = std::net::Ipv4Addr::from(((seg[6] as u32) << 16) | (seg[7] as u32));
+                return is_non_public_v4(embedded) || (literal && is_benchmark_v4(embedded));
+            }
+            a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
         }
     }
 }
@@ -131,13 +139,13 @@ pub fn check_public(url: &Url, has_proxy: bool) -> Result<()> {
     }
     match url.host() {
         Some(url::Host::Ipv4(a)) => {
-            if is_non_public_v4(a) {
+            if is_non_public_v4(a) || is_benchmark_v4(a) {
                 bail!("refusing to download from a local or private address");
             }
             return Ok(());
         }
         Some(url::Host::Ipv6(a)) => {
-            if is_non_public_ip(std::net::IpAddr::V6(a)) {
+            if is_non_public_ip(std::net::IpAddr::V6(a), true) {
                 bail!("refusing to download from a local or private address");
             }
             return Ok(());
@@ -149,7 +157,7 @@ pub fn check_public(url: &Url, has_proxy: bool) -> Result<()> {
             let port = url.port_or_known_default().unwrap_or(80);
             let addrs = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| anyhow::anyhow!("cannot resolve {host}: {e}"))?;
             for addr in addrs {
-                if is_non_public_ip(addr.ip()) {
+                if is_non_public_ip(addr.ip(), false) {
                     bail!("refusing to download from a local or private address");
                 }
             }
@@ -1391,5 +1399,11 @@ mod tests {
             assert!(check_public(&Url::parse(bad).unwrap(), false).is_err(), "{bad} should be blocked");
         }
         assert!(check_public(&Url::parse("https://[2606:4700:4700::1111]/a").unwrap(), false).is_ok());
+        // DNS64/NAT64 wrapping a public IPv4 address must stay allowed, while private targets stay blocked.
+        assert!(check_public(&Url::parse("https://[64:ff9b::808:808]/a").unwrap(), false).is_ok());
+        assert!(check_public(&Url::parse("https://[64:ff9b::10.0.0.1]/a").unwrap(), false).is_err());
+        // Benchmark 198.18.0.0/15 is refused as a literal, allowed for DNS results (fake-IP TUN proxies).
+        assert!(!is_non_public_ip("198.18.0.1".parse().unwrap(), false));
+        assert!(is_non_public_ip("198.18.0.1".parse().unwrap(), true));
     }
 }

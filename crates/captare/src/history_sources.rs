@@ -189,8 +189,9 @@ pub fn refresh_cache_blocking(history: &Mutex<History>) {
             map.insert(id, StoredKind::Archive);
         }
     }
+    let mut g = STORED_IDS.lock().unwrap_or_else(|e| e.into_inner());
     let stale_after = CACHE_GEN.load(Ordering::SeqCst) != gen_before;
-    *STORED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), stale_after, map));
+    *g = Some((Instant::now(), stale_after, map));
 }
 
 /// Fast, strictly non-blocking check whether a History entry has an archived or backup copy.
@@ -268,6 +269,15 @@ pub fn copy_for_open_blocking(src: &StoredSource, direct: &Path) -> Result<PathB
     let partial = dest.join(format!("{clean}.{}.partial", uuid::Uuid::new_v4().simple()));
     let res = (|| -> std::io::Result<()> {
         std::fs::copy(direct, &partial)?;
+        #[cfg(unix)]
+        if let Ok(meta) = std::fs::metadata(&partial) {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = meta.permissions().mode();
+            if mode & 0o200 == 0 {
+                let _ = std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(mode | 0o200));
+            }
+        }
+        #[cfg(not(unix))]
         if let Ok(mut perms) = std::fs::metadata(&partial).map(|m| m.permissions())
             && perms.readonly()
         {
