@@ -882,7 +882,7 @@ impl MainWindow {
             .child(icon("chevron-down", t.text_muted, 12.0))
             .tooltip(text_tooltip(view_label(view)))
             .on_click(cx.listener(|mw, ev: &gpui::ClickEvent, window, cx| {
-                log::info!("{}clicked: View (home-view)", crate::trail::current());
+                did!("clicked: View (home-view)");
                 if mw.menu.open == Some(MenuKey::HomeView) {
                     mw.menu.close();
                 } else {
@@ -912,7 +912,7 @@ impl MainWindow {
             .child(icon("star", t.warning, 18.0))
             .tooltip(text_tooltip(tr("Favorites Only")))
             .on_click(cx.listener(move |mw, _, _, cx| {
-                log::info!("{}clicked: Favorites (home-favorites)", crate::trail::current());
+                did!("clicked: Favorites (home-favorites)");
                 mw.history_favorites = !on;
                 mw.history_dirty = true;
                 mw.home_to_top();
@@ -939,7 +939,7 @@ impl MainWindow {
             .child(icon("trash", t.danger, 17.0))
             .tooltip(tooltip_text(tr("Clear History")))
             .on_click(cx.listener(move |_, _, _, cx| {
-                log::info!("{}clicked: Clear History (clear-history)", crate::trail::current());
+                did!("clicked: Clear History (clear-history)");
                 clear_history(type_to_clear, cx);
             }))
     }

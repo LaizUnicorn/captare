@@ -95,7 +95,10 @@ impl Editor {
             }
             Tool::CutOut => self.drag = Some(Drag::CutOut { start: p, end: p }),
             Tool::Clone => self.drag = Some(Drag::Clone { start: p, end: p }),
-            Tool::Emoji => self.menu = Some(Menu::Emoji(p)),
+            Tool::Emoji => {
+                did!("editor: the emoji list opens");
+                self.menu = Some(Menu::Emoji(p));
+            }
             Tool::Eyedropper => {
                 // The color as shown, annotations included.
                 if let Some(px) = self.doc.color_at(raw) {
@@ -480,6 +483,12 @@ impl Editor {
     pub(super) fn set_tool(&mut self, t: Tool, cx: &mut Context<Self>) {
         self.finish_text(cx);
         self.menu = None;
+        did!("editor: tool {t:?}");
+        match t {
+            Tool::Emoji => crate::ui::emoji::warm(cx),
+            Tool::TextOutline | Tool::TextBackground | Tool::Balloon | Tool::Step => cx.background_spawn(async { captare_image::text::warm() }).detach(),
+            _ => {}
+        }
         if t == Tool::Eyedropper {
             // As from the color popover: the picked color is for the selected shapes and
             // the color target in use, so neither is reset.
@@ -591,6 +600,7 @@ impl Editor {
         };
         cx.notify();
         let text = state.read(cx).as_str().to_string();
+        did!("editor: text finished ({} characters{})", text.chars().count(), if index.is_some() { ", an existing one" } else { "" });
         match index {
             Some(i) => {
                 if text.trim().is_empty() {

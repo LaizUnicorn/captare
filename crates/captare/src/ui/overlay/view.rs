@@ -621,7 +621,7 @@ impl Render for OverlayView {
             let x = f32::from(p.x).min(f32::from(view.width) - w - 8.0).max(8.0);
             let y = f32::from(p.y).min(f32::from(view.height) - 330.0).max(8.0);
             let sess = sess.clone();
-            let grid = crate::ui::emoji::picker("ann-emoji", &theme, move |e, _, cx| {
+            let grid = crate::ui::emoji::picker("ann-emoji", &theme, cx, move |e, _, cx| {
                 sess.update(cx, |s, cx| s.place_emoji(e, cx));
             });
             root = root.child(

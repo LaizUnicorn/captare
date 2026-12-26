@@ -497,6 +497,12 @@ fn normalize_emoji(emoji: &str) -> std::borrow::Cow<'_, str> {
     if emoji.ends_with('\u{20e3}') && emoji.contains('\u{fe0f}') { emoji.replace('\u{fe0f}', "").into() } else { emoji.into() }
 }
 
+/// Look up the installed fonts now, unless that was done: with a cold disk it takes seconds,
+/// which the first text or emoji would otherwise wait for. Not on a thread that draws.
+pub fn warm() {
+    drop(fonts().lock());
+}
+
 /// Whether an installed color emoji font draws `emoji` as a single glyph - false for
 /// emoji newer than the font (which would show as a box or as separate pieces).
 pub fn emoji_supported(emoji: &str) -> bool {

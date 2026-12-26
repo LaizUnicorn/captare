@@ -152,6 +152,7 @@ pub fn area(target: &str) -> &str {
         ("captare::import", "Tasks"),
         ("captare::timing", "Timing"),
         ("captare::crash", "Crash"),
+        ("captare::stall", "Freeze"),
         ("captare::ui::recording", "Recording"),
         ("captare::ui::overlay", "Capture"),
         ("captare::ui::archive_window", "Archive"),
@@ -559,6 +560,12 @@ fn clean_dir(dir: &Path, limit: std::time::Duration, max_total: u64) -> usize {
     removed
 }
 
+/// For [`tail_before`]: everything of `day`, except what this run wrote.
+fn end_of_day(day: NaiveDate) -> DateTime<Local> {
+    let end = day.and_hms_milli_opt(23, 59, 59, 999).and_then(|t| t.and_local_timezone(Local).latest());
+    end.map_or(*STARTED, |t| t.min(*STARTED))
+}
+
 /// The end of the log as it was at `cut`: at most `lines` lines from that day's files,
 /// written before it. Not simply the newest file: by the time a crash is collected the new
 /// run (and any command run since) has written its own lines, and a crash late at night
@@ -615,8 +622,11 @@ fn tail_before(dir: &Path, cut: DateTime<Local>, lines: usize) -> String {
 pub enum LastRun {
     /// It crashed; the report.
     Crashed(PathBuf),
-    /// It was gone without a word: ended by the system or the user, or a power cut.
-    Vanished,
+    /// It stopped reacting and never came back, until it was ended; the report.
+    Froze(PathBuf),
+    /// It was gone without a word: ended by the system or the user, or a power cut. What is
+    /// known of its end.
+    Vanished(String),
 }
 
 /// The running app's entry in the log folder (`running-PID.txt`). A crash is written into
@@ -656,22 +666,52 @@ impl Session {
             }
             let path = e.path();
             let text = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-            if text.contains(CRASH_MARK) {
+            let froze = !text.contains(CRASH_MARK) && text.lines().rev().find(|l| l.starts_with(STALL_MARK) || l.starts_with(REACTS_MARK)).is_some_and(|l| l.starts_with(STALL_MARK));
+            if froze || text.contains(CRASH_MARK) {
                 let at: DateTime<Local> = e.metadata().and_then(|m| m.modified()).map(DateTime::from).unwrap_or_else(|_| Local::now());
                 let report = dir.join(format!("crash-{}.txt", at.format("%Y-%m-%d-%H%M%S")));
                 // The crash's own message is logged just after the report is written; this
                 // run's lines begin when it started.
-                let cut = (at + chrono::Duration::seconds(5)).min(*STARTED);
+                // After a freeze was noted other threads went on for as long as it lasted.
+                let cut = if froze { end_of_day(at.date_naive()) } else { (at + chrono::Duration::seconds(5)).min(*STARTED) };
                 let full = format!("{}\n\nThe last messages:\n{}\n", text.trim_end(), tail_before(dir, cut, 300));
                 if crate::fsutil::atomic_write(&report, full.as_bytes(), 0o600).is_ok() {
-                    last = Some(LastRun::Crashed(report));
+                    last = Some(if froze { LastRun::Froze(report) } else { LastRun::Crashed(report) });
                 }
             } else if last.is_none() {
-                last = Some(LastRun::Vanished);
+                last = Some(LastRun::Vanished(Self::end_of(dir, &text)));
             }
             let _ = std::fs::remove_file(&path);
         }
         last
+    }
+
+    /// What is known of a run that was gone without a word: its last message, and freezes
+    /// it got over (being ended right after one is no coincidence).
+    fn end_of(dir: &Path, session: &str) -> String {
+        let names = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+        let mut days: Vec<NaiveDate> = names.filter_map(|n| n.strip_prefix("captare-")?.get(..10)?.parse().ok()).collect();
+        days.sort_unstable();
+        days.dedup();
+        // Today's file can have this run's lines only.
+        let tail = days.into_iter().rev().take(3).map(|d| tail_before(dir, end_of_day(d), 100)).find(|t| !t.is_empty()).unwrap_or_default();
+        let mut s = match tail.lines().rfind(|l| l.starts_with(|c: char| c.is_ascii_digit())) {
+            Some(l) => format!("its last message: {}", l.chars().take(300).collect::<String>()),
+            None => "it left no messages".into(),
+        };
+        let freezes = session.lines().filter(|l| l.starts_with(REACTS_MARK)).count();
+        if let Some(l) = session.lines().rfind(|l| l.starts_with(REACTS_MARK)) {
+            s.push_str(&format!("; it froze {freezes} time(s) before, the last: {l}"));
+        }
+        s
+    }
+
+    /// Add a line about how the run goes: `mark` ([`STALL_MARK`] or [`REACTS_MARK`]), the
+    /// time and `text`.
+    pub fn note(&self, mark: &str, text: &str) {
+        let line = hide(text).replace('\n', " ");
+        let mut f = &self.file;
+        let _ = f.write_all(format!("{mark} {}: {line}\n", Local::now().format("%Y-%m-%d %H:%M:%S")).as_bytes());
     }
 
     /// For a crash handler that can only write to an open file.
@@ -705,6 +745,9 @@ pub fn crashed() -> bool {
 
 /// Starts the crash part of a report.
 pub const CRASH_MARK: &str = "Captare crashed";
+/// Starts a line about the windows not reacting, and one about the end of that.
+pub const STALL_MARK: &str = "Not reacting";
+pub const REACTS_MARK: &str = "Reacting again";
 
 /// The latest crash report.
 pub fn newest_crash() -> Option<PathBuf> {
@@ -839,10 +882,31 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(Session::collect(d.path()), None);
         std::fs::write(d.path().join("running-1.txt"), "Captare 1\n").unwrap();
-        assert_eq!(Session::collect(d.path()), Some(LastRun::Vanished));
+        assert_eq!(Session::collect(d.path()), Some(LastRun::Vanished("it left no messages".into())));
         std::fs::write(d.path().join("running-2.txt"), format!("Captare 1\n\n{CRASH_MARK} now\nboom\n")).unwrap();
         let Some(LastRun::Crashed(p)) = Session::collect(d.path()) else { panic!("no report") };
         assert!(std::fs::read_to_string(p).unwrap().contains("boom"));
         assert_eq!(Session::collect(d.path()), None);
+    }
+
+    #[test]
+    fn a_run_ended_while_it_was_frozen_leaves_a_report() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("running-1.txt");
+        let s = Session { path: file.clone(), file: append(&file).unwrap() };
+        s.note(STALL_MARK, "for 2 s; before that: clicked: Emoji\nmore");
+        drop(s);
+        let Some(LastRun::Froze(p)) = Session::collect(d.path()) else { panic!("no report") };
+        let text = std::fs::read_to_string(p).unwrap();
+        assert!(text.contains("clicked: Emoji more") && text.starts_with(STALL_MARK), "{text}");
+
+        // It came back, and ended later: no report, but the freeze is named.
+        let s = Session { path: file.clone(), file: append(&file).unwrap() };
+        s.note(STALL_MARK, "for 2 s");
+        s.note(REACTS_MARK, "after 7 s");
+        drop(s);
+        std::fs::write(d.path().join("captare-2026-03-04.log"), "2026-03-04 23:59:00.000 INFO  [app] capture cancelled\n").unwrap();
+        let Some(LastRun::Vanished(why)) = Session::collect(d.path()) else { panic!("a report") };
+        assert!(why.contains("capture cancelled") && why.contains("after 7 s"), "{why}");
     }
 }

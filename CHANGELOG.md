@@ -3,6 +3,22 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.45 - 2026-12-26
+
+### Improved
+
+- When Captare stops reacting, the log says so while it happens, for how long, and what was
+  done just before. If it is closed in that state, the next start offers a report, as after a
+  crash
+- The log follows every step in the capture overlay and the image editor: tools, shapes,
+  text (its length only), undo, selections, image operations and how the capture ended
+
+### Fixed
+
+- Opening the emoji list, or placing the first text, no longer freezes the capture overlay
+  for seconds while the fonts are looked up: the list says **Loading Emoji…** until it is
+  ready
+
 ## 0.1.44 - 2026-12-26
 
 ### Improved

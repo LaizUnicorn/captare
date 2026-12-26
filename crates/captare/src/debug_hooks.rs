@@ -143,6 +143,19 @@ pub fn crash_soon() {
     });
 }
 
+/// Block the UI thread 4 s after the start for this many milliseconds, to see how a freeze
+/// is noticed.
+pub const FREEZE: &str = "CAPTARE_TEST_FREEZE";
+
+pub fn freeze_soon(cx: &gpui::App) {
+    let Some(ms) = value(FREEZE).and_then(|v| v.parse().ok()) else { return };
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    })
+    .detach();
+}
+
 /// Whether the capture animation should stay visible to screen capture (debug builds only).
 #[cfg(windows)]
 pub fn flash_visible_to_capture() -> bool {

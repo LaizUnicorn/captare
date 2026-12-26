@@ -240,7 +240,9 @@ Debug → Debug Log shows the messages live. The module docs of
 [`crates/captare-core/src/logs.rs`](../crates/captare-core/src/logs.rs) say which level a
 message gets. Never log passwords, tokens, what the user typed, copied or uploaded, or the
 links of uploads; known secrets are hidden anyway, but that's only the safety net. A crash
-leaves `crash-*.txt` in the same folder.
+leaves `crash-*.txt` in the same folder, and so does a run that stopped reacting and was then
+ended from outside. `did!(...)` logs a step of the user; the freeze watch
+([`crates/captare/src/stall.rs`](../crates/captare/src/stall.rs)) names the last one.
 
 Captare also logs to standard error. `RUST_LOG` gives more detail there:
 

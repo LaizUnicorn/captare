@@ -246,7 +246,9 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         if wait_for_tray {
             watch_for_tray(nothing_to_show, cx);
         }
-        if let Some(captare_core::logs::LastRun::Crashed(report)) = last_run {
+        crate::stall::start(cx);
+        crate::debug_hooks::freeze_soon(cx);
+        if let Some(captare_core::logs::LastRun::Crashed(report) | captare_core::logs::LastRun::Froze(report)) = last_run {
             ui::debug::tell_about_crash(report, cx);
         }
         log::info!("ready after {} ms", started.elapsed().as_millis());
@@ -856,6 +858,7 @@ pub fn dispatch(cmd: Command, reply: Option<crate::command::Responder>, from: &s
         return log::info!("shortcut ignored, a program fills the screen: {cmd}");
     }
     crate::ui::window::mark_command();
+    crate::stall::awake();
     // What Captare does by itself, and what a script asks again and again, only in detail.
     let quiet = matches!(cmd, Command::Toast { .. } | Command::ShowMessage { .. } | Command::TrayMenu { .. } | Command::Status | Command::WaitForOverlay);
     log::log!(if quiet { log::Level::Debug } else { log::Level::Info }, "command from {from}: {cmd}");

@@ -22,6 +22,22 @@ pub(super) fn text_pad(balloon: bool, font: f32) -> f32 {
     if balloon { (font * captare_image::annotate::BALLOON_PAD + 1.0).max(16.0) } else { 4.0 }
 }
 
+/// A shape for the log: what it is, where and how big, never the text in it.
+fn described(s: &Shape) -> String {
+    let b = s.bounds();
+    format!("{} at {},{}, {}×{}", s.kind.name(), b.x, b.y, b.w, b.h)
+}
+
+/// The fonts (and the emoji list) are looked up while the user aims, not when they are
+/// needed: with a cold disk that takes seconds.
+fn warm_for(t: ATool, cx: &mut Context<Session>) {
+    match t {
+        ATool::Emoji => crate::ui::emoji::warm(cx),
+        ATool::Text | ATool::Balloon | ATool::Step => cx.background_spawn(async { captare_image::text::warm() }).detach(),
+        _ => {}
+    }
+}
+
 impl Session {
     /// An annotation tool other than the region tool is active.
     pub(super) fn annotating(&self) -> bool {
@@ -32,6 +48,8 @@ impl Session {
         self.finish_text(cx);
         let before = self.tool;
         self.tool = t;
+        did!("overlay: tool {t:?}");
+        warm_for(t, cx);
         self.emoji_at = None;
         self.hovered_window = None;
         // The shape just drawn stays selected while its tool (or Select) is active. Another
@@ -87,6 +105,7 @@ impl Session {
         self.finish_text(cx);
         if let Some(prev) = self.history.pop() {
             self.future.push(std::mem::replace(&mut self.shapes, prev));
+            did!("overlay: undo, {} shape(s) now", self.shapes.len());
             self.selected_shape = None;
             self.schedule_render(cx);
         }
@@ -99,6 +118,7 @@ impl Session {
         self.finish_text(cx);
         if let Some(next) = self.future.pop() {
             self.history.push(std::mem::replace(&mut self.shapes, next));
+            did!("overlay: redo, {} shape(s) now", self.shapes.len());
             self.selected_shape = None;
             self.schedule_render(cx);
         }
@@ -121,7 +141,8 @@ impl Session {
         }
         if let Some(i) = self.selected_shape.take().filter(|i| *i < self.shapes.len()) {
             self.push_undo();
-            self.shapes.remove(i);
+            let gone = self.shapes.remove(i);
+            did!("overlay: deleted {}", gone.kind.name());
             renumber_steps(&mut self.shapes);
             self.schedule_render(cx);
         }
@@ -131,6 +152,7 @@ impl Session {
         self.push_undo();
         s.id = self.next_id;
         self.next_id += 1;
+        did!("overlay: added {}", described(&s));
         self.shapes.push(s);
         self.selected_shape = Some(self.shapes.len() - 1);
         self.schedule_render(cx);
@@ -207,7 +229,10 @@ impl Session {
                 let s = self.new_shape(ShapeKind::Step { number: n }, ip);
                 self.add_shape(s, cx);
             }
-            ATool::Emoji => self.emoji_at = Some(p),
+            ATool::Emoji => {
+                did!("overlay: the emoji list opens at {:.0},{:.0}", p.0, p.1);
+                self.emoji_at = Some(p);
+            }
             ATool::ImageFile => self.insert_image_file(p, cx),
             ATool::ImageScreen => {
                 self.selected_shape = None;
@@ -349,6 +374,11 @@ impl Session {
                     self.add_shape(shape, cx);
                 }
             }
+            ADrag::Move { index, moved: true, .. } | ADrag::Handle { index, changed: true, .. } => {
+                if let Some(s) = self.shapes.get(index) {
+                    did!("overlay: moved or reshaped {}", described(s));
+                }
+            }
             ADrag::Move { .. } | ADrag::Handle { .. } => {}
             ADrag::Clone { start, end } => {
                 let r = self.layout.clamp(&RectF::from_points(start, end).to_rect());
@@ -461,6 +491,7 @@ impl Session {
         // typing would go nowhere. Keep it in the new field.
         window.prevent_default();
         self.text_edit = Some(TextEdit { index, at, balloon, state });
+        did!("overlay: typing {} at {:.0},{:.0}", if balloon { "a speech balloon" } else { "text" }, at.0, at.1);
         // Hide the shape being edited from the composite.
         self.schedule_render(cx);
         cx.notify();
@@ -484,6 +515,7 @@ impl Session {
         };
         let text = te.state.read(cx).as_str().to_string();
         let empty = text.trim().is_empty();
+        did!("overlay: text finished ({} characters{})", text.chars().count(), if te.index.is_some() { ", an existing one" } else { "" });
         match te.index {
             Some(i) if i < self.shapes.len() => {
                 if empty {
@@ -533,6 +565,7 @@ impl Session {
 
     /// Set the active color (and the selected shape's).
     pub(super) fn set_color(&mut self, c: CRgba, cx: &mut Context<Self>) {
+        did!("overlay: colour {:?}", c.0);
         if self.options_tool() == ATool::Highlight {
             self.highlight_color = c;
         } else {
@@ -551,6 +584,7 @@ impl Session {
     }
 
     pub(super) fn set_width(&mut self, level: usize, cx: &mut Context<Self>) {
+        did!("overlay: line width {level}");
         self.width_level = level;
         let k = self.selected_units();
         self.apply_to_selected(
@@ -566,6 +600,7 @@ impl Session {
     }
 
     pub(super) fn set_font(&mut self, level: usize, cx: &mut Context<Self>) {
+        did!("overlay: text size {level}");
         self.font_level = level;
         let font = FONT_SIZES[level] * self.selected_units();
         let old = self.selected_shape.and_then(|i| self.shapes.get(i)).map(|s| s.style.font_size);
@@ -597,6 +632,7 @@ impl Session {
     }
 
     pub(super) fn set_strength(&mut self, level: usize, cx: &mut Context<Self>) {
+        did!("overlay: strength {level}");
         self.strength_level = level;
         let k = self.selected_units();
         self.apply_to_selected(

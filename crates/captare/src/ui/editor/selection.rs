@@ -122,6 +122,7 @@ impl Editor {
             return;
         }
         self.push_undo();
+        did!("editor: deleting {} shape(s)", self.sel.len());
         let mut idx = std::mem::take(&mut self.sel);
         idx.sort_unstable();
         idx.dedup();
