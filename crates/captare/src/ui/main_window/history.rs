@@ -852,16 +852,28 @@ impl MainWindow {
             .collect()
     }
 
-    /// The View button next to Clear History.
+    /// The View icon button next to Clear History.
     fn view_button(&self, view: HomeView, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let open = self.menu.open == Some(MenuKey::HomeView);
-        let (fg, muted) = if open { (t.accent_text, t.accent_text) } else { (t.text, t.text_muted) };
-        button("home-view", "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
-            .child(icon(view_icon(view), fg, 16.0))
-            .child(tr("View"))
-            .child(icon("chevron-down", muted, 14.0))
+        let hover = t.surface_hover;
+        let b = div()
+            .id("home-view")
+            .h(px(32.0))
+            .px_1()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap_0p5()
+            .rounded(px(t.radius))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(|s| s.opacity(0.8))
+            .child(icon(view_icon(view), t.text, 18.0))
+            .child(icon("chevron-down", t.text_muted, 12.0))
             .tooltip(text_tooltip(view_label(view)))
             .on_click(cx.listener(|mw, ev: &gpui::ClickEvent, window, cx| {
+                log::info!("{}clicked: View (home-view)", crate::trail::current());
                 if mw.menu.open == Some(MenuKey::HomeView) {
                     mw.menu.close();
                 } else {
@@ -869,21 +881,57 @@ impl MainWindow {
                     mw.focus.focus(window, cx);
                 }
                 cx.notify();
-            }))
+            }));
+        selectable(b, open, t)
     }
 
-    /// The Favorites button next to View: only the favorites, or everything again.
+    /// The Favorites icon button next to View: only the favorites, or everything again.
     fn favorites_button(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let on = self.history_favorites;
-        button("home-favorites", "", if on { ButtonKind::Primary } else { ButtonKind::Normal }, t)
-            .child(icon("star", if on { t.accent_text } else { t.warning }, 16.0))
-            .child(tr("Favorites"))
+        let hover = t.surface_hover;
+        let b = div()
+            .id("home-favorites")
+            .size(px(32.0))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(t.radius))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(|s| s.opacity(0.8))
+            .child(icon("star", t.warning, 18.0))
             .tooltip(text_tooltip(tr("Favorites Only")))
             .on_click(cx.listener(move |mw, _, _, cx| {
+                log::info!("{}clicked: Favorites (home-favorites)", crate::trail::current());
                 mw.history_favorites = !on;
                 mw.history_dirty = true;
                 mw.home_to_top();
                 cx.notify();
+            }));
+        selectable(b, on, t)
+    }
+
+    /// The Clear History icon button (red trash icon matching the theme's danger colour).
+    fn clear_history_button(&self, nothing_to_clear: bool, type_to_clear: bool, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let hover = t.surface_hover;
+        div()
+            .id("clear-history")
+            .size(px(32.0))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(t.radius))
+            .cursor_pointer()
+            .when(nothing_to_clear, |b| b.opacity(0.55))
+            .hover(move |s| s.bg(hover))
+            .active(|s| s.opacity(0.8))
+            .child(icon("trash", t.danger, 17.0))
+            .tooltip(tooltip_text(tr("Clear History")))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                log::info!("{}clicked: Clear History (clear-history)", crate::trail::current());
+                clear_history(type_to_clear, cx);
             }))
     }
 
@@ -984,6 +1032,7 @@ impl MainWindow {
         let view_button = self.view_button(view, t, cx);
         let favorites_button = self.favorites_button(t, cx);
         let type_to_clear = AppState::config(cx).history.type_to_clear;
+        let clear_button = self.clear_history_button(nothing_to_clear, type_to_clear, t, cx);
         div()
             .size_full()
             .p_6()
@@ -992,9 +1041,27 @@ impl MainWindow {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().flex().items_center().gap_3().pr(px(12.0)).child(heading(tr("Home"), t)).children(count).child(div().flex_1()).child(icon_button("archive", tr("Scan Captare Folders, Archives & Backups"), t).on_click(cx.listener(|mw, _, _, cx| mw.scan_all_sources(cx)))).child(favorites_button).child(view_button).child(
-                button("clear-history", tr("Clear History"), ButtonKind::Danger, t).when(nothing_to_clear, |b| b.opacity(0.5)).on_click(cx.listener(move |_, _, _, cx| clear_history(type_to_clear, cx))),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .pr(px(12.0))
+                    .child(heading(tr("Home"), t))
+                    .children(count)
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(icon_button("rotate-right", tr("Scan Captare Folders, Archives & Backups"), t).on_click(cx.listener(|mw, _, _, cx| mw.scan_all_sources(cx))))
+                            .child(favorites_button)
+                            .child(view_button)
+                            .child(div().flex_none().w(px(1.0)).h(px(18.0)).mx_1().bg(t.border))
+                            .child(clear_button),
+                    ),
+            )
             .child(div().flex().flex_wrap().gap_3().items_center().pr(px(12.0)).child(div().flex_1().min_w(px(220.0)).flex().items_center().gap_1().child(div().flex_1().min_w_0().child(search_el)).child(search_help("history-search-help", &typed, t))).child(segmented(
                 "hkind",
                 &kinds,

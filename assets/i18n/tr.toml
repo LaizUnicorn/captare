@@ -3128,7 +3128,6 @@
 "Location" = "Konum"
 
 # crates/captare/src/ui/main_window/history.rs
-"Favorites" = "Sık kullanılanlar"
 
 # crates/captare/src/ui/main_window/history.rs
 "Search file names, links, text and tags" = "Dosya adlarında, bağlantılarda, metinde ve etiketlerde ara"

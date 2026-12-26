@@ -3143,7 +3143,6 @@
 "Location" = "場所"
 
 # crates/captare/src/ui/main_window/history.rs
-"Favorites" = "お気に入り"
 
 # crates/captare/src/ui/main_window/history.rs
 "Search file names, links, text and tags" = "ファイル名、リンク、テキスト、タグを検索"
