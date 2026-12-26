@@ -3,6 +3,16 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.43 - 2026-12-26
+
+### Improved
+
+- Converted the Home toolbar's **Favorites**, **View**, and **Clear History** controls into
+  compact, theme-matched `32×32` icon buttons with a subtle vertical divider before Clear
+  History and balanced optical alignment
+- Switched the **Scan Captare Folders, Archives & Backups** button icon from an archive box to
+  a clockwise circular arrow (`rotate-right`) in both the Home toolbar and History window
+
 ## 0.1.42 - 2026-12-26
 
 ### Fixed
