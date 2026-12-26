@@ -352,6 +352,12 @@ pub(crate) fn alert_corner(alert: impl IntoElement, out: f32, size: f32, t: &The
     alert_disc(alert, -out, size).bg(t.bg)
 }
 
+/// The mark of an entry whose file is only in an archive or backup, with which one as its
+/// tooltip. It goes where the exclamation mark would be.
+pub(crate) fn stored_icon(id: String, mark: &crate::history_sources::StoredMark, size: f32, t: &Theme) -> gpui::Stateful<gpui::Div> {
+    div().id(ElementId::Name(id.into())).flex_none().flex().items_center().child(icon(mark.icon(), t.accent, size)).tooltip(text_tooltip(mark.tip()))
+}
+
 /// The word typed to clear the history, in the interface's language: the dialog shows it,
 /// checks it and Settings names it, all from here.
 pub(crate) fn clear_history_word() -> &'static str {
@@ -669,9 +675,12 @@ impl MainWindow {
     }
 
     /// The exclamation mark of an entry whose file is gone, damaged or was never saved, with
-    /// what is wrong as its tooltip. It goes on the picture ([`alert_disc`], [`alert_corner`]).
+    /// what is wrong as its tooltip, or the mark of one whose file is only in an archive or
+    /// backup. It goes on the picture ([`alert_disc`], [`alert_corner`]).
     fn file_alert(&self, id: i64, size: f32, t: &Theme) -> Option<gpui::Stateful<gpui::Div>> {
-        let state = *self.file_states.get(&id)?;
+        let Some(&state) = self.file_states.get(&id) else {
+            return self.stored_marks.get(&id).map(|m| stored_icon(format!("hist-stored-{id}"), m, size, t));
+        };
         Some(
             div()
                 .id(ElementId::Name(format!("hist-alert-{id}").into()))
@@ -1098,7 +1107,7 @@ impl MainWindow {
         let keep = AppState::config(cx).history.keep_thumbnails;
         let hist = AppState::get(cx).history.clone();
         cx.spawn(async move |this, cx| {
-            type Found = (i64, Option<std::path::PathBuf>, Option<FileState>);
+            type Found = (i64, Option<std::path::PathBuf>, Option<FileState>, Option<crate::history_sources::StoredMark>);
             let mut todo = todo.into_iter();
             // Shown every so often: making the thumbnails of files found in a folder takes a
             // while.
@@ -1114,22 +1123,24 @@ impl MainWindow {
                             let record = file.as_deref().and_then(|p| hist.lock().ok()?.hash_record(p).ok().flatten());
                             let mut state = FileState::of(kind, file.as_deref(), linked, record.as_ref());
                             let mut pic = card_picture(id, kind, file.clone(), keep);
+                            let mut mark = None;
                             if matches!(state, Some(FileState::Missing | FileState::NotSaved))
                                 && let Some(src) = crate::history_sources::lookup_blocking(&hist, id)
                             {
                                 state = None;
+                                mark = Some(crate::history_sources::StoredMark::of(&src));
                                 if pic.is_none() {
                                     pic = crate::history_sources::cached_thumb(&src);
                                 }
                             }
-                            found.push((id, pic, state));
+                            found.push((id, pic, state, mark));
                         }
                         (todo, found)
                     })
                     .await;
                 todo = rest;
                 let r = this.update(cx, |mw, cx| {
-                    for (id, p, state) in found {
+                    for (id, p, state, mark) in found {
                         match p {
                             Some(p) => mw.thumbs.insert(id, p),
                             None => mw.thumbs.remove(&id),
@@ -1137,6 +1148,10 @@ impl MainWindow {
                         match state {
                             Some(s) => mw.file_states.insert(id, s),
                             None => mw.file_states.remove(&id),
+                        };
+                        match mark {
+                            Some(m) => mw.stored_marks.insert(id, m),
+                            None => mw.stored_marks.remove(&id),
                         };
                     }
                     cx.notify();

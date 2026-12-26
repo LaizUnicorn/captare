@@ -147,9 +147,12 @@ enum Bulk {
 }
 
 impl HistoryWindow {
-    /// The exclamation mark beside an entry whose file is gone, damaged or never saved.
+    /// The exclamation mark beside an entry whose file is gone, damaged or never saved, or
+    /// the mark of one whose file is only in an archive or backup.
     pub(super) fn file_alert(&self, id: i64, size: f32, t: &crate::theme::Theme) -> Option<gpui::Stateful<gpui::Div>> {
-        let state = *self.file_states.get(&id)?;
+        let Some(&state) = self.file_states.get(&id) else {
+            return self.stored_marks.get(&id).map(|m| crate::ui::main_window::stored_icon(format!("hw-stored-{id}"), m, size, t));
+        };
         Some(
             div()
                 .id(ElementId::Name(format!("hw-alert-{id}").into()))
@@ -169,6 +172,8 @@ pub struct HistoryWindow {
     grid_images: HashMap<i64, PathBuf>,
     /// Entries whose file is gone, damaged or was never saved (looked up with the images).
     file_states: HashMap<i64, crate::ui::main_window::FileState>,
+    /// Entries whose file is only in an archive or backup.
+    stored_marks: HashMap<i64, crate::history_sources::StoredMark>,
     /// What is on disk for the previewed entry (not looked up on every frame).
     on_disk: OnDisk,
     /// The selection and how many of its entries have their file on disk (looked up when
@@ -276,6 +281,7 @@ struct Page {
     programs: Vec<String>,
     images: Vec<(i64, PathBuf)>,
     states: Vec<(i64, crate::ui::main_window::FileState)>,
+    stored: Vec<(i64, crate::history_sources::StoredMark)>,
 }
 
 struct HistoryHandle(Option<WindowHandle<HistoryWindow>>);
@@ -357,6 +363,7 @@ fn open_view(stats: bool, cx: &mut App) {
                 entries: vec![],
                 grid_images: HashMap::new(),
                 file_states: HashMap::new(),
+                stored_marks: HashMap::new(),
                 on_disk: OnDisk::default(),
                 marked_files: Default::default(),
                 images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
@@ -525,7 +532,13 @@ impl HistoryWindow {
                         let backup_ids = h.all_backup_history_ids().unwrap_or_default();
                         let stored = |id: &i64| archived_ids.contains(id) || backup_ids.contains(id);
                         drop(h);
-                        states.retain(|id, st| !matches!(st, crate::ui::main_window::FileState::Missing | crate::ui::main_window::FileState::NotSaved) || !stored(id));
+                        states.retain(|id, st| {
+                            if !matches!(st, crate::ui::main_window::FileState::Missing | crate::ui::main_window::FileState::NotSaved) || !stored(id) {
+                                return true;
+                            }
+                            page.stored.extend(crate::history_sources::lookup_blocking(&hist, *id).map(|s| (*id, crate::history_sources::StoredMark::of(&s))));
+                            false
+                        });
                         if hide {
                             let gone = |id: &i64| states.get(id) == Some(&crate::ui::main_window::FileState::Missing);
                             entries.retain(|e| !gone(&e.id) || stored(&e.id));
@@ -563,6 +576,7 @@ impl HistoryWindow {
                     hw.read = page.read;
                     hw.grid_images.clear();
                     hw.file_states.clear();
+                    hw.stored_marks.clear();
                     hw.on_disk.forget();
                     hw.marked_files.take();
                     hw.hosts = page.hosts;
@@ -573,6 +587,7 @@ impl HistoryWindow {
                 }
                 hw.grid_images.extend(page.images);
                 hw.file_states.extend(page.states);
+                hw.stored_marks.extend(page.stored);
                 hw.drop_missing();
                 #[cfg(debug_assertions)]
                 hw.apply_test_hook(cx);

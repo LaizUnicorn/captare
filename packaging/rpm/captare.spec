@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.43
+Version:        0.1.44
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -91,6 +91,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sat Dec 26 2026 Captare contributors - 0.1.44-1
+- Edited copies from archives are kept, archived files are marked, and Last Backup is right after a failure
+
 * Sat Dec 26 2026 Captare contributors - 0.1.43-1
 - Compact theme-matched icon buttons in the Home toolbar and circular arrow icon for History scanning
 

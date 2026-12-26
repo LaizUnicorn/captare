@@ -45,6 +45,26 @@ impl StoredKind {
     }
 }
 
+/// Said on an entry in a list whose file is only in an archive or backup: which kind, and
+/// the archive's or backup's name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredMark(StoredKind, String);
+
+impl StoredMark {
+    /// The mark of an entry whose file `src` has.
+    pub fn of(src: &StoredSource) -> StoredMark {
+        StoredMark(src.stored_kind(), src.label())
+    }
+
+    pub fn tip(&self) -> String {
+        format!("{}: {}", self.0.badge(), self.1)
+    }
+
+    pub fn icon(&self) -> &'static str {
+        if self.0 == StoredKind::Archive { "archive" } else { "save" }
+    }
+}
+
 /// Where a History entry's file lives when it isn't at its original `file_path`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StoredSource {
@@ -249,22 +269,20 @@ pub fn copy_for_open_blocking(src: &StoredSource, direct: &Path) -> Result<PathB
     let mut out = dest.join(&clean);
     let src_meta = std::fs::metadata(direct)?;
     let src_stamp = (src_meta.len(), src_meta.modified().ok());
+    let mut beside = false;
     if let Ok(existing) = std::fs::metadata(&out) {
         let ex_stamp = (existing.len(), existing.modified().ok());
         if ex_stamp == src_stamp {
             return Ok(out);
         }
-        // Preserve edits made externally in the previously opened scratch copy.
-        if let (Some(ex_m), Some(src_m)) = (ex_stamp.1, src_stamp.1)
-            && ex_m > src_m
-        {
-            let tag = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let (stem, ext) = match clean.rsplit_once('.') {
-                Some((s, e)) => (s, format!(".{e}")),
-                None => (clean.as_str(), String::new()),
-            };
-            out = dest.join(format!("{stem}-copy-{tag}{ext}"));
-        }
+        // Another program may have changed the copy opened before: never write over it.
+        let tag = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let (stem, ext) = match clean.rsplit_once('.') {
+            Some((s, e)) => (s, format!(".{e}")),
+            None => (clean.as_str(), String::new()),
+        };
+        out = dest.join(format!("{stem}-copy-{tag}{ext}"));
+        beside = true;
     }
     let partial = dest.join(format!("{clean}.{}.partial", uuid::Uuid::new_v4().simple()));
     let res = (|| -> std::io::Result<()> {
@@ -296,6 +314,9 @@ pub fn copy_for_open_blocking(src: &StoredSource, direct: &Path) -> Result<PathB
     if let Err(e) = res {
         let _ = std::fs::remove_file(&partial);
         return Err(e.into());
+    }
+    if beside {
+        crate::opened_copies::note_new(&out)?;
     }
     Ok(out)
 }

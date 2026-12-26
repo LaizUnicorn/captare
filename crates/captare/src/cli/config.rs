@@ -165,6 +165,7 @@ pub fn set_value(config: &Config, key: &str, raw: &str) -> anyhow::Result<Config
         "general.sounds.error_file",
         "archive.last_run",
         "backup.last_run",
+        "backup.last_failed",
         "task.window_filename_template",
         "notifications.buttons",
     ];

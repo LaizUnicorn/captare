@@ -2119,6 +2119,9 @@ pub struct BackupSettings {
     pub last_run: i64,
     #[serde(skip_serializing_if = "is_zero_i64")]
     pub last_full: i64,
+    /// When a backup failed since then: it is tried again an hour later.
+    #[serde(skip_serializing_if = "is_zero_i64")]
+    pub last_failed: i64,
     /// Backups made since the last full one.
     #[serde(skip_serializing_if = "is_zero")]
     pub since_full: u32,
@@ -2146,6 +2149,7 @@ impl Default for BackupSettings {
             encrypt: false,
             last_run: 0,
             last_full: 0,
+            last_failed: 0,
             since_full: 0,
         }
     }

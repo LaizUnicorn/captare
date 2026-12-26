@@ -893,8 +893,18 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         Command::Run { action, workflow } => run_action(action, workflow, cx),
         Command::UploadPaths { paths, workflow } => pipeline::upload_files(paths, workflow, cx),
         Command::FromBrowser { ask } => pipeline::from_browser(ask, cx),
-        Command::OpenWith { action, paths } => open_with(action, paths, cx),
-        Command::EditImage { path } => ui::editor::open_file(path, cx),
+        Command::OpenWith { action, paths } => {
+            for p in &paths {
+                if let Err(e) = crate::opened_copies::note(p) {
+                    return pipeline::error(tr("Cannot open the file or folder"), &e, cx);
+                }
+            }
+            open_with(action, paths, cx)
+        }
+        Command::EditImage { path } => match crate::opened_copies::note(&path) {
+            Ok(()) => ui::editor::open_file(path, cx),
+            Err(e) => pipeline::error(tr("Cannot open the file or folder"), &e, cx),
+        },
         Command::ImportUploaders { paths } => ui::main_window::import_uploaders(paths, cx),
         // Decoded off the UI thread: a large picture must not freeze every window meanwhile.
         Command::PinImage { path } => {
@@ -912,10 +922,10 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             report_failure(tr("Cannot open the link"), move || captare_capture::portal::open_uri(&url), cx);
         }
         Command::OpenPath { path } => {
-            report_failure(tr("Cannot open the file or folder"), move || captare_capture::portal::open_path(&path).map_err(|e| e.context(path.display().to_string())), cx);
+            report_failure(tr("Cannot open the file or folder"), move || crate::opened_copies::note(&path).and_then(|()| captare_capture::portal::open_path(&path)).map_err(|e| e.context(path.display().to_string())), cx);
         }
         Command::RevealPath { path } => {
-            report_failure(tr("Cannot open the file or folder"), move || captare_capture::portal::open_directory(&path).map_err(|e| e.context(path.display().to_string())), cx);
+            report_failure(tr("Cannot open the file or folder"), move || crate::opened_copies::note(&path).and_then(|()| captare_capture::portal::open_directory(&path)).map_err(|e| e.context(path.display().to_string())), cx);
         }
         Command::RetrySave { id, save_as } => pipeline::retry_save(id, save_as, cx),
         Command::RetryUpload { id } => crate::unsent::try_again(id, cx),
