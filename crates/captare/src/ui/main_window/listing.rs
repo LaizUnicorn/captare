@@ -144,6 +144,7 @@ impl MainWindow {
         self.thumbs.retain(|id, _| keep.contains(id));
         self.thumbs_checked.retain(|id| keep.contains(id));
         self.file_states.retain(|id, _| keep.contains(id));
+        self.stored_marks.retain(|id, _| keep.contains(id));
     }
 }
 

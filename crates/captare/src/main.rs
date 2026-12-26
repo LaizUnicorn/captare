@@ -35,6 +35,7 @@ mod integrity;
 mod import;
 mod media;
 mod ipc;
+mod opened_copies;
 mod pipeline;
 mod portable;
 mod remote_manage;

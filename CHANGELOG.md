@@ -3,6 +3,20 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.44 - 2026-12-26
+
+### Improved
+
+- Home and the History window mark files that are now only in an archive or a backup, also in
+  search results. Point at the mark to see which archive or backup
+
+### Fixed
+
+- A copy opened from an archive or backup and changed in another program is no longer deleted
+  when Captare closes: it is moved to **Edited Copies** in the screenshots folder, and Captare
+  says so the next time it starts
+- **Last Backup** in Settings no longer shows a time when a scheduled backup failed
+
 ## 0.1.43 - 2026-12-26
 
 ### Improved

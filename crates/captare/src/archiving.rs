@@ -470,11 +470,17 @@ pub fn start(cx: &mut App) {
     let history = AppState::get(cx).history.clone();
     let roots = roots(AppState::config(cx));
     // Runs once the windows are closed, so no player has a file open any more.
-    cx.on_app_quit(|_| async { clean_scratch() }).detach();
+    cx.on_app_quit(|cx| {
+        let places = crate::opened_copies::places(AppState::config(cx));
+        async move { clean_scratch(&places) }
+    })
+    .detach();
+    let places = crate::opened_copies::places(AppState::config(cx));
     cx.spawn(async move |cx| {
-        let any = cx
+        let (any, edited) = cx
             .background_spawn(async move {
-                clean_scratch();
+                clean_scratch(&places);
+                let edited = crate::opened_copies::take_moved();
                 // Left when Captare was closed while archiving: what it worked with, and plain
                 // archives it was locking. Not while `captare archive` runs.
                 if let Some(_lock) = lock_file() {
@@ -482,15 +488,17 @@ pub fn start(cx: &mut App) {
                     archive::remove_leftovers(&roots);
                 }
                 let files = history.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable")).and_then(|h| Ok(h.archived_files(None)?));
-                match files {
+                let any = match files {
                     Ok(f) => !f.is_empty(),
                     Err(e) => {
                         log::warn!("cannot tell whether there are archives: {e:#}");
                         false
                     }
-                }
+                };
+                (any, edited)
             })
             .await;
+        cx.update(|cx| crate::opened_copies::tell(edited, cx));
         HAS_ARCHIVES.store(any, Ordering::Relaxed);
         if any {
             cx.update(|cx| cx.refresh_windows());
@@ -529,9 +537,11 @@ pub fn work_dir() -> PathBuf {
     scratch_dir().join("work")
 }
 
-/// Remove what the viewers took out, at the start and the end of the app.
-fn clean_scratch() {
-    clean(&scratch_dir(), &|p| p == work_dir());
+/// Remove what the viewers took out, at the start and the end of the app. Copies that were
+/// changed in another program are moved to one of the folders `edited_to` first.
+fn clean_scratch(edited_to: &[PathBuf]) {
+    let stay = crate::opened_copies::keep_edited(edited_to);
+    clean(&scratch_dir(), &|p| p == work_dir() || stay.contains(p));
 }
 
 /// The archive viewer was closed: remove what it took out, but not the files `opened` in other

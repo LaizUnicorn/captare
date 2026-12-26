@@ -32,7 +32,7 @@ pub(crate) use pages::workflows::{action_icon, action_menu, preset_in_use, same_
 #[cfg(test)]
 pub(crate) use pages::workflows::is_tool;
 mod sidebar;
-pub(crate) use history::{FileState, alert_corner, alert_disc};
+pub(crate) use history::{FileState, alert_corner, alert_disc, stored_icon};
 
 /// When the backups were looked at, which folder, those that need a look (name and what's
 /// wrong), and how many there are.
@@ -50,6 +50,8 @@ pub struct MainWindow {
     thumbs_checked: std::collections::HashSet<i64>,
     /// Entries whose file is gone, damaged or was never saved (looked up with the pictures).
     file_states: std::collections::HashMap<i64, history::FileState>,
+    /// Entries whose file is only in an archive or backup.
+    stored_marks: std::collections::HashMap<i64, crate::history_sources::StoredMark>,
     /// The backups in the backup folder that are missing, changed or damaged (by their
     /// hashes), and when that was looked at: the Backups page shows it.
     backup_health: Option<BackupHealth>,
@@ -263,6 +265,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 thumbs: Default::default(),
                 thumbs_checked: Default::default(),
                 file_states: Default::default(),
+                stored_marks: Default::default(),
                 backup_health: None,
                 on_disk: Default::default(),
                 images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
@@ -874,6 +877,7 @@ impl MainWindow {
                     let ids: std::collections::HashSet<i64> = mw.history.in_range(0..mw.history.len()).map(|e| e.id).collect();
                     mw.thumbs.retain(|id, _| ids.contains(id));
                     mw.file_states.retain(|id, _| ids.contains(id));
+                    mw.stored_marks.retain(|id, _| ids.contains(id));
                     mw.thumbs_checked.clear();
                     mw.on_disk.forget();
                 }

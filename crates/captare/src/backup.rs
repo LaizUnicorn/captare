@@ -80,6 +80,7 @@ pub fn lock(cfg: &Config, secrets: &Secrets) -> Result<Lock> {
 /// Note a backup made in the settings: when, and how many runs since the last full one.
 pub fn record(c: &mut Config, s: &Summary) {
     c.backup.last_run = s.at;
+    c.backup.last_failed = 0;
     if s.mirror {
         return;
     }
@@ -238,9 +239,9 @@ pub fn needs_full(cfg: &Config) -> bool {
     must_be_full(&cfg.backup, &crate::backup_mirror::last_full_chain(), &chain_key(cfg), full_in_folder(cfg))
 }
 
-/// Whether a backup is due at `now` (Unix seconds).
+/// Whether a backup is due at `now` (Unix seconds): an hour after one that failed at the earliest.
 pub fn is_due(b: &captare_core::config::BackupSettings, now: i64) -> bool {
-    b.enabled && now - b.last_run >= b.interval.hours() * 3600
+    b.enabled && now - b.last_run >= b.interval.hours() * 3600 && !(0..3600).contains(&(now - b.last_failed))
 }
 
 /// An archive Captare made or a file it is making.
@@ -687,7 +688,7 @@ pub fn run(manual: bool, cx: &mut App) {
         Err(e) => {
             if !manual {
                 let now = chrono::Local::now().timestamp();
-                AppState::update_config(cx, |c| c.backup.last_run = c.backup.last_run.max(now - c.backup.interval.hours() * 3600 + 3600));
+                AppState::update_config(cx, |c| c.backup.last_failed = now);
             }
             crate::pipeline::error(tr("Backup"), &e, cx);
             return;
@@ -733,7 +734,7 @@ pub fn run(manual: bool, cx: &mut App) {
                 Err(e) => {
                     // Tried again at the next check, not at once.
                     let now = chrono::Local::now().timestamp();
-                    AppState::update_config(cx, |c| c.backup.last_run = c.backup.last_run.max(now - c.backup.interval.hours() * 3600 + 3600));
+                    AppState::update_config(cx, |c| c.backup.last_failed = now);
                     log::error!("the backup failed: {e:#}");
                     crate::pipeline::error(tr("Backup"), &e, cx);
                 }
@@ -821,6 +822,12 @@ pub(crate) mod tests {
         b.enabled = true;
         b.last_run = 1_000_000;
         assert!(!is_due(&b, 1_000_000 + 23 * 3600) && is_due(&b, 1_000_000 + 24 * 3600));
+        // That one failed: tried again in an hour, and the last backup is still the one made.
+        b.last_failed = 1_000_000 + 24 * 3600;
+        assert!(!is_due(&b, b.last_failed) && !is_due(&b, b.last_failed + 3599) && is_due(&b, b.last_failed + 3600));
+        let mut c = Config { backup: b.clone(), ..Config::default() };
+        record(&mut c, &Summary { at: 1_000_000 + 25 * 3600, ..Summary::default() });
+        assert_eq!((c.backup.last_run, c.backup.last_failed), (1_000_000 + 25 * 3600, 0));
         (b.last_full, b.since_full, b.full_every) = (1, 5, 7);
         assert!(!next_is_full(&b));
         b.since_full = 6;

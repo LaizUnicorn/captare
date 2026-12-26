@@ -55,14 +55,14 @@
 # crates/captare/src/app.rs
 "{path} will be watched once it is there." = "{path} will be watched once it is there."
 
+# crates/captare/src/app.rs, crates/captare/src/ui/main_window/history.rs
+"Cannot open the file or folder" = "Cannot open the file or folder"
+
 # crates/captare/src/app.rs, crates/captare/src/ui/editor/mod.rs, crates/captare/src/ui/effects.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/pin.rs
 "Cannot open image" = "Cannot open image"
 
 # crates/captare/src/app.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Cannot open the link" = "Cannot open the link"
-
-# crates/captare/src/app.rs, crates/captare/src/ui/main_window/history.rs
-"Cannot open the file or folder" = "Cannot open the file or folder"
 
 # crates/captare/src/app.rs, crates/captare/src/ui/toast.rs, crates/captare/src/ui/tools/actions.rs
 "Cannot copy to the clipboard" = "Cannot copy to the clipboard"
@@ -833,6 +833,15 @@
 # crates/captare/src/menu_model.rs, crates/captare/src/ui/main_window/pages/backup.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "Settings" = "Settings"
 
+# crates/captare/src/opened_copies.rs
+"{n} file you changed in another program was kept in:" = { one = "{n} file you changed in another program was kept in:", other = "{n} files you changed in other programs were kept in:" }
+
+# crates/captare/src/opened_copies.rs
+"Edited Copies Kept" = "Edited Copies Kept"
+
+# crates/captare/src/opened_copies.rs, crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
+"Show in Folder" = "Show in Folder"
+
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/tools_remote/analyze.rs, crates/captare/src/updater.rs
 "The administrator of this computer turned it off." = "The administrator of this computer turned it off."
 
@@ -934,9 +943,6 @@
 
 # crates/captare/src/pipeline.rs, crates/captare/src/ui/main_window/history.rs
 "Annotate" = "Annotate"
-
-# crates/captare/src/pipeline.rs, crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/pages/about.rs, crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/task_settings/pages.rs
-"Show in Folder" = "Show in Folder"
 
 # crates/captare/src/pipeline.rs
 "A copy was saved to {path}" = "A copy was saved to {path}"

@@ -328,7 +328,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "captare-codecs"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "cc",
@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "captare-core"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "blake3",
  "chrono",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "captare-media"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "captare-codecs",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "captare-upload"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
