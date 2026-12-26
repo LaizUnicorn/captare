@@ -495,6 +495,7 @@ pub fn test_upload(test: Test, cx: &mut App) {
 
 struct DisplayWindow {
     layout: Option<captare_core::geometry::Layout>,
+    selected: Option<usize>,
     text: String,
     updated_at: String,
     copied: bool,
@@ -530,7 +531,7 @@ pub fn open_displays(cx: &mut App) {
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
-            let mut w = DisplayWindow { layout: None, text: String::new(), updated_at: String::new(), copied: false, focus };
+            let mut w = DisplayWindow { layout: None, selected: None, text: String::new(), updated_at: String::new(), copied: false, focus };
             w.refresh(cx);
             w
         })
@@ -581,6 +582,9 @@ impl DisplayWindow {
             let stamp = chrono::Local::now().format("%H:%M:%S").to_string();
             let _ = this.update(cx, |w, cx| {
                 w.layout = layout;
+                if w.selected.is_some_and(|i| w.layout.as_ref().is_none_or(|l| i >= l.monitors.len())) {
+                    w.selected = None;
+                }
                 w.updated_at = stamp.clone();
                 w.text = format!(
                     "Captare {}\nSystem: {}\nUpdated: {stamp}\n{body}\nAs the window system sees them:\n{displays}",
@@ -594,8 +598,8 @@ impl DisplayWindow {
         .detach();
     }
 
-    /// The monitors drawn to scale.
-    fn picture(&self, t: &Theme) -> Option<gpui::Div> {
+    /// The monitors drawn to scale. Clicking a monitor selects it to focus its details below.
+    fn picture(&self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
         const W: f32 = 640.0;
         const H: f32 = 190.0;
         let l = self.layout.as_ref()?;
@@ -604,9 +608,12 @@ impl DisplayWindow {
             return None;
         }
         let k = (W / b.w as f32).min(H / b.h as f32);
+        let hover = t.surface_hover;
         let mut area = div().relative().flex_none().w(px(b.w as f32 * k)).h(px(b.h as f32 * k));
         for (i, m) in l.monitors.iter().enumerate() {
             let r = m.logical;
+            let sel = self.selected == Some(i);
+            let highlight = sel || (self.selected.is_none() && m.primary);
             area = area.child(
                 div()
                     .absolute()
@@ -617,6 +624,7 @@ impl DisplayWindow {
                     .p(px(2.0))
                     .child(
                         div()
+                            .id(ElementId::Name(format!("display-mon-{i}").into()))
                             .size_full()
                             .overflow_hidden()
                             .flex()
@@ -625,8 +633,14 @@ impl DisplayWindow {
                             .justify_center()
                             .rounded(px(t.radius))
                             .border_2()
-                            .border_color(if m.primary { t.accent } else { t.border })
-                            .bg(t.surface)
+                            .border_color(if highlight { t.accent } else { t.border })
+                            .bg(if sel { t.selection_bg() } else { t.surface })
+                            .cursor_pointer()
+                            .when(!sel, |d| d.hover(move |s| s.bg(hover)))
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.selected = if w.selected == Some(i) { None } else { Some(i) };
+                                cx.notify();
+                            }))
                             .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child((i + 1).to_string()))
                             .child(div().text_xs().text_color(t.text).child(m.name.trim_start_matches(r"\\.\").to_string()))
                             .when(!m.description.is_empty() && m.description != m.name.trim_start_matches(r"\\.\"), |d| {
@@ -639,12 +653,42 @@ impl DisplayWindow {
         }
         Some(div().flex().flex_none().justify_center().p_4().child(area))
     }
+
+    fn shown_text(&self) -> String {
+        let Some(i) = self.selected else { return self.text.clone() };
+        let Some(m) = self.layout.as_ref().and_then(|l| l.monitors.get(i)) else { return self.text.clone() };
+        let name = m.name.trim_start_matches(r"\\.\");
+        let desc = if !m.description.is_empty() && m.description != name { format!(" ({})", m.description) } else { String::new() };
+        let role = if m.primary { "primary" } else { "secondary" };
+        let mut out = format!(
+            "Monitor {}{desc} [{name}, {role}]\nPhysical: {}×{}\nLogical: {}×{} at ({}, {})\nScale: {:.0} %\nUpdated: {}\n",
+            i + 1,
+            m.physical_width,
+            m.physical_height,
+            m.logical.w,
+            m.logical.h,
+            m.logical.x,
+            m.logical.y,
+            m.scale * 100.0,
+            self.updated_at,
+        );
+        let matching: Vec<&str> = self.text.lines().filter(|l| l.contains(name) || (!m.description.is_empty() && l.contains(&m.description))).collect();
+        if !matching.is_empty() {
+            out.push('\n');
+            for l in matching {
+                out.push_str(l);
+                out.push('\n');
+            }
+        }
+        out
+    }
 }
 
 impl Render for DisplayWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
-        let lines = self.text.lines().map(|l| div().min_h(px(16.0)).child(soft_wrap(l))).collect::<Vec<_>>();
+        let shown = self.shown_text();
+        let lines = shown.lines().map(|l| div().min_h(px(16.0)).child(soft_wrap(l))).collect::<Vec<_>>();
         let body = div().id("display-text").flex_1().min_h_0().mx_4().mb_4().p_3().rounded(px(t.radius)).bg(t.surface).border_1().border_color(t.border).text_xs().font_family(crate::theme::mono_font()).children(lines);
         let root = window_root(&t)
             .track_focus(&self.focus)
@@ -653,7 +697,7 @@ impl Render for DisplayWindow {
                     window.remove_window();
                 }
             })
-            .children(self.picture(&t).or_else(|| Some(div().h(px(16.0)))))
+            .children(self.picture(&t, cx).or_else(|| Some(div().h(px(16.0)))))
             .child(scrolls("display-text", body))
             .child(
                 div()
