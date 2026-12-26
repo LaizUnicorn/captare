@@ -301,6 +301,39 @@
 # crates/captare/src/headless.rs
 "{error} (the fallback destinations failed too: {names})" = "{error} (the fallback destinations failed too: {names})"
 
+# crates/captare/src/history_sources.rs
+"Archived" = "Archived"
+
+# crates/captare/src/history_sources.rs
+"In Backup" = "In Backup"
+
+# crates/captare/src/history_sources.rs
+"Backup Mirror" = "Backup Mirror"
+
+# crates/captare/src/history_sources.rs
+"All Captare folders, archives, and backups are already up to date." = "All Captare folders, archives, and backups are already up to date."
+
+# crates/captare/src/history_sources.rs
+"{n} from folders" = { one = "{n} from folders", other = "{n} from folders" }
+
+# crates/captare/src/history_sources.rs
+"{n} from archives" = { one = "{n} from archives", other = "{n} from archives" }
+
+# crates/captare/src/history_sources.rs
+"{n} from backups" = { one = "{n} from backups", other = "{n} from backups" }
+
+# crates/captare/src/history_sources.rs
+"Scan complete." = "Scan complete."
+
+# crates/captare/src/history_sources.rs
+"Added {items}." = "Added {items}."
+
+# crates/captare/src/history_sources.rs
+"{n} locked archive skipped." = { one = "{n} locked archive skipped.", other = "{n} locked archives skipped." }
+
+# crates/captare/src/history_sources.rs
+"{n} could not be read." = { one = "{n} could not be read.", other = "{n} could not be read." }
+
 # crates/captare/src/import.rs
 "Remove metadata from this image?" = "Remove metadata from this image?"
 
@@ -1178,7 +1211,7 @@
 # crates/captare/src/ui/archive_window.rs
 "Save To" = "Save To"
 
-# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/archive.rs
 "Choose Your Private Key File" = "Choose Your Private Key File"
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/history.rs
@@ -1244,16 +1277,16 @@
 # crates/captare/src/ui/archive_window.rs
 "{name} is locked with a password" = "{name} is locked with a password"
 
-# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/main_window/pages/archive.rs, captare-upload: uploader setting (Destination Settings)
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/pages/archive.rs, captare-upload: uploader setting (Destination Settings)
 "Password" = "Password"
 
-# crates/captare/src/ui/archive_window.rs
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs
 "Unlock" = "Unlock"
 
 # crates/captare/src/ui/archive_window.rs
 "{name} is locked with a key: choose your private key file" = "{name} is locked with a key: choose your private key file"
 
-# crates/captare/src/ui/archive_window.rs
+# crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs
 "Choose Key File…" = "Choose Key File…"
 
 # crates/captare/src/ui/archive_window.rs, crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
@@ -2604,7 +2637,7 @@
 # crates/captare/src/ui/emoji.rs
 "Recently Used" = "Recently Used"
 
-# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs
+# crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/main_window/history.rs
 "Open from Archive" = "Open from Archive"
 
 # crates/captare/src/ui/entry_menu.rs, crates/captare/src/ui/tools/body.rs
@@ -2844,6 +2877,9 @@
 # crates/captare/src/ui/history_window/mod.rs
 "The history database is unavailable." = "The history database is unavailable."
 
+# crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/history.rs
+"Scanning Captare folders, archives, and backups…" = "Scanning Captare folders, archives, and backups…"
+
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Cannot delete file" = "Cannot delete file"
 
@@ -2889,11 +2925,20 @@
 # crates/captare/src/ui/history_window/preview.rs
 "Open File" = "Open File"
 
+# crates/captare/src/ui/history_window/preview.rs
+"Show Archive/Backup in Folder" = "Show Archive/Backup in Folder"
+
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/scroll_capture.rs
 "Open in Editor" = "Open in Editor"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Upload Again" = "Upload Again"
+
+# crates/captare/src/ui/history_window/preview.rs
+"Load & Open" = "Load & Open"
+
+# crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs
+"Open in Archive Window" = "Open in Archive Window"
 
 # crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/tools_remote/browser.rs
 "Open URL" = "Open URL"
@@ -2915,6 +2960,18 @@
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete File from Disk (Shift+Delete)" = "Delete File from Disk (Shift+Delete)"
+
+# crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs
+"Loading from archive/backup…" = "Loading from archive/backup…"
+
+# crates/captare/src/ui/history_window/preview.rs
+"This archive/backup is locked with a password." = "This archive/backup is locked with a password."
+
+# crates/captare/src/ui/history_window/preview.rs
+"This archive/backup is locked with a private key." = "This archive/backup is locked with a private key."
+
+# crates/captare/src/ui/history_window/preview.rs, crates/captare/src/ui/main_window/history.rs
+"Load from Archive/Backup" = "Load from Archive/Backup"
 
 # crates/captare/src/ui/history_window/preview.rs
 "Delete the file from disk?" = "Delete the file from disk?"
@@ -3041,6 +3098,9 @@
 
 # crates/captare/src/ui/history_window/views.rs
 "Statistics for the whole history" = "Statistics for the whole history"
+
+# crates/captare/src/ui/history_window/views.rs, crates/captare/src/ui/main_window/history.rs
+"Scan Captare Folders, Archives & Backups" = "Scan Captare Folders, Archives & Backups"
 
 # crates/captare/src/ui/history_window/views.rs
 "Import Pictures and Videos from a Folder…" = "Import Pictures and Videos from a Folder…"
@@ -3207,6 +3267,12 @@
 
 # crates/captare/src/ui/main_window/history.rs, crates/captare/src/ui/main_window/mod.rs
 "Home" = "Home"
+
+# crates/captare/src/ui/main_window/history.rs
+"{name} is locked" = "{name} is locked"
+
+# crates/captare/src/ui/main_window/history.rs
+"Retry" = "Retry"
 
 # crates/captare/src/ui/main_window/history.rs
 "Load from Link" = "Load from Link"
@@ -3382,7 +3448,7 @@
 # crates/captare/src/ui/main_window/pages/archive.rs
 "Older Than" = "Older Than"
 
-# crates/captare/src/ui/main_window/pages/archive.rs
+# crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs
 "60 Days" = "60 Days"
 
 # crates/captare/src/ui/main_window/pages/archive.rs, crates/captare/src/ui/main_window/pages/settings.rs
@@ -4425,6 +4491,18 @@
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "2 Weeks" = "2 Weeks"
+
+# crates/captare/src/ui/main_window/pages/settings.rs, crates/captare/src/ui/tools_more/pixel/panels.rs
+"Custom" = "Custom"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Custom Log Retention" = "Custom Log Retention"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"Exact number of days to keep log files and crash reports (1–3650)" = "Exact number of days to keep log files and crash reports (1–3650)"
+
+# crates/captare/src/ui/main_window/pages/settings.rs
+"{n} day" = { one = "{n} day", other = "{n} days" }
 
 # crates/captare/src/ui/main_window/pages/settings.rs
 "Level of Detail" = "Level of Detail"
@@ -8058,9 +8136,6 @@
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "New Canvas" = "New Canvas"
-
-# crates/captare/src/ui/tools_more/pixel/panels.rs
-"Custom" = "Custom"
 
 # crates/captare/src/ui/tools_more/pixel/panels.rs
 "Images up to {max} × {max} px can be opened; larger ones can be downscaled." = "Images up to {max} × {max} px can be opened; larger ones can be downscaled."
