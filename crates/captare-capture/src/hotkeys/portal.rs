@@ -34,7 +34,13 @@ impl PortalHotkeys {
     pub fn rebind(&self, bindings: Vec<Binding>) -> Result<()> {
         let (tx, rx) = std_mpsc::channel();
         self.tx.send_blocking(Cmd::Rebind(bindings, tx)).map_err(|_| anyhow!("hotkey thread gone"))?;
-        rx.recv().map_err(|_| anyhow!("hotkey thread gone"))?
+        // As long as `start` waits: a dialog nobody answers must not hold up later changes.
+        rx.recv_timeout(std::time::Duration::from_secs(120)).map_err(|_| anyhow!("GlobalShortcuts portal did not respond"))?
+    }
+
+    /// The portal went away (its signals ended): nothing is registered any more.
+    pub fn has_ended(&self) -> bool {
+        self.tx.is_closed()
     }
 
     pub fn configure(&self) -> Result<()> {
@@ -148,5 +154,19 @@ async fn run(bindings: Vec<Binding>, cb: Callback, rx: smol::channel::Receiver<C
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_portal_that_went_away_is_noticed() {
+        let (tx, rx) = smol::channel::unbounded();
+        let h = PortalHotkeys { tx };
+        assert!(!h.has_ended());
+        drop(rx);
+        assert!(h.has_ended() && h.rebind(Vec::new()).is_err());
     }
 }

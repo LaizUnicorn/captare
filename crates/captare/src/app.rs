@@ -95,7 +95,6 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
             history: Arc::new(Mutex::new(history)),
             capturer: Arc::new(Mutex::new(None)),
             commands: commands.clone(),
-            recorder: Arc::new(Mutex::new(None)),
             hotkeys: None,
             main_window: None,
             overlay_open: false,
@@ -301,9 +300,37 @@ fn warm_up_capturer(cx: &mut App) {
     .detach();
 }
 
-/// Bumped whenever shortcuts are (re)started or stopped, so a registration still waiting
-/// on the portal is dropped when the user turned shortcuts off (or restarted) meanwhile.
-static HOTKEY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Changes of the shortcut registration, one after another. Two at once would leave the older
+/// keys in place when the older one ends last, and a registration that is dropped releases
+/// keys a newer one has just taken.
+struct Turns {
+    /// The change asked for last: one before it that hasn't begun is left out.
+    newest: std::sync::atomic::AtomicU64,
+    one_at_a_time: smol::lock::Mutex<()>,
+}
+
+static HOTKEY_TURNS: Turns = Turns::new();
+
+impl Turns {
+    const fn new() -> Turns {
+        Turns { newest: std::sync::atomic::AtomicU64::new(0), one_at_a_time: smol::lock::Mutex::new(()) }
+    }
+
+    /// Ask for a change: the ones before it are superseded.
+    fn ask(&self) -> u64 {
+        self.newest.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
+    fn is_newest(&self, turn: u64) -> bool {
+        self.newest.load(std::sync::atomic::Ordering::SeqCst) == turn
+    }
+
+    /// Wait until the change before `turn` has ended; `None` when `turn` was superseded.
+    async fn wait(&self, turn: u64) -> Option<smol::lock::MutexGuard<'_, ()>> {
+        let guard = self.one_at_a_time.lock().await;
+        self.is_newest(turn).then_some(guard)
+    }
+}
 
 /// Why the shortcut backend couldn't start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,6 +342,12 @@ pub enum HotkeyError {
 }
 
 static HOTKEY_ERROR: Mutex<Option<HotkeyError>> = Mutex::new(None);
+
+fn set_hotkey_error(e: Option<HotkeyError>) {
+    if let Ok(mut g) = HOTKEY_ERROR.lock() {
+        *g = e;
+    }
+}
 
 /// The last shortcut registration error, if registration failed.
 pub fn hotkey_error() -> Option<HotkeyError> {
@@ -418,25 +451,40 @@ pub fn start_hotkeys(cx: &mut App) {
     set_applied(bindings.clone());
     let backend = cfg.general.hotkey_backend;
     let commands = st.commands.from(SHORTCUT);
-    if let Some(h) = AppState::get(cx).hotkeys.clone() {
-        // The portal may show a dialog: never wait for it on the UI thread. Refresh once
-        // it answered, so Hotkey Settings shows the keys the desktop actually kept.
-        #[cfg(target_os = "linux")]
-        cx.spawn(async move |cx| {
-            let r = cx.background_spawn(async move { h.rebind(bindings) }).await;
-            if let Err(e) = r {
-                log::warn!("rebinding hotkeys: {e:#}");
-            }
-            cx.update(|cx| cx.refresh_windows());
-        })
-        .detach();
-        #[cfg(not(target_os = "linux"))]
-        if let Err(e) = h.rebind(bindings) {
-            log::warn!("rebinding hotkeys: {e:#}");
+    let turn = HOTKEY_TURNS.ask();
+    cx.spawn(async move |cx| {
+        // Held until the registration is in place, or dropped again.
+        let Some(_turn) = HOTKEY_TURNS.wait(turn).await else {
+            return log::debug!("a shortcut registration was superseded before it began");
+        };
+        match cx.update(|cx| AppState::get(cx).hotkeys.clone().filter(|h| !h.has_ended())) {
+            Some(h) => rebind_hotkeys(h, bindings, cx).await,
+            None => register_hotkeys(turn, backend, bindings, commands, cx).await,
         }
-        return;
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
+async fn rebind_hotkeys(h: Arc<captare_capture::hotkeys::HotkeyManager>, bindings: Vec<captare_capture::hotkeys::Binding>, cx: &mut gpui::AsyncApp) {
+    // The portal may show a dialog: never wait for it on the UI thread. The windows are drawn
+    // again once it answered, so Hotkey Settings shows the keys the desktop actually kept.
+    #[cfg(target_os = "linux")]
+    let r = cx.background_spawn(async move { h.rebind(bindings) }).await;
+    #[cfg(not(target_os = "linux"))]
+    let r = cx.update(|_| h.rebind(bindings));
+    if let Err(e) = r {
+        log::warn!("rebinding hotkeys: {e:#}");
     }
-    let generation = HOTKEY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+}
+
+async fn register_hotkeys(
+    turn: u64,
+    backend: captare_core::config::HotkeyBackend,
+    bindings: Vec<captare_capture::hotkeys::Binding>,
+    commands: crate::command::Commands,
+    cx: &mut gpui::AsyncApp,
+) {
     // Keys changed in the desktop's settings (KDE) come from the backend's thread.
     let (changes_tx, changes_rx) = smol::channel::unbounded::<Vec<captare_capture::hotkeys::KeyChange>>();
     cx.spawn(async move |cx| {
@@ -446,7 +494,7 @@ pub fn start_hotkeys(cx: &mut App) {
     })
     .detach();
     // Registration may block on a portal dialog; do it off the UI thread.
-    let task = cx.background_spawn(async move {
+    let registered = cx.background_spawn(async move {
         captare_capture::hotkeys::HotkeyManager::start_with_changes(
             backend,
             bindings,
@@ -457,39 +505,31 @@ pub fn start_hotkeys(cx: &mut App) {
                 let _ = changes_tx.send_blocking(changes);
             },
         )
-    });
-    cx.spawn(async move |cx| match task.await {
-        Ok(m) => cx.update(|cx| {
-            let g = &AppState::config(cx).general;
-            let wanted = g.hotkey_backend != captare_core::config::HotkeyBackend::None;
-            if HOTKEY_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation || !wanted {
-                log::debug!("dropping a shortcut registration that was superseded");
-                return;
-            }
-            m.set_enabled(g.hotkeys_enabled);
+    })
+    .await;
+    cx.update(|cx| match registered {
+        // Turned off, or asked for again, while the portal or the desktop was answering. Its
+        // error says nothing about the one that counts either.
+        _ if !HOTKEY_TURNS.is_newest(turn) => log::debug!("dropping a shortcut registration that was superseded"),
+        Ok(m) => {
+            m.set_enabled(AppState::config(cx).general.hotkeys_enabled);
             log::info!("global shortcuts: {}", m.backend_name());
-            if let Ok(mut e) = HOTKEY_ERROR.lock() {
-                *e = None;
-            }
+            set_hotkey_error(None);
             AppState::get_mut(cx).hotkeys = Some(Arc::new(m));
-            cx.refresh_windows();
-        }),
+        }
         Err(e) => {
             log::warn!("global shortcuts unavailable ({e:#}); bind `captare <action>` in your desktop's shortcut settings");
             let error = if e.downcast_ref::<captare_capture::hotkeys::NoShortcutPortal>().is_some() { HotkeyError::NoPortal } else { HotkeyError::Other(format!("{e:#}")) };
-            if let Ok(mut g) = HOTKEY_ERROR.lock() {
-                *g = Some(error);
-            }
-            cx.update(|cx| cx.refresh_windows());
+            set_hotkey_error(Some(error));
         }
-    })
-    .detach();
+    });
 }
 
 /// Unregister all shortcuts (backend "Off"), including a registration still in progress.
 pub fn stop_hotkeys(cx: &mut App) {
-    HOTKEY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    HOTKEY_TURNS.ask();
     set_applied(Vec::new());
+    set_hotkey_error(None);
     AppState::get_mut(cx).hotkeys = None;
 }
 
@@ -1015,8 +1055,8 @@ fn capture_window(id: String, cx: &mut App) {
 /// run as administrator need (their hotkeys and captures don't reach an ordinary one).
 fn restart_as_admin(cx: &mut App) {
     #[cfg(windows)]
-    ask_then(
-        |cx| {
+    {
+        fn start_elevated(cx: &mut App) {
             // New `captare` processes wait for this one to exit instead of handing over.
             crate::ipc::hold_commands(true);
             cx.spawn(async move |cx| {
@@ -1039,9 +1079,10 @@ fn restart_as_admin(cx: &mut App) {
                 });
             })
             .detach();
-        },
-        cx,
-    );
+        }
+        // A recording is saved first, as in `restart_now`.
+        ask_then(|cx| ui::recording::finish_then(start_elevated, cx), cx);
+    }
     #[cfg(not(windows))]
     let _ = cx;
 }
@@ -1058,10 +1099,16 @@ fn restart_now(cx: &mut App) {
         Ok(exe) => exe,
         Err(e) => return pipeline::error(tr("Captare could not restart"), &anyhow::Error::from(e), cx),
     };
+    // A recording is saved first, which can take minutes: a new process started before that
+    // gives up waiting for this one (`ipc::START_TIMEOUT`), and then none runs.
+    ui::recording::finish_then(move |cx| start_again(&exe, cx), cx);
+}
+
+fn start_again(exe: &std::path::Path, cx: &mut App) {
     log::info!("restarting");
     // New `captare` processes wait for this one to exit instead of handing over.
     crate::ipc::hold_commands(true);
-    let mut c = std::process::Command::new(&exe);
+    let mut c = std::process::Command::new(exe);
     // The AppImage runtime sets these for this image; the new one sets its own.
     for v in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
         c.env_remove(v);
@@ -1340,7 +1387,7 @@ fn saved_icon(path: &std::path::Path) -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{click_action, hotkey_bindings, saved_icon};
+    use super::{Turns, click_action, hotkey_bindings, saved_icon};
     use captare_core::task::Workflow;
     use captare_core::{CaptureKind, HotkeyAction};
 
@@ -1353,6 +1400,25 @@ mod tests {
         std::fs::write(&path, b"an older drawing").unwrap();
         saved_icon(&path).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), current);
+    }
+
+    #[test]
+    fn shortcut_registrations_take_turns_and_only_the_newest_counts() {
+        use smol::future::{block_on, poll_once};
+        let turns = Turns::new();
+        block_on(async {
+            let first = turns.ask();
+            let registering = turns.wait(first).await.expect("nothing before it");
+            // The keys are changed twice while the desktop is still answering.
+            let (second, third) = (turns.ask(), turns.ask());
+            let mut waiting = Box::pin(turns.wait(second));
+            let mut last = Box::pin(turns.wait(third));
+            assert!(poll_once(&mut waiting).await.is_none() && poll_once(&mut last).await.is_none(), "one at a time");
+            assert!(!turns.is_newest(first), "dropped when it ends");
+            drop(registering);
+            assert!(waiting.await.is_none(), "never begins");
+            assert!(last.await.is_some() && turns.is_newest(third));
+        });
     }
 
     #[test]

@@ -212,6 +212,16 @@ impl HotkeyManager {
         }
     }
 
+    /// Whether the desktop's side is gone, so that [`rebind`](Self::rebind) can only fail and the
+    /// shortcuts have to be registered afresh.
+    pub fn has_ended(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Imp::Portal(p) = &self.imp {
+            return p.has_ended();
+        }
+        false
+    }
+
     /// Temporarily ignore triggers (ShareX "Disable hotkeys").
     pub fn set_enabled(&self, enabled: bool) {
         if self.enabled.swap(enabled, Ordering::Relaxed) != enabled {

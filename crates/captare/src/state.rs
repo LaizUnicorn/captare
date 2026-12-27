@@ -19,7 +19,6 @@ pub struct AppState {
     /// Lazily created on a background thread; capture backends can block on D-Bus.
     pub capturer: Arc<Mutex<Option<Capturer>>>,
     pub commands: Commands,
-    pub recorder: Arc<Mutex<Option<captare_capture::record::Recorder>>>,
     pub hotkeys: Option<Arc<captare_capture::hotkeys::HotkeyManager>>,
     pub main_window: Option<AnyWindowHandle>,
     /// A capture overlay is open; ignore repeated triggers until it closes.
