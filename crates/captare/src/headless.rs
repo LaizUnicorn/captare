@@ -421,6 +421,10 @@ pub fn upload_with_retries(registry: &Registry, dest: &str, ctx: &UploadContext,
     let stopped = || ctx.cancel.load(std::sync::atomic::Ordering::SeqCst);
     let retries = settings.retries.min(5);
     let mut attempt = 0;
+    // Stopped before it began ("Stop All Uploads" while it waited for a thread).
+    if stopped() {
+        return Err(captare_upload::Cancelled("upload cancelled").into());
+    }
     loop {
         match logged(dest, &what, || captare_upload::upload(registry, dest, &ctx, data)) {
             Ok(r) => return Ok(r),
@@ -744,9 +748,7 @@ pub fn store_updated_secrets(updated: &[(String, String)]) -> anyhow::Result<()>
         return Ok(());
     }
     let mut s = Secrets::load();
-    for (k, v) in updated {
-        s.set(k.clone(), v.clone());
-    }
+    captare_upload::oauth::store_updated(&mut s, updated.to_vec());
     s.save().context("saving refreshed credentials")?;
     log::info!("refreshed credentials saved: {}", updated.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "));
     Ok(())

@@ -1982,7 +1982,7 @@ pub(crate) async fn upload_now(data: Arc<UploadData>, kind: DataKind, task: &Tas
     let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
     let res = cx
         .background_spawn(t.follow(async move {
-            headless::upload_through(&chain, &|| upload_generation() != generation, &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, ask.then_some(&interactor), bar))
+            headless::upload_through(&chain, &|| upload_generation() != generation, &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, ask.then_some(&interactor), bar, generation))
         }))
         .await;
     cx.update(|cx| {
@@ -2009,8 +2009,9 @@ fn run_upload(
     data: &UploadData,
     interactor: Option<&crate::ui::uploader_prompt::Interactor>,
     bar: crate::ui::progress::UploadId,
+    generation: u64,
 ) -> anyhow::Result<UploadResult> {
-    let cancel = CancelFlag::register();
+    let cancel = CancelFlag::register(generation);
     let progress = |done: u64, total: u64| crate::ui::progress::report(bar, done, total);
     let interact = |i: captare_upload::syntax::Interaction| interactor?.ask(i);
     let ctx = UploadContext { options, secrets, settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
@@ -2027,10 +2028,15 @@ static UPLOAD_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 struct CancelFlag(Arc<AtomicBool>);
 
 impl CancelFlag {
-    fn register() -> CancelFlag {
+    /// `generation`: the one the upload began in. Uploads stopped since then didn't see this
+    /// flag, so it is set from the start.
+    fn register(generation: u64) -> CancelFlag {
         let f = Arc::new(AtomicBool::new(false));
         if let Ok(mut v) = ACTIVE_UPLOADS.lock() {
             v.push(f.clone());
+        }
+        if upload_generation() != generation {
+            f.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         CancelFlag(f)
     }
@@ -2233,8 +2239,9 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
         });
         let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
         let name = registry.get(&svc).map(|u| u.name()).unwrap_or_else(|| svc.clone());
+        let generation = upload_generation();
         cx.background_spawn(async move {
-            let cancel = CancelFlag::register();
+            let cancel = CancelFlag::register(generation);
             let progress = |_: u64, _: u64| {};
             let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
             let ctx = UploadContext { options: &options, secrets: &secrets, settings: &settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
@@ -2261,8 +2268,9 @@ pub async fn shorten(url: String, task: &TaskSettings, cx: &mut AsyncApp) -> any
     });
     let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
     let t = Task::current_or_new();
+    let generation = upload_generation();
     cx.background_spawn(t.follow(async move {
-        let cancel = CancelFlag::register();
+        let cancel = CancelFlag::register(generation);
         let progress = |_: u64, _: u64| {};
         let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
         headless::shorten_through(&chain, &|| cancel.0.load(std::sync::atomic::Ordering::SeqCst), &mut |dest, options| {
@@ -2750,6 +2758,15 @@ mod tests {
         assert_eq!(r.status, ReplyStatus::Error);
         assert_eq!(r.message.as_deref(), Some("Upload failed: 500"));
         assert_eq!(r.data["file"], "/s/a.png");
+    }
+
+    #[test]
+    fn an_upload_stopped_before_it_began_does_not_run() {
+        let generation = upload_generation();
+        let set = |f: &CancelFlag| f.0.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(!set(&CancelFlag::register(generation)));
+        // "Stop All Uploads" came while it waited for a thread: its flag wasn't there yet.
+        assert!(set(&CancelFlag::register(generation.wrapping_sub(1))));
     }
 
     #[test]
