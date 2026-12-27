@@ -1682,7 +1682,7 @@ async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str,
         .background_spawn(t.follow(async move {
             let r = headless::save_image(&task, &ctx, ext, &bytes, &dir, &spare);
             if let Some(p) = &r.0 {
-                crate::integrity::record_bytes(&hist, &integrity, p, &bytes);
+                crate::integrity::record_bytes(&hist, &integrity, p, &bytes, crate::integrity::stamp_of(p));
             }
             r
         }))
@@ -1803,7 +1803,7 @@ pub fn retry_save(id: u64, save_as: bool, cx: &mut App) {
                 let (hist, integrity) = cx.update(|cx| (AppState::get(cx).history.clone(), AppState::config(cx).integrity.clone()));
                 {
                     let (hist, p, bytes) = (hist.clone(), p.clone(), u.bytes.clone());
-                    cx.background_spawn(async move { crate::integrity::record_bytes(&hist, &integrity, &p, &bytes) }).await;
+                    cx.background_spawn(async move { crate::integrity::record_bytes(&hist, &integrity, &p, &bytes, crate::integrity::stamp_of(&p)) }).await;
                 }
                 if u.entry != 0 {
                     let (entry, p2) = (u.entry, p.clone());

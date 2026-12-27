@@ -956,7 +956,16 @@ fn failed_share_link_is_still_an_upload() {
 #[test]
 fn refreshed_tokens_survive_a_failed_upload() {
     let _alone = crate::browse::TAKES_UPDATED.lock().unwrap_or_else(|e| e.into_inner());
-    let (base, rx) = serve(3, |r| if r.path == "/token" { Reply::ok(r#"{"access_token":"NEW","refresh_token":"R2","expires_in":3600}"#) } else { fail(500) });
+    let during = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = during.clone();
+    let (base, rx) = serve(3, move |r| {
+        if r.path == "/token" {
+            return Reply::ok(r#"{"access_token":"NEW","refresh_token":"R2","expires_in":3600}"#);
+        }
+        // The upload still runs: quitting now must not lose the new tokens.
+        seen.lock().unwrap().extend(crate::browse::take_updated_secrets());
+        fail(500)
+    });
     let id = "box@Refresh test";
     let mut reg = crate::Registry::new(vec![]);
     reg.add_accounts([id]);
@@ -972,7 +981,7 @@ fn refreshed_tokens_survive_a_failed_upload() {
     let got: Vec<_> = rx.try_iter().collect();
     assert_eq!(got.iter().filter(|r| r.path == "/token").count(), 1);
     assert!(got.iter().filter(|r| r.path != "/token").all(|r| r.header("authorization") == Some("Bearer NEW")));
-    let saved = crate::browse::take_updated_secrets();
+    let saved = during.lock().unwrap().clone();
     assert!(saved.contains(&(key("refresh_token"), "R2".into())), "{saved:?}");
 }
 

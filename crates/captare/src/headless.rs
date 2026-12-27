@@ -748,9 +748,12 @@ pub fn store_updated_secrets(updated: &[(String, String)]) -> anyhow::Result<()>
         return Ok(());
     }
     let mut s = Secrets::load();
-    captare_upload::oauth::store_updated(&mut s, updated.to_vec());
+    let stored = captare_upload::oauth::store_updated(&mut s, updated.to_vec());
+    if stored.is_empty() {
+        return Ok(());
+    }
     s.save().context("saving refreshed credentials")?;
-    log::info!("refreshed credentials saved: {}", updated.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "));
+    log::info!("refreshed credentials saved: {}", stored.join(", "));
     Ok(())
 }
 

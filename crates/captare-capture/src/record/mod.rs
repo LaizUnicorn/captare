@@ -624,11 +624,18 @@ impl Recorder {
         for p in self.segments.iter().skip(1) {
             let _ = std::fs::remove_file(p);
         }
+        // Written to only at the end when the video went to a file of its own first: a file with
+        // the output's name is another program's then.
+        #[allow(unused_mut)]
+        let mut wrote_output = self.intermediate.is_none();
         #[cfg(any(windows, target_os = "linux"))]
         if let Some(a) = self.audio.take() {
             a.discard();
+            wrote_output = false;
         }
-        let _ = std::fs::remove_file(&self.opts.output);
+        if wrote_output {
+            let _ = std::fs::remove_file(&self.opts.output);
+        }
     }
 }
 
@@ -867,6 +874,19 @@ mod tests {
         // Not even an MP4 can be made of it: kept as it is.
         assert_eq!(kept, &[d.0.join("clip.cap")]);
         assert_eq!(std::fs::read(&kept[0]).unwrap(), b"not a video");
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn a_discarded_recording_deletes_only_what_it_wrote() {
+        let d = Dir::new();
+        let out = d.file("clip.gif", b"another program's");
+        let tmp = d.file("run/rec.cap", b"video");
+        ended(&out, VideoFormat::Gif, Some(tmp.clone())).abort();
+        assert!(out.exists() && !tmp.exists());
+        // Recorded straight into its file.
+        let out = d.file("clip.mp4", b"video");
+        ended(&out, VideoFormat::Mp4, None).abort();
         assert!(!out.exists());
     }
 

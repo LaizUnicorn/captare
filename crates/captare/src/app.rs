@@ -916,6 +916,8 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
                         log::info!("setting changed in the file: {change}");
                     }
                     let before = std::mem::replace(&mut AppState::get_mut(cx).config, c);
+                    let integrity = AppState::config(cx).integrity.clone();
+                    crate::integrity::settings_changed(&before.integrity, &integrity, cx);
                     apply_config(&before, cx);
                 }
                 Err(e) => pipeline::error(tr("The settings file can't be read; the current settings stay in use"), &e.into(), cx),
@@ -1057,8 +1059,6 @@ fn restart_as_admin(cx: &mut App) {
     #[cfg(windows)]
     {
         fn start_elevated(cx: &mut App) {
-            // New `captare` processes wait for this one to exit instead of handing over.
-            crate::ipc::hold_commands(true);
             cx.spawn(async move |cx| {
                 let started = cx
                     .background_spawn(async move {
@@ -1067,13 +1067,15 @@ fn restart_as_admin(cx: &mut App) {
                     })
                     .await;
                 cx.update(|cx| match started {
-                    Ok(true) => quit_app(cx),
+                    // One begun while Windows asked is still saved.
+                    Ok(true) if ui::recording::is_recording(cx) => quit_app(cx),
+                    Ok(true) => shut_down(cx),
                     Ok(false) => {
                         log::info!("not restarted as administrator: the user said no");
-                        crate::ipc::hold_commands(false);
+                        stay_running(cx);
                     }
                     Err(e) => {
-                        crate::ipc::hold_commands(false);
+                        stay_running(cx);
                         pipeline::error(tr("Captare could not restart"), &e, cx);
                     }
                 });
@@ -1081,7 +1083,13 @@ fn restart_as_admin(cx: &mut App) {
             .detach();
         }
         // A recording is saved first, as in `restart_now`.
-        ask_then(|cx| ui::recording::finish_then(start_elevated, cx), cx);
+        ask_then(
+            |cx| {
+                crate::ipc::hold_commands(true);
+                ui::recording::finish_then(start_elevated, cx);
+            },
+            cx,
+        );
     }
     #[cfg(not(windows))]
     let _ = cx;
@@ -1100,25 +1108,37 @@ fn restart_now(cx: &mut App) {
         Err(e) => return pipeline::error(tr("Captare could not restart"), &anyhow::Error::from(e), cx),
     };
     // A recording is saved first, which can take minutes: a new process started before that
-    // gives up waiting for this one (`ipc::START_TIMEOUT`), and then none runs.
+    // gives up waiting for this one (`ipc::START_TIMEOUT`), and then none runs. From now on
+    // new `captare` processes wait for this one to exit instead of handing over a command
+    // that the end of this one would cut off.
+    crate::ipc::hold_commands(true);
     ui::recording::finish_then(move |cx| start_again(&exe, cx), cx);
 }
 
 fn start_again(exe: &std::path::Path, cx: &mut App) {
     log::info!("restarting");
-    // New `captare` processes wait for this one to exit instead of handing over.
-    crate::ipc::hold_commands(true);
     let mut c = std::process::Command::new(exe);
     // The AppImage runtime sets these for this image; the new one sets its own.
     for v in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
         c.env_remove(v);
     }
     match c.spawn() {
-        Ok(_) => quit_app(cx),
+        // Without waiting again for a recording that couldn't be finished in time: the new
+        // process gives up long before that.
+        Ok(_) => shut_down(cx),
         Err(e) => {
-            crate::ipc::hold_commands(false);
+            stay_running(cx);
             pipeline::error(tr("Captare could not restart"), &anyhow::Error::from(e), cx);
         }
+    }
+}
+
+/// A restart failed: take back what it, or a quit it took the place of, had set.
+fn stay_running(cx: &mut App) {
+    crate::ipc::hold_commands(false);
+    crate::ipc::keep_running();
+    if crate::integrity::STOP.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        crate::integrity::start(cx);
     }
 }
 
@@ -1169,18 +1189,20 @@ pub(crate) fn quit_app(cx: &mut App) {
     crate::integrity::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
     // Now, in case saving a recording takes long, and again for edits made meanwhile.
     ui::main_window::flush_edits(cx);
-    ui::recording::finish_then(
-        |cx| {
-            crate::ipc::begin_shutdown();
-            ui::main_window::flush_edits(cx);
-            crate::crash::end();
-            #[cfg(target_os = "linux")]
-            ui::placement_kwin::unload();
-            ui::placement::save();
-            cx.quit();
-        },
-        cx,
-    );
+    ui::recording::finish_then(shut_down, cx);
+}
+
+/// The end of [`quit_app`] and of a restart: nothing is waited for any more.
+fn shut_down(cx: &mut App) {
+    crate::ipc::begin_shutdown();
+    ui::main_window::flush_edits(cx);
+    // Of uploads that are cut off now: the tokens before these may be spent.
+    ui::tools_remote::save_secrets(captare_upload::browse::take_updated_secrets(), cx);
+    crate::crash::end();
+    #[cfg(target_os = "linux")]
+    ui::placement_kwin::unload();
+    ui::placement::save();
+    cx.quit();
 }
 
 /// Count tray clicks that arrive close together and act once they stop:

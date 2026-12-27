@@ -206,11 +206,18 @@ fn quit_waits(writing: bool, processing: bool, waited: Duration, saved: Duration
     if writing { waited < QUIT_WRITING } else { processing && saved < QUIT_PROCESSING }
 }
 
+type Then = Box<dyn FnOnce(&mut App)>;
+
+thread_local! {
+    /// What [`finish_then`] does once its wait ends, set only while it waits: that may fail
+    /// (a restart), and quitting must work then.
+    static THEN: std::cell::RefCell<Option<Then>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Before quitting: stop and save a running recording and let one being finished end,
-/// then call `quit`. At once when there is none.
+/// then call `quit`. At once when there is none. Asked again during the wait, the later
+/// `quit` counts: Quit after Restart quits.
 pub fn finish_then(quit: impl FnOnce(&mut App) + 'static, cx: &mut App) {
-    // Only while it waits: what `quit` does may fail (a restart), and quitting must work then.
-    static QUITTING: AtomicBool = AtomicBool::new(false);
     // Counting down or starting the recorder (`stop` cancels that).
     fn starting(cx: &App) -> bool {
         STARTING.load(Ordering::SeqCst) && !AppState::get(cx).overlay_open
@@ -218,12 +225,14 @@ pub fn finish_then(quit: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     fn pending(cx: &App) -> bool {
         is_recording(cx) || starting(cx) || WRITING.load(Ordering::SeqCst) > 0
     }
+    if THEN.with_borrow(Option::is_some) {
+        log::info!("quitting waits already; what was asked for last counts");
+        return THEN.set(Some(Box::new(quit)));
+    }
     if !pending(cx) && PROCESSING.load(Ordering::SeqCst) == 0 {
         return quit(cx);
     }
-    if QUITTING.swap(true, Ordering::SeqCst) {
-        return;
-    }
+    THEN.set(Some(Box::new(quit)));
     log::info!("quitting waits for a recording and its tasks");
     cx.spawn(async move |cx| {
         let begun = Instant::now();
@@ -252,8 +261,11 @@ pub fn finish_then(quit: impl FnOnce(&mut App) + 'static, cx: &mut App) {
             }
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
-        QUITTING.store(false, Ordering::SeqCst);
-        cx.update(quit);
+        cx.update(|cx| {
+            if let Some(quit) = THEN.take() {
+                quit(cx);
+            }
+        });
     })
     .detach();
 }

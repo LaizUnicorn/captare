@@ -32,7 +32,7 @@ fn now() -> i64 {
 /// The size and date of a file, see [`integrity::stamp`].
 type Stamp = (u64, i64);
 
-fn stamp_of(path: &Path) -> std::io::Result<Stamp> {
+pub fn stamp_of(path: &Path) -> std::io::Result<Stamp> {
     Ok(integrity::stamp(&std::fs::metadata(path)?))
 }
 
@@ -40,13 +40,13 @@ fn stamp_of(path: &Path) -> std::io::Result<Stamp> {
 /// Not the database's lock: the UI waits for that one, and a network share can be slow to answer.
 static RECORDING: Mutex<()> = Mutex::new(());
 
-/// Record `hash` for the file at `path`. With `stamp`, the file must still have the size and
-/// date it had when it was read (`false`: it was written again, and `hash` is the older
+/// Record `hash` for the file at `path`, which must still have the size and date (`stamp`) it had
+/// when it was read or written (`false`: it was written again, and `hash` is the older
 /// contents').
-fn record(hist: &Mutex<History>, path: &Path, hash: String, stamp: Option<Stamp>) -> anyhow::Result<bool> {
+fn record(hist: &Mutex<History>, path: &Path, hash: String, stamp: Stamp) -> anyhow::Result<bool> {
     let _one = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
     let (size, modified) = stamp_of(path)?;
-    if stamp.is_some_and(|s| s != (size, modified)) {
+    if stamp != (size, modified) {
         return Ok(false);
     }
     let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
@@ -59,7 +59,7 @@ fn record(hist: &Mutex<History>, path: &Path, hash: String, stamp: Option<Stamp>
 fn record_read(hist: &Mutex<History>, path: &Path, mut hash: impl FnMut() -> std::io::Result<String>) -> anyhow::Result<()> {
     for _ in 0..5 {
         let stamp = stamp_of(path)?;
-        if record(hist, path, hash()?, Some(stamp))? {
+        if record(hist, path, hash()?, stamp)? {
             return Ok(());
         }
         log::debug!("{} was written while its hash was taken: once more", path.display());
@@ -69,7 +69,8 @@ fn record_read(hist: &Mutex<History>, path: &Path, mut hash: impl FnMut() -> std
 
 /// Compare the file at `path` with its record. Whether it matches (`None`: a hash of an unknown
 /// kind), and its size and date when they aren't the recorded ones. `before`: those it had when
-/// `matches` began to read it. A file written during that counts as changed, not as damaged.
+/// `matches` began to read it. A file written during that counts as changed, not as damaged,
+/// also when its size and date are the recorded ones again afterwards.
 fn compare(rec: &Record, path: &Path, before: Stamp, matches: impl FnOnce() -> std::io::Result<Option<bool>>) -> std::io::Result<(Option<bool>, Option<Stamp>)> {
     let mut ok = matches()?;
     let after = stamp_of(path)?;
@@ -77,19 +78,22 @@ fn compare(rec: &Record, path: &Path, before: Stamp, matches: impl FnOnce() -> s
         // What matched isn't what is there now.
         ok = Some(false);
     }
-    Ok((ok, (after != (rec.size, rec.modified)).then_some(after)))
+    Ok((ok, (before != after || after != (rec.size, rec.modified)).then_some(after)))
 }
 
 /// Record the hash of a file Captare just wrote, from the `bytes` it wrote (the file isn't
-/// read back). Logs and goes on when it can't: a missing hash only means no check.
-pub fn record_bytes(hist: &Mutex<History>, settings: &Integrity, path: &Path, bytes: &[u8]) {
+/// read back). `written`: its size and date right after that; when they are others by now, the
+/// file is someone else's version and gets no hash. Logs and goes on when it can't: a missing
+/// hash only means no check.
+pub fn record_bytes(hist: &Mutex<History>, settings: &Integrity, path: &Path, bytes: &[u8], written: std::io::Result<Stamp>) {
     if !settings.enabled {
         return;
     }
     let started = std::time::Instant::now();
     let hash = integrity::hash_bytes(settings.algorithm, bytes);
-    match record(hist, path, hash, None) {
-        Ok(_) => log::debug!("{} hashed with {} in {} ms", path.display(), settings.algorithm.label(), started.elapsed().as_millis()),
+    match written.map_err(anyhow::Error::from).and_then(|w| record(hist, path, hash, w)) {
+        Ok(false) => log::info!("{} was written again already: no hash is recorded", path.display()),
+        Ok(true) => log::debug!("{} hashed with {} in {} ms", path.display(), settings.algorithm.label(), started.elapsed().as_millis()),
         Err(e) => log::warn!("cannot record the hash of {}: {e:#}", path.display()),
     }
 }
@@ -361,8 +365,8 @@ mod tests {
         let bad = dir.path().join("bad.png");
         std::fs::write(&good, b"a good picture").unwrap();
         std::fs::write(&bad, b"a bad picture!").unwrap();
-        record_bytes(&hist, &settings, &good, b"a good picture");
-        record_bytes(&hist, &settings, &bad, b"a bad picture!");
+        record_bytes(&hist, &settings, &good, b"a good picture", stamp_of(&good));
+        record_bytes(&hist, &settings, &bad, b"a bad picture!", stamp_of(&bad));
         // Damaged in place: same size and date, other contents.
         let meta = std::fs::metadata(&bad).unwrap();
         std::fs::write(&bad, b"a bad picture?").unwrap();
@@ -400,6 +404,34 @@ mod tests {
         })
         .unwrap();
         assert_eq!((reads, recorded(&hist, &p).hash), (2, integrity::hash_bytes(HashAlgorithm::Blake3, b"second save")));
+    }
+
+    #[test]
+    fn a_file_changed_before_its_hash_is_recorded_gets_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let hist = Mutex::new(History::open_in_memory().unwrap());
+        let settings = Integrity { enabled: true, algorithm: HashAlgorithm::Blake3, recheck_days: 7 };
+        let p = dir.path().join("a.png");
+        std::fs::write(&p, b"captured").unwrap();
+        let written = stamp_of(&p);
+        // Edited elsewhere during a long upload.
+        std::fs::write(&p, b"edited meanwhile").unwrap();
+        record_bytes(&hist, &settings, &p, b"captured", written);
+        assert!(hist.lock().unwrap().hash_record(&p).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_file_put_back_during_a_check_isnt_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let hist = Mutex::new(History::open_in_memory().unwrap());
+        let settings = Integrity { enabled: true, algorithm: HashAlgorithm::Blake3, recheck_days: 7 };
+        let p = dir.path().join("a.png");
+        std::fs::write(&p, b"first").unwrap();
+        record_file(&hist, &settings, &p);
+        let rec = recorded(&hist, &p);
+        // Another version was there when the check began; the recorded one is back at its end.
+        let found = compare(&rec, &p, (rec.size + 1, rec.modified), || Ok(Some(false)));
+        assert!(matches!(found, Ok((Some(false), Some(_)))), "changed, not damaged: {found:?}");
     }
 
     #[test]
@@ -458,7 +490,7 @@ mod tests {
         let hist = Mutex::new(History::open_in_memory().unwrap());
         let p = dir.path().join("a.png");
         std::fs::write(&p, b"x").unwrap();
-        record_bytes(&hist, &Integrity { enabled: false, ..Default::default() }, &p, b"x");
+        record_bytes(&hist, &Integrity { enabled: false, ..Default::default() }, &p, b"x", stamp_of(&p));
         record_file(&hist, &Integrity { enabled: false, ..Default::default() }, &p);
         assert_eq!(hist.lock().unwrap().hash_record(&p).unwrap(), None);
     }

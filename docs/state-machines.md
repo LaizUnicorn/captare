@@ -60,6 +60,7 @@ Invariants:
 - A cancel that was answered "cancelled" never leaves a recorder running.
 - Two recordings never have the same output name (`Reserved`), from before the start until
   the file is finished.
+- Discarding a recording deletes only files it wrote itself.
 - `CANCEL` is set on the UI thread only.
 
 | From | Event | To | Notes |
@@ -82,28 +83,35 @@ Invariants:
 
 ## Quitting and Restarting
 
-Code: `quit_app`, `restart_now` and `restart_as_admin` in `crates/captare/src/app.rs`,
+Code: `quit_app`, `shut_down`, `restart_now` and `restart_as_admin` in `crates/captare/src/app.rs`,
 `finish_then` in `ui/recording.rs`, `restart` in `updater.rs`.
 
-States: Running, Asking (unsaved edits), Saving (`QUITTING`), Replacing (`HELD`: a new
-process was started), Shutting down (`SHUTTING_DOWN`).
+States: Running, Asking (unsaved edits), Saving (`THEN` is set: what follows the wait),
+Replacing (a new process is being started), Shutting down (`shut_down`). `HELD` turns commands
+from other processes away from the moment a restart is confirmed. `SHUTTING_DOWN` does so from
+`captare quit` on.
 
 Invariants:
 
 - A recording is saved before Captare quits. The wait is at most 5 minutes for the file and
   then 15 seconds for its tasks.
 - A new process is started only when nothing long is left to wait for: it gives up after
-  `ipc::START_TIMEOUT` (30 seconds).
-- A restart that fails leaves a Captare that works and can be quit.
+  `ipc::START_TIMEOUT` (30 seconds). Once it runs, this one waits for nothing any more, also
+  not for a recording that couldn't be finished in 5 minutes.
+- Asked twice during the wait, the later request counts: Quit after Restart quits.
+- A restart that fails leaves a Captare that works: it can be quit, takes commands and goes on
+  with its integrity checks (`stay_running`).
 
 | From | Event | To | Notes |
 | --- | --- | --- | --- |
 | Running | quit or restart, unsaved edits | Asking | |
 | Asking | Cancel | Running | commands are accepted again |
-| Running, Asking | quit or restart confirmed, a recording is active | Saving | a second request is ignored |
+| Running, Asking | quit or restart confirmed, a recording is active | Saving | |
+| Saving | quit or restart again | Saving | the later one follows the wait |
 | Running, Asking, Saving | restart, nothing left to save | Replacing | |
 | Replacing | the process can't be started, or the user said no to Windows | Running | the error is shown |
-| Running, Asking, Saving, Replacing | quit, nothing left to save | Shutting down | |
+| Replacing | the new process was started | Shutting down | |
+| Running, Asking, Saving | quit, nothing left to save | Shutting down | |
 
 ## Commands from Other Processes
 
@@ -166,6 +174,7 @@ Invariants:
 
 - An upload remembers the `UPLOAD_GENERATION` it began in. "Stop All Uploads" ends every
   upload of an earlier generation, whatever state it is in.
+- A batch of uploads (a folder, the unsent ones) remembers it too, and stops between two.
 - Only an error that another try can change (`is_retryable`) is tried again.
 - A server that took the file ends the chain, also when its answer is unusable: a fallback
   would store a second copy.
@@ -194,7 +203,8 @@ Code: `crates/captare/src/unsent.rs`.
 
 Invariants: a record is sent once at a time; a copy that is the only one goes only after a
 confirmed upload or when the user discards it; one timer runs (`PLAN`), and none while a run
-goes (`RUNNING`), which plans again when it ends.
+goes (`RUNNING`), which plans again when it ends. Stop All Uploads ends a run at any moment:
+while a file is looked for, while it is sent, and while a sent one's link is shortened.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -219,6 +229,8 @@ Invariants:
 
 - One sign-in waits for the browser at a time. A new one cancels the one before.
 - A refresh token is used once at a time (`REFRESHED` is locked during the request).
+- Renewed tokens are given to the app at once (`queue_updated_secrets`), which saves them while
+  the upload still runs and before it quits.
 - Renewed tokens are stored only while the sign-in they come from is the stored one
   (`store_updated`). Signing out is final until the user signs in.
 
@@ -246,7 +258,10 @@ Invariants (`Turns`):
   left out.
 - Only the newest request decides the state, its error included.
 - A registration that is dropped is gone before the next one begins, since dropping it
-  releases the keys.
+  releases the keys. X11 and Windows release them on a thread of their own, and the drop waits
+  up to a second for that (`Ended`). A portal session closes by itself, a little later.
+- Every request to the portal is answered: within 2 minutes, or when its thread ends. One it
+  doesn't answer ends the thread, and the next change starts afresh.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -256,7 +271,7 @@ Invariants (`Turns`):
 | Registering | replaced or turned off meanwhile | dropped; the newest request decides |
 | On | keys applied | Registering, with the same backend |
 | On, Paused | Disable or Enable Hotkeys | Paused, On |
-| On | the portal's signals end | Ended |
+| On | the portal's signals end, or it doesn't answer a change | Ended |
 | Ended | keys applied | Registering, afresh |
 | any | backend set to Off | Off |
 
@@ -269,7 +284,8 @@ date, other contents). The checker is Idle, Planned (`PLAN`) or Running (`RUNNIN
 
 Invariants:
 
-- A record describes one version of the file: hash, size and date belong together.
+- A record describes one version of the file: hash, size and date belong together. A hash is
+  recorded only while the file has the size and date it had when it was written or read.
 - A check changes only the record it read (`update_hash`).
 - "Damaged" is never said about a file that Captare or the user wrote again.
 - A run ends. A change of settings or Check All Files Now during a run is followed by
@@ -358,7 +374,9 @@ media helper's own process. A bug there is not ruled out.
 | Wrong state | How it is reached | Evidence | Status |
 | --- | --- | --- | --- |
 | Neither the old nor the new process runs | Restart during a recording that takes over 30 seconds to finish. The new process was started first and gave up waiting | `app.rs:1069` and `:1030`; `ipc.rs:55` | Fixed: the recording is saved first. No automated test, as it needs two running processes |
-| Captare can't be quit any more | A restart that failed after its wait would have left `QUITTING` set. Only reachable with the fix above | `ui/recording.rs:183` | Prevented in the same change |
+| The same, when the recording couldn't be finished in 5 minutes | The new process was started after the wait, and then quitting waited once more | `quit_app` in the first version of this fix | Fixed: `shut_down` waits for nothing. No automated test |
+| A Quit is ignored, or a failed restart leaves commands and checks turned off | Quit while a restart waits | `finish_then`: only the first request counted | Fixed: the later one counts, and `stay_running` takes everything back. No automated test |
+| Captare can't be quit any more | A restart that failed after its wait would have left `QUITTING` (now `THEN`) set. Only reachable with the fix above | `ui/recording.rs:183` | Prevented in the same change |
 
 ### Issue 3: Old Sign-In Tokens Come Back (high: signs in again after Sign Out)
 
@@ -366,6 +384,7 @@ media helper's own process. A bug there is not ruled out.
 | --- | --- | --- | --- |
 | Signed in again after Sign Out, or the old account's tokens over the new one's | Sign out, or in to another account, during an upload that renewed its token. The result was stored without a look at what is stored now | `ui/tools_remote/mod.rs:83`, `headless.rs:748` | Fixed. Test: `renewed_tokens_are_kept_only_for_the_sign_in_they_come_from` |
 | A spent refresh token is stored | Two uploads: the slow one renewed first and ends last. With services whose refresh tokens work once (Box), the sign-in is dead after the next start | the same | Fixed, same test |
+| A renewed token is lost | Quit during the upload that renewed it: it was saved only once the upload ended. With Box, the sign-in is dead | `pipeline.rs:1992` | Fixed: saved within a moment, and again before quitting. Test: `refreshed_tokens_survive_a_failed_upload` |
 
 ### Issue 4: Integrity Checks Accuse Good Files or Never End (medium)
 
@@ -373,8 +392,11 @@ media helper's own process. A bug there is not ruled out.
 | --- | --- | --- | --- |
 | A good file is marked damaged | It is saved again or accepted while a check reads it: the old verdict was written to the new record | `integrity.rs:114`, `:254` | Fixed. Test: `a_check_says_nothing_about_a_file_written_meanwhile` |
 | The same, from two quick saves | The hash of the first contents was stored with the size and date of the second | `integrity.rs:31` | Fixed. Test: `a_file_written_again_while_its_hash_is_taken_isnt_damaged` |
+| The same, for a file put back during a check | It has its recorded size and date again when the check ends, but another version was read | `integrity.rs:114` | Fixed. Test: `a_file_put_back_during_a_check_isnt_damaged` |
+| The old contents' hash with the new file's date | `captare capture --upload`: the hash was recorded after the upload, whatever had happened to the file by then | `cli/capture.rs:145` | Fixed. Test: `a_file_changed_before_its_hash_is_recorded_gets_none` |
 | A run never ends | The database can't be written (a full disk): the same files stay due, and are read again and again | `integrity.rs:224`, `:254` ignore the error | Fixed. Test: `a_run_ends_when_its_results_cant_be_kept` |
 | New settings are ignored until the next start | The period is changed during a run: the new plan was dropped, or replaced by one with the old period | `integrity.rs:179`, `:189` | Fixed. Test: `a_change_during_a_run_is_not_lost` |
+| The same, after Reload Config | It replaced the settings without a new plan | `app.rs:715` | Fixed. No test of its own |
 
 ### Issue 5: Shortcut Registrations Overtake Each Other (medium: shortcuts stop working)
 
@@ -384,13 +406,15 @@ media helper's own process. A bug there is not ruled out.
 | Shortcuts look on but do nothing | Two registrations at once: the replaced one was dropped last and released the keys the newer one had taken | `Drop` in `hotkeys/kglobalaccel.rs`; X11 grabs | Fixed, same test |
 | An error is shown for shortcuts that work or are off | A replaced registration failed late (the portal can take 2 minutes) | `app.rs:480` | Fixed, same rule |
 | Applying keys fails until Captare restarts | The portal service restarted: its thread had ended, and every change went to it | `hotkeys/portal.rs:121` | Fixed. Test: `a_portal_that_went_away_is_noticed`*. Until keys are applied again, the shortcuts stay off |
-| A portal dialog nobody answers holds up every later change | Changing keys waited without a limit | `hotkeys/portal.rs:37` | Fixed: 2 minutes, as at the start |
+| A portal dialog nobody answers holds up every later change | Changing keys waited without a limit | `hotkeys/portal.rs:37` | Fixed: 2 minutes, as at the start, for changes and for the desktop's dialog. Tests: `a_portal_that_does_not_answer_is_given_up`*, `a_change_that_waits_when_the_portal_goes_away_is_answered`* |
+| New keys count as taken by another program | The old registration still held them: on X11 and Windows its thread released them only after the drop | `Drop` in `hotkeys/x11.rs`, `hotkeys/native.rs` | Fixed, though never seen to happen. Test: `dropped_shortcuts_are_waited_for`* |
 
 ### Issue 6: Stopped Uploads Go On (medium)
 
 | Wrong state | How it is reached | Evidence | Status |
 | --- | --- | --- | --- |
 | An upload stopped by the user starts again a second later | Try Again on one that is due, then Stop All Uploads: the result was ignored | `unsent.rs:552` | Fixed. Test: `stopping_puts_a_due_upload_off` |
+| A run of unsent uploads goes on | Stop All Uploads while the next file is looked for, or while the link of the one before is shortened | `unsent.rs:503` | Fixed. Test: `stopping_puts_a_due_upload_off` |
 | An upload runs on after Stop All Uploads | It was stopped after it got its slot, but before its thread began and registered its flag | `pipeline.rs:2013`, `:2237`, `:2265` | Fixed. Test: `an_upload_stopped_before_it_began_does_not_run` |
 
 ### Issue 7: An Accepted Update Isn't Installed (low)
@@ -399,12 +423,20 @@ media helper's own process. A bug there is not ruled out.
 | --- | --- | --- | --- |
 | "Download and Install" does nothing | A scheduled check ran at that moment: only the log said so | `updater.rs:713` | Fixed: `CHECKING` is a lock now, and the download waits for it. No test of its own |
 
+### Issue 8: Discarding a Recording Deletes Another Program's File (low)
+
+| Wrong state | How it is reached | Evidence | Status |
+| --- | --- | --- | --- |
+| Another program's file is deleted | It gets the recording's name while a GIF, or a video with sound, is recorded: that is written to its name only at the end, but discarding deleted the name | `record/mod.rs:631` | Fixed. Test: `a_discarded_recording_deletes_only_what_it_wrote` |
+
 ### Known and Left as They Are
 
 These are reachable, but harmless or rare. Each would need a decision or a larger change.
 
 | What | Why it is left |
 | --- | --- |
+| Such a file is overwritten when the recording is finished | It needs the same name within the same minutes, and the name has the time in it |
+| `captare upload` ended with Ctrl+C loses a token it had just renewed | Needs a hook in every command. The app itself saves it at once |
 | A capture with a delay checks for an open overlay before the delay, so it can show an overlay that opened meanwhile | The picture shows what was on the screen |
 | A scrolling capture and a recording can run at once | Useful to some; neither harms the other's file |
 | After Stop All Uploads, the next upload that works makes the waiting unsent ones due | The connection works again, and the user is uploading |

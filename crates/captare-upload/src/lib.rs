@@ -733,20 +733,7 @@ fn upload_inner(registry: &Registry, id: &str, ctx: &UploadContext, data: &Uploa
     } else {
         data
     };
-    oauth::take_refreshed();
-    let mut r = up.upload(ctx, data).map_err(|e| {
-        // Tokens refreshed on the way are good even though the upload failed, and the old
-        // ones may be spent: queue them for the app to save.
-        let fresh = oauth::take_refreshed();
-        if !fresh.is_empty() {
-            log::debug!("{id}: keeping the tokens renewed before the failure");
-        }
-        browse::queue_updated_secrets(match up.account() {
-            Some((base, _)) => accounts::unmap(fresh, &base, id),
-            None => fresh,
-        });
-        hide_secrets(e, ctx.secrets, id)
-    })?;
+    let mut r = up.upload(ctx, data).map_err(|e| hide_secrets(e, ctx.secrets, id))?;
     if r.host.is_empty() {
         r.host = up.name();
     }

@@ -439,12 +439,6 @@ fn handle_redirect(mut stream: TcpStream, accept: Accept) -> Result<Option<Vec<(
 type Refreshed = std::collections::HashMap<(String, String, String), Tokens>;
 static REFRESHED: std::sync::LazyLock<std::sync::Mutex<Refreshed>> = std::sync::LazyLock::new(Default::default);
 
-thread_local! {
-    /// What [`bearer`] refreshed on this thread, so [`crate::upload`] can keep it when the
-    /// upload itself fails.
-    static CHANGED: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
 /// Every renewal since the app started, in order: the refresh token used, and the access and
 /// refresh tokens it gave. Apart from [`REFRESHED`], which is locked while a server answers.
 static RENEWALS: std::sync::Mutex<Vec<(String, String, String)>> = std::sync::Mutex::new(Vec::new());
@@ -453,10 +447,12 @@ static RENEWALS: std::sync::Mutex<Vec<(String, String, String)>> = std::sync::Mu
 /// sign-in they come from is still the one stored: the user may have signed out or in to another
 /// account during a long upload, or another upload may have renewed the tokens again since
 /// (a refresh token such as Box's works once, so the older one would end the sign-in).
-pub fn store_updated(secrets: &mut Secrets, updated: Vec<(String, String)>) {
+/// Returns the keys of the values that were put in.
+pub fn store_updated(secrets: &mut Secrets, updated: Vec<(String, String)>) -> Vec<String> {
     let renewals = RENEWALS.lock().unwrap_or_else(|e| e.into_inner());
     // The destinations whose tokens are left out; an access token comes before the others.
     let mut left_out = Vec::new();
+    let mut stored = Vec::new();
     for (k, v) in updated {
         if let Some((id, field)) = k.rsplit_once('.') {
             if field == "access_token" {
@@ -470,8 +466,10 @@ pub fn store_updated(secrets: &mut Secrets, updated: Vec<(String, String)>) {
                 continue;
             }
         }
+        stored.push(k.clone());
         secrets.set(k, v);
     }
+    stored
 }
 
 /// Whether `access` comes from the sign-in of `id` in `secrets`: from its refresh token, or from
@@ -494,10 +492,6 @@ fn is_current(renewals: &[(String, String, String)], secrets: &Secrets, id: &str
         }
     }
     false
-}
-
-pub(crate) fn take_refreshed() -> Vec<(String, String)> {
-    CHANGED.take()
 }
 
 /// A valid bearer token for `id`, refreshing it when it is about to expire.
@@ -529,9 +523,7 @@ pub(crate) fn bearer(ctx: &UploadContext, id: &str, p: &Provider) -> Result<(Str
         if t.expires_at == 0 || t.expires_at > now + 60 {
             log::debug!("{id}: using the token another upload already renewed");
             let t = t.clone();
-            let changed = t.clone().into_secrets(id);
-            CHANGED.with_borrow_mut(|c| c.extend(changed.clone()));
-            return Ok((t.access_token, changed));
+            return Ok((t.access_token.clone(), t.into_secrets(id)));
         }
         match &t.refresh_token {
             Some(next) if *next != refresh => refresh = next.clone(),
@@ -558,7 +550,9 @@ pub(crate) fn bearer(ctx: &UploadContext, id: &str, p: &Provider) -> Result<(Str
     done.insert(key(&refresh), t.clone());
     let access = t.access_token.clone();
     let changed = t.into_secrets(id);
-    CHANGED.with_borrow_mut(|c| c.extend(changed.clone()));
+    // At once, for the app to save: the old tokens may be spent, and the upload can still take
+    // long, fail or be cut off.
+    crate::browse::queue_updated_secrets(changed.clone());
     Ok((access, changed))
 }
 
@@ -719,7 +713,7 @@ mod tests {
         store_updated(&mut s, [first.clone(), second.clone()].concat());
         assert_eq!(refresh(&s).as_deref(), Some("own-r2"));
         // The slow upload that made the first one ends last: its spent token stays out.
-        store_updated(&mut s, first.clone());
+        assert!(store_updated(&mut s, first.clone()).is_empty());
         assert_eq!((refresh(&s).as_deref(), s.get("box.access_token")), (Some("own-r2"), Some("own-a2")));
         // The first renewal was never stored: the second one follows from it.
         let mut s = signed_in("own-a0", "own-r0");
@@ -727,7 +721,7 @@ mod tests {
         assert_eq!(refresh(&s).as_deref(), Some("own-r2"));
         // Signed out during the upload: it stays that way. Other values are kept.
         let mut s = Secrets::default();
-        store_updated(&mut s, [second.clone(), vec![("ftp.host_key".into(), "K".into())]].concat());
+        assert_eq!(store_updated(&mut s, [second.clone(), vec![("ftp.host_key".into(), "K".into())]].concat()), ["ftp.host_key"]);
         assert!(!is_signed_in("box", &s) && refresh(&s).is_none());
         assert_eq!(s.get("ftp.host_key"), Some("K"));
         // Signed in to another account during it.
