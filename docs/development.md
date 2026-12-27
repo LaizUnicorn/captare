@@ -172,6 +172,10 @@ builds the interface with [gpui](https://gpui-ce.github.io/): `src/ui/` holds th
 windows, `src/app.rs` the app state, `src/cli/` the command line and `src/pipeline.rs`
 what happens after a capture.
 
+[State Machines](state-machines.md) describes how recordings, uploads, shortcuts, checks and
+updates move from state to state, and what must always hold. Read a machine's section before
+changing its code, and update it in the same change.
+
 ## 6. Tests and Checks
 
 Run these before sending a change. CI runs the same and fails on any clippy warning.
