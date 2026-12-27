@@ -157,6 +157,7 @@ pub fn scan_screen_qr(cx: &mut App) {
         };
         let codes = cx.background_spawn(async move { shots.iter().flat_map(|s| captare_tools::qr::decode(&s.image)).collect::<Vec<_>>() }).await;
         log::debug!("QR scan: {} code(s) found", codes.len());
+        let found = codes.clone();
         cx.update(|cx| {
             if codes.is_empty() {
                 pipeline::notify_text(tr("No QR code found on screen"), "", cx);
@@ -164,6 +165,8 @@ pub fn scan_screen_qr(cx: &mut App) {
                 open_text_result(tr("QR Codes on Screen"), codes.join("\n\n"), cx);
             }
         });
+        let config = cx.update(|cx| AppState::config(cx).clone());
+        pipeline::keep_found(found, &config.task, &crate::headless::next_name(&config), false, cx).await;
     })
     .detach();
 }

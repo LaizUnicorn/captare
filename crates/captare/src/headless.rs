@@ -743,6 +743,102 @@ pub fn url_entry(long: &str, short: &captare_upload::ShortLink, shortener_name: 
     e
 }
 
+/// Where text and link files go: the captures' folder, or Captare's own when a watch folder
+/// sees that one (what was read off the screen must not be uploaded by itself).
+fn text_files_dir(config: &Config, task: &TaskSettings, ctx: &NameContext) -> PathBuf {
+    let dir = &config.output.screenshots_dir;
+    let watched = output_path(task, ctx, "txt", dir).is_ok_and(|p| config.watch_folder_of(&p).is_some());
+    if watched {
+        log::info!("{}saved in Captare's own folder: a watch folder would upload it", trail::current());
+        return paths::data_dir().join("captures");
+    }
+    dir.clone()
+}
+
+/// Save `bytes` as a text or link file under `task`'s names and note its hash.
+fn save_text_file(config: &Config, task: &TaskSettings, ctx: &NameContext, hist: &std::sync::Mutex<History>, ext: &str, bytes: anyhow::Result<Vec<u8>>) -> (Option<PathBuf>, Option<anyhow::Error>) {
+    let bytes = match bytes {
+        Ok(b) => b,
+        Err(e) => return (None, Some(e)),
+    };
+    let (saved, failed) = save_image(task, ctx, ext, &bytes, &text_files_dir(config, task, ctx), &config.output.spare_dirs());
+    if let Some(p) = &saved {
+        log::info!("{}saved to {}", trail::current(), p.display());
+        crate::integrity::record_bytes(hist, &config.integrity, p, &bytes);
+    }
+    (saved, failed)
+}
+
+/// Names for a file that isn't a capture: now, with the next counter number.
+pub fn next_name(config: &Config) -> NameContext {
+    NameContext { auto_increment: config.output.auto_increment + 1, ..Default::default() }
+}
+
+/// Make `path` the file of `entry`.
+fn give_file(entry: &mut HistoryEntry, path: Option<PathBuf>) {
+    let Some(path) = path else { return };
+    if let Some(n) = path.file_name() {
+        entry.file_name = n.to_string_lossy().into_owned();
+    }
+    entry.size = std::fs::metadata(&path).ok().map(|m| m.len()).or(entry.size);
+    entry.file_path = Some(path);
+}
+
+/// Save `text` as a file of the chosen type and give it to `entry`, when that is on.
+/// `config` has `task`'s own settings already. Blocking. Returns what went wrong (a copy may
+/// still have been saved in another folder).
+pub fn save_text(config: &Config, task: &TaskSettings, ctx: &NameContext, hist: &std::sync::Mutex<History>, text: &str, entry: &mut HistoryEntry) -> Option<anyhow::Error> {
+    let s = config.text_files;
+    if !s.save_text || text.trim().is_empty() {
+        return None;
+    }
+    let (saved, failed) = save_text_file(config, task, ctx, hist, s.text_type.extension(), captare_tools::textfile::text_file(s.text_type, text));
+    give_file(entry, saved);
+    failed
+}
+
+/// [`save_text`] for a link: a shortcut to `url`, named after its site.
+pub fn save_link(config: &Config, task: &TaskSettings, ctx: &NameContext, hist: &std::sync::Mutex<History>, url: &str, entry: &mut HistoryEntry) -> Option<anyhow::Error> {
+    let s = config.text_files;
+    if !s.save_links {
+        return None;
+    }
+    let mut task = task.clone();
+    if let Some(host) = captare_tools::textfile::link_host(entry.url.as_deref().unwrap_or(url)) {
+        // Expanded first, which tidies its ends; a "%" left would start a code again.
+        let name = naming::file_name(&task.filename_template, ctx);
+        task.filename_template = format!("{host}_{name}").replace('%', "");
+    }
+    let (saved, failed) = save_text_file(config, &task, ctx, hist, s.link_type.extension(), captare_tools::textfile::link_file(s.link_type, url));
+    give_file(entry, saved);
+    failed
+}
+
+/// The History entry of text that was read (recognized, from a QR code), with its file: a
+/// link's is a shortcut to it.
+pub fn found_entry(config: &Config, task: &TaskSettings, ctx: &NameContext, hist: &std::sync::Mutex<History>, text: &str) -> (HistoryEntry, Option<anyhow::Error>) {
+    match captare_tools::textfile::web_link(text) {
+        Some(_) => {
+            let link = text.trim();
+            let mut e = HistoryEntry::new(EntryKind::Url, link);
+            e.url = Some(link.to_string());
+            let failed = save_link(config, task, ctx, hist, link, &mut e);
+            (e, failed)
+        }
+        None => {
+            let mut e = HistoryEntry::for_text(text);
+            let failed = save_text(config, task, ctx, hist, text, &mut e);
+            (e, failed)
+        }
+    }
+}
+
+/// Whether text sent to `destination` is meant to stay secret (one-time secrets, encrypted
+/// pastes): no readable file of it is left on the disk.
+pub fn secret_text(destination: &str) -> bool {
+    ["onetimesecret", "privatebin"].iter().any(|d| destination.starts_with(d))
+}
+
 /// A history entry for uploaded text.
 pub fn text_upload(text: String, u: &UploadSettings) -> (HistoryEntry, UploadData) {
     let entry = HistoryEntry::for_text(&text);
@@ -881,6 +977,50 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_text_and_links_become_files() {
+        use captare_core::config::{LinkFileType, TextFileType, WatchFolder};
+        let dir = tempfile::tempdir().unwrap();
+        let hist = std::sync::Mutex::new(History::open(&dir.path().join("h.db")).unwrap());
+        let mut c = Config::default();
+        c.output.screenshots_dir = dir.path().join("shots");
+        let task = TaskSettings { subfolder_template: String::new(), filename_template: "x".into(), ..Default::default() };
+        let ctx = NameContext::default();
+        let (e, failed) = found_entry(&c, &task, &ctx, &hist, "Hello\nthere");
+        assert!(failed.is_none());
+        assert_eq!((e.kind, e.file_name.as_str(), e.text.as_deref()), (EntryKind::Text, "x.txt", Some("Hello\nthere")));
+        assert_eq!(std::fs::read_to_string(e.file_path.unwrap()).unwrap(), "Hello\nthere");
+        // Never over a file that is there.
+        let (e, _) = found_entry(&c, &task, &ctx, &hist, "Second");
+        assert_ne!(e.file_name, "x.txt");
+        assert_eq!(std::fs::read_to_string(dir.path().join("shots/x.txt")).unwrap(), "Hello\nthere");
+
+        let (e, _) = found_entry(&c, &task, &ctx, &hist, " https://www.example.com/a ");
+        assert_eq!((e.kind, e.file_name.as_str(), e.url.as_deref()), (EntryKind::Url, "example.com_x.url", Some("https://www.example.com/a")));
+        assert!(std::fs::read_to_string(e.file_path.unwrap()).unwrap().contains("URL=https://www.example.com/a"));
+
+        c.text_files.text_type = TextFileType::Docx;
+        c.text_files.link_type = LinkFileType::Html;
+        assert_eq!(found_entry(&c, &task, &ctx, &hist, "a").0.file_name, "x.docx");
+        // A shortened link's file opens the short one and is named after the long one's site.
+        let short = captare_upload::ShortLink { url: "https://is.gd/abc".into(), uploader: "isgd".into(), handle: Default::default() };
+        let mut e = url_entry("https://example.org/long", &short, "is.gd");
+        assert!(save_link(&c, &task, &ctx, &hist, &short.url, &mut e).is_none());
+        assert_eq!(e.file_name, "example.org_x.html");
+        assert!(std::fs::read_to_string(e.file_path.unwrap()).unwrap().contains("https://is.gd/abc"));
+
+        // Off: only the entry.
+        c.text_files.save_text = false;
+        c.text_files.save_links = false;
+        assert!(found_entry(&c, &task, &ctx, &hist, "a").0.file_path.is_none());
+        assert!(found_entry(&c, &task, &ctx, &hist, "https://a.example/").0.file_path.is_none());
+
+        // Not where a watch folder would upload it.
+        c.watch_folders.push(WatchFolder { path: dir.path().join("shots"), filter: String::new(), recursive: false, move_to_screenshots_dir: false, workflow: None });
+        assert!(!text_files_dir(&c, &task, &ctx).starts_with(dir.path().join("shots")));
+        assert!(secret_text("onetimesecret") && !secret_text("pastebin"));
+    }
 
     #[test]
     fn text_goes_into_its_wrapper() {

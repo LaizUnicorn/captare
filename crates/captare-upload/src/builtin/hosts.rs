@@ -32,6 +32,7 @@ impl Uploader for Imgur {
                 .help("Register an application at https://api.imgur.com/oauth2/addclient (callback URL http://127.0.0.1:41785/callback). The client ID alone allows anonymous uploads."),
             SettingField::new("client_secret", "Client Secret (for account uploads)", Secret),
             SettingField::new("sign_in", "Account (optional)", OAuthSignIn),
+            crate::anonymous_field("Uploads don't go to your account, though you stay signed in. Needs the client ID; they can still be deleted from History."),
             SettingField::new("album", "Album (account uploads)", Text).help("The album's address or its ID, such as https://imgur.com/a/AbCdE12. Empty: no album."),
             SettingField::new("direct_link", "Use Direct Link", Bool).default("true"),
         ]
@@ -43,12 +44,12 @@ impl Uploader for Imgur {
         Some(crate::oauth::Flow::OAuth2(&crate::oauth::IMGUR))
     }
     fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
-        has_fields("imgur", o, s, &["client_id"], &[]) || has_fields("imgur", o, s, &["access_token"], &[])
+        has_fields("imgur", o, s, &["client_id"], &[]) || (has_fields("imgur", o, s, &["access_token"], &[]) && !crate::option_bool(o, "anonymous"))
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let mut updated = vec![];
-        log::debug!("imgur: uploading {}", if ctx.secret("imgur", "access_token").is_some() { "to the signed-in account" } else { "anonymously" });
-        let auth = if ctx.secret("imgur", "access_token").is_some() {
+        log::debug!("imgur: uploading {}", if ctx.account_secret("imgur", "access_token").is_some() { "to the signed-in account" } else { "anonymously" });
+        let auth = if ctx.account_secret("imgur", "access_token").is_some() {
             let (t, u) = crate::oauth::bearer(ctx, "imgur", &crate::oauth::IMGUR)?;
             updated = u;
             format!("Bearer {t}")
@@ -58,7 +59,7 @@ impl Uploader for Imgur {
         let field = if data.mime().starts_with("video/") { "video" } else { "image" };
         let mut m = Multipart::new().text("type", "file");
         // Only an account has albums; anonymous uploads go on without.
-        if let Some(album) = imgur_album(&ctx.opt("album"))?.filter(|_| ctx.secret("imgur", "access_token").is_some()) {
+        if let Some(album) = imgur_album(&ctx.opt("album"))?.filter(|_| ctx.account_secret("imgur", "access_token").is_some()) {
             m = m.text("album", &album);
         }
         let m = m.data(field, data);
@@ -154,11 +155,12 @@ impl Uploader for Catbox {
     }
     fn fields(&self) -> Vec<SettingField> {
         vec![SettingField::new("userhash", "User Hash (optional)", Secret)
-            .help("From your catbox.moe account page; uploads are then listed in your account.")]
+            .help("From your catbox.moe account page; uploads are then listed in your account."),
+            crate::anonymous_field("Uploads leave the user hash out. They can't be deleted from History then.")]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let mut m = Multipart::new().text("reqtype", "fileupload");
-        let account = ctx.secret("catbox", "userhash");
+        let account = ctx.account_secret("catbox", "userhash");
         if let Some(h) = account {
             m = m.text("userhash", h);
         }

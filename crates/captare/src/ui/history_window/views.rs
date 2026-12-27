@@ -395,7 +395,7 @@ impl HistoryWindow {
             let preview: gpui::AnyElement = match (self.hover_frame(id, cx), self.grid_images.get(&id)) {
                 (Some(frame), _) => img(frame).max_w_full().max_h_full().into_any_element(),
                 (None, Some(p)) => img(p.clone()).max_w_full().max_h_full().into_any_element(),
-                (None, None) => icon(kind_icon(e.kind), t.text_muted, 32.0).into_any_element(),
+                (None, None) => text_thumb(e, w * 0.62, t).unwrap_or_else(|| icon(kind_icon(e.kind), t.text_muted, 32.0).into_any_element()),
             };
             grid = grid.child(
                 self.draggable(div().id(ElementId::Name(format!("hw-card-{id}").into())), id, cx)

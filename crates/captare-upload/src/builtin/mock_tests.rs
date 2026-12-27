@@ -94,6 +94,42 @@ fn imgur_anonymous() {
 }
 
 #[test]
+fn anonymous_uploads_leave_the_account_out() {
+    let (base, rx) = serve(6, |r| match r.path.as_str() {
+        "/3/image" => Reply::ok(r#"{"success":true,"data":{"id":"x","deletehash":"DH","link":"https://i.imgur.com/x.png"}}"#),
+        "/user/api.php" => Reply::ok("https://files.catbox.moe/abc.png"),
+        "/upload" => Reply::ok(r#"{"error":false,"image":"https://i.vgy.me/a.png"}"#),
+        "/up" => Reply::ok(r#"{"link":"https://img.fish/a"}"#),
+        "/api/api_post.php" => Reply::ok("https://pastebin.com/AbCd1234"),
+        _ => Reply::ok(r#"{"secret_key":"sk","metadata_key":"mk"}"#),
+    });
+    let mut env = env_with(
+        &base,
+        &[("album", "AbC12"), ("username", "me")],
+        &[
+            ("imgur.client_id", "CID"), ("imgur.access_token", "ACCOUNT"), ("catbox.userhash", "ACCOUNT"), ("vgyme.user_key", "ACCOUNT"), ("imgfish.api_key", "ACCOUNT"),
+            ("pastebin.dev_key", "DK"), ("pastebin.password", "ACCOUNT"), ("pastebin.user_key", "ACCOUNT"), ("onetimesecret.api_key", "ACCOUNT"),
+        ],
+    );
+    env.options.insert("anonymous".into(), true.into());
+    for id in ["imgur", "catbox", "vgyme", "imgfish", "pastebin", "onetimesecret"] {
+        let u = Registry::new(vec![]).get(id).unwrap();
+        assert!(u.fields().iter().any(|f| f.key == "anonymous"), "{id}");
+        let r = run(id, &env, &if u.kinds().contains(&crate::DataKind::Text) { text() } else { png() }).unwrap();
+        // What only an account can do isn't offered.
+        assert!(!r.handle.contains_key("account"), "{id}");
+        let req = rx.recv().unwrap();
+        assert!(!String::from_utf8_lossy(&req.body).contains("ACCOUNT"), "{id}");
+        match id {
+            "imgur" => assert_eq!(req.header("authorization"), Some("Client-ID CID")),
+            _ => assert!(req.header("authorization").is_none() && req.header("x-api-key").is_none(), "{id}"),
+        }
+    }
+    env.options.insert("privacy".into(), "private".into());
+    assert!(run("pastebin", &env, &text()).unwrap_err().to_string().contains("need an account"));
+}
+
+#[test]
 fn imgur_error_and_account() {
     let (base, rx) = serve(2, |r| {
         if r.header("authorization") == Some("Bearer AT") {

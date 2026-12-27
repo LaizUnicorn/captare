@@ -726,7 +726,7 @@ pub fn soft_wrap(s: &str) -> String {
 /// `None` for names without a usual extension (links, "notes", "archive.2026-12-19 backup").
 pub fn file_type(name: &str) -> Option<String> {
     let (stem, ext) = name.rsplit_once('.')?;
-    let usual = !stem.is_empty() && !name.contains(['/', '\\']) && (1..=5).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphanumeric()) && ext.bytes().any(|b| b.is_ascii_alphabetic());
+    let usual = !stem.is_empty() && !name.contains(['/', '\\']) && ((1..=5).contains(&ext.len()) || ["webloc", "desktop"].iter().any(|k| ext.eq_ignore_ascii_case(k))) && ext.bytes().all(|b| b.is_ascii_alphanumeric()) && ext.bytes().any(|b| b.is_ascii_alphabetic());
     usual.then(|| ext.to_ascii_uppercase())
 }
 
@@ -772,6 +772,8 @@ mod tests {
             ("a.b c", None),
             ("https://example.com/a.png", None),
             ("a.verylong", None),
+            ("example.com_x.webloc", Some("WEBLOC")),
+            ("example.com_x.desktop", Some("DESKTOP")),
             ("a.", None),
         ] {
             assert_eq!(file_type(name).as_deref(), want, "{name}");

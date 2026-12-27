@@ -18,5 +18,6 @@ pub mod playback;
 pub mod proc;
 pub mod qr;
 pub mod sound;
+pub mod textfile;
 pub mod video;
 pub mod watch;

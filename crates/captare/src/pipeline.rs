@@ -1520,8 +1520,14 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     if note {
         entry.of_window(&ctx);
     }
-    let entry_id = record_history(&entry, Some(image.clone()), cx).await;
-    entry.id = entry_id.unwrap_or(0);
+    // Only read (text, a QR code): what is found gets the entry, not a picture nobody kept.
+    let read_only = only_reads(&task.after_capture);
+    if read_only {
+        log::debug!("{t}the picture is only read: not in the history itself");
+    } else {
+        entry.id = record_history(&entry, Some(image.clone()), cx).await.unwrap_or(0);
+    }
+    let mut found: Vec<(i64, Option<PathBuf>)> = Vec::new();
     // (The Recognize Text task keeps what it finds too.)
     if entry.id > 0 && config.history.read_text && !has(T::PerformOcr) {
         let (image, file, ocr) = (image.clone(), entry.file_path.clone(), config.ocr.clone());
@@ -1643,6 +1649,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                         notify_text_for(&task, title, truncate(&text, 200), cx);
                     }
                 });
+                found.extend(keep_found(vec![text], &task, &ctx, note, cx).await);
             }
             Err(e) => cx.update(|cx| error(tr("Text recognition failed"), &e, cx)),
         }
@@ -1651,6 +1658,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         let img = image.clone();
         let codes = cx.background_spawn(async move { captare_tools::qr::decode(&img) }).await;
         log::info!("{t}{} QR code(s) found", codes.len());
+        let qr_texts = codes.clone();
         cx.update(|cx| {
             if codes.is_empty() {
                 notify_text_for(&task, tr("No QR code found"), "", cx);
@@ -1667,6 +1675,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
                 crate::ui::tools::open_text_result(tr("QR Code"), codes.join("\n\n"), cx);
             }
         });
+        found.extend(keep_found(qr_texts, &task, &ctx, note, cx).await);
     }
 
     if has(T::AnalyzeImage) {
@@ -1676,7 +1685,9 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         match r {
             Ok(text) => {
                 log::info!("{t}image analyzed: {} characters", text.chars().count());
-                cx.update(|cx| crate::ui::tools::open_text_result(tr("Image Analysis"), text, cx))
+                let kept = text.clone();
+                cx.update(|cx| crate::ui::tools::open_text_result(tr("Image Analysis"), text, cx));
+                found.extend(keep_found(vec![kept], &task, &ctx, note, cx).await);
             }
             Err(e) => cx.update(|cx| error(tr("Image analysis failed"), &e, cx)),
         }
@@ -1785,8 +1796,12 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
         }
         crate::ui::main_window::refresh_history(cx);
     });
+    let first = found.into_iter().next().filter(|_| read_only);
+    if let Some((id, _)) = &first {
+        entry.id = *id;
+    }
     let mut out = Outcome {
-        file: saved.filter(|p| !temporary && p.exists()),
+        file: saved.filter(|p| !temporary && p.exists()).or(first.and_then(|(_, p)| p)),
         width: Some(image.width()),
         height: Some(image.height()),
         history_id: (entry.id > 0).then_some(entry.id),
@@ -2384,7 +2399,7 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
             let picture = if entry.file_path.as_deref().is_some_and(headless::is_video) {
                 Some(thumbnail_path(entry.id)).filter(|t| entry.id > 0 && t.exists())
             } else {
-                entry.file_path.clone().filter(|p| p.exists())
+                entry.file_path.clone().filter(|p| !matches!(entry.kind, EntryKind::Text | EntryKind::Url) && p.exists())
             };
             let body = if best.is_some() { formatted(&out.notification_format) } else { tr("Upload finished").into() };
             notify_for(task, trf!("Uploaded to {host}", host = r.host), body, picture, entry.file_path.clone(), actions, cx);
@@ -2489,12 +2504,93 @@ pub(crate) async fn keep_recognized_text(id: i64, text: String, cx: &mut AsyncAp
 
 pub use crate::headless::url_entry;
 
+/// Whether a capture with these tasks is only read, and the picture itself goes nowhere.
+fn only_reads(tasks: &[AfterCaptureTask]) -> bool {
+    use AfterCaptureTask as T;
+    let has = |t: T| tasks.contains(&t);
+    (has(T::PerformOcr) || has(T::ScanQrCode) || has(T::AnalyzeImage))
+        && !file_needs(tasks).1
+        && !has(T::CopyImageToClipboard)
+        && !has(T::PinToScreen)
+        && !has(T::SaveThumbnailToFile)
+}
+
+/// Keep `texts` that were read as files (a link as a shortcut) and in History. `windows`:
+/// note the captured window with them. Returns the entries and their files.
+pub(crate) async fn keep_found(texts: Vec<String>, task: &TaskSettings, ctx: &NameContext, windows: bool, cx: &mut AsyncApp) -> Vec<(i64, Option<PathBuf>)> {
+    let t = trail::current();
+    let (config, hist) = cx.update(|cx| (AppState::config(cx).with_task(task), AppState::get(cx).history.clone()));
+    let (task, ctx) = (task.clone(), ctx.clone());
+    let (kept, failed) = cx
+        .background_spawn(t.follow(async move {
+            let (mut kept, mut failed) = (Vec::new(), None);
+            for text in texts.iter().filter(|x| !x.trim().is_empty()) {
+                let (mut e, err) = headless::found_entry(&config, &task, &ctx, &hist, text);
+                failed = failed.or(err);
+                if windows {
+                    e.of_window(&ctx);
+                }
+                let id = headless::record_history(&hist, &config.history, &e, None).unwrap_or(0);
+                kept.push((id, e.file_path));
+            }
+            (kept, failed)
+        }))
+        .await;
+    cx.update(|cx| {
+        if let Some(e) = failed {
+            error(tr("Saving the text failed"), &e, cx);
+        }
+        if !kept.is_empty() {
+            crate::ui::main_window::refresh_history(cx);
+        }
+    });
+    kept
+}
+
+/// Save uploaded `text` as a file and give it to its History entry, unless it is sent
+/// somewhere that keeps it secret.
+async fn save_uploaded_text(text: String, mut entry: HistoryEntry, task: &TaskSettings, kind: DataKind, cx: &mut AsyncApp) -> HistoryEntry {
+    if headless::secret_text(&headless::destination_of(task, kind, "text.txt")) {
+        log::debug!("{}not saved as a file: it is sent as a secret", trail::current());
+        return entry;
+    }
+    let (config, hist) = cx.update(|cx| (AppState::config(cx).with_task(task), AppState::get(cx).history.clone()));
+    let task = task.clone();
+    let (entry, failed) = cx
+        .background_spawn(trail::current().follow(async move {
+            let ctx = headless::next_name(&config);
+            let failed = headless::save_text(&config, &task, &ctx, &hist, &text, &mut entry);
+            // In History before the upload, like a capture: the file stays if that fails.
+            if entry.file_path.is_some() {
+                entry.id = headless::record_history(&hist, &config.history, &entry, None).unwrap_or(0);
+            }
+            (entry, failed)
+        }))
+        .await;
+    if let Some(e) = failed {
+        cx.update(|cx| error(tr("Saving the text failed"), &e, cx));
+    }
+    entry
+}
+
 /// Put a link shortened with `task`'s shortener in History.
 pub async fn record_short_link(long: &str, short: &captare_upload::ShortLink, task: &TaskSettings, cx: &mut AsyncApp) {
     // Named like uploads are: by the shortener's name, for display.
     let id = if short.uploader.is_empty() { task.url_shortener.clone() } else { short.uploader.clone() };
     let name = cx.update(|cx| AppState::get(cx).registry.get(&id).map(|u| u.name())).unwrap_or(id);
-    let entry = url_entry(long, short, &name);
+    let mut entry = url_entry(long, short, &name);
+    let (config, hist) = cx.update(|cx| (AppState::config(cx).with_task(task), AppState::get(cx).history.clone()));
+    let (task, url) = (task.clone(), short.url.clone());
+    let (entry, failed) = cx
+        .background_spawn(trail::current().follow(async move {
+            let ctx = headless::next_name(&config);
+            let failed = headless::save_link(&config, &task, &ctx, &hist, &url, &mut entry);
+            (entry, failed)
+        }))
+        .await;
+    if let Some(e) = failed {
+        cx.update(|cx| error(tr("Saving the link failed"), &e, cx));
+    }
     if record_history(&entry, None, cx).await.is_some() {
         cx.update(crate::ui::main_window::refresh_history);
     }
@@ -2743,7 +2839,8 @@ pub fn upload_text(text: String, workflow: Option<String>, cx: &mut App) {
     let t = Task::current_or_new();
     log::info!("{t}upload of text ({} characters){}", text.chars().count(), trail::workflow(workflow.as_deref()));
     t.spawn(cx, async move |cx| {
-        let (entry, data) = headless::text_upload(text, &cx.update(|cx| AppState::config(cx).upload.clone()));
+        let (entry, data) = headless::text_upload(text.clone(), &cx.update(|cx| AppState::config(cx).upload.clone()));
+        let entry = save_uploaded_text(text, entry, &task, DataKind::Text, cx).await;
         let then = Afterwards { task: task.clone(), entry: entry.clone(), temporary: false };
         let mut upload_task = task.clone();
         upload_task.after_capture.clear();
@@ -2933,7 +3030,8 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
                     shorten_and_copy(trimmed, &task, cx).await;
                 } else if !trimmed.is_empty() && text_as_file {
                     // "Upload clipboard text as a file": to the file destination, as a .txt.
-                    let (entry, data) = headless::text_file_upload(t, &us);
+                    let (entry, data) = headless::text_file_upload(t.clone(), &us);
+                    let entry = save_uploaded_text(t, entry, &task, DataKind::File, cx).await;
                     let then = Afterwards { task: task.clone(), entry: entry.clone(), temporary: false };
                     let mut upload_task = task.clone();
                     upload_task.after_capture.clear();
@@ -3162,6 +3260,15 @@ mod tests {
         // These give the user the file or its location, so it must stay on disk.
         for t in [T::CopyFileToClipboard, T::CopyFilePathToClipboard, T::CopyFolderPathToClipboard, T::ShowInFileManager] {
             assert_eq!(file_needs(&[T::UploadImage, t]), (true, true), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn captures_that_are_only_read() {
+        assert!(only_reads(&[T::PerformOcr]) && only_reads(&[T::ScanQrCode]) && only_reads(&[T::AnalyzeImage]));
+        assert!(!only_reads(&[]) && !only_reads(&[T::BeautifyImage]));
+        for t in [T::SaveImageToFile, T::SaveImageToFileAs, T::UploadImage, T::CopyImageToClipboard, T::PinToScreen, T::SaveThumbnailToFile, T::CopyFileToClipboard] {
+            assert!(!only_reads(&[T::PerformOcr, t]), "{t:?}");
         }
     }
 

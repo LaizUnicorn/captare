@@ -42,6 +42,8 @@ impl HistoryWindow {
         } else if video && player.is_none() {
             // Only the play button over it.
             div().into_any_element()
+        } else if let Some(text) = text_thumb(e, 200.0, t) {
+            div().w_full().h(px(200.0)).child(text).into_any_element()
         } else {
             icon(kind_icon(e.kind), t.text_muted, 40.0).into_any_element()
         };

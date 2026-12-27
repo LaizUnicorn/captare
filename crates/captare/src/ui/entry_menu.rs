@@ -103,7 +103,8 @@ fn is_gif(p: &Path) -> bool {
 /// A text file small enough for the clipboard.
 fn is_text(e: &HistoryEntry, p: &Path) -> bool {
     let mime = mime_for_path(p);
-    let text = e.kind == EntryKind::Text || mime.starts_with("text/") || matches!(mime, "application/json" | "application/xml");
+    let document = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("docx") || x.eq_ignore_ascii_case("rtf"));
+    let text = (e.kind == EntryKind::Text && !document) || mime.starts_with("text/") || matches!(mime, "application/json" | "application/xml");
     text && std::fs::metadata(p).is_ok_and(|m| m.len() <= 4 << 20)
 }
 
@@ -134,6 +135,11 @@ fn vars(e: &HistoryEntry) -> ResultVars {
         file_name: Some(e.file_name.clone()).filter(|n| !n.is_empty()),
         upload_time: Some(e.created),
     }
+}
+
+/// Recognize the text in a picture file.
+pub(crate) fn recognize_file(p: PathBuf, cx: &mut App) {
+    process(move || captare_image::encode::open(&p), Some(vec![AfterCaptureTask::PerformOcr]), cx)
 }
 
 /// Run work off the UI thread; a failure is shown.
@@ -219,7 +225,8 @@ pub fn run(key: Key, entries: &[HistoryEntry], cx: &mut App) -> bool {
     let first = &entries[0];
     let send = |c: Command, cx: &App| AppState::get(cx).commands.send(c);
     match key {
-        Key::Open => match (existing(first), first.best_url()) {
+        // A link's file is a shortcut to it, which not every system can open.
+        Key::Open => match (existing(first).filter(|_| first.kind != EntryKind::Url || first.best_url().is_none()), first.best_url()) {
             (Some(path), _) => send(Command::OpenPath { path }, cx),
             (None, Some(u)) => send(Command::OpenUrl { url: u.to_string() }, cx),
             (None, None) => {}
@@ -515,7 +522,7 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
             out.push(
                 MenuItem::action(tr("Recognize Text (OCR)"), move |_, cx| {
                     let p = p2.clone();
-                    process(move || captare_image::encode::open(&p), Some(vec![AfterCaptureTask::PerformOcr]), cx)
+                    recognize_file(p, cx)
                 })
                 .icon("ocr"),
             );

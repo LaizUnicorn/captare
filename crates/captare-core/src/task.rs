@@ -673,6 +673,9 @@ pub struct TaskSettings {
     /// A workflow's own text recognition settings (`None`: the global ones).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ocr: Option<crate::config::OcrSettings>,
+    /// What a workflow saves text and links as (`None`: the global settings).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_files: Option<crate::config::TextFileSettings>,
     /// A workflow's own custom actions (`None`: the global ones).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actions: Option<Vec<crate::config::CustomAction>>,
@@ -911,6 +914,7 @@ impl Default for TaskSettings {
             recording: None,
             scrolling: None,
             ocr: None,
+            text_files: None,
             actions: None,
             use_defaults: Vec::new(),
             kept: Vec::new(),

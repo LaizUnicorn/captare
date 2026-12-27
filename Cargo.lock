@@ -1400,6 +1400,7 @@ dependencies = [
  "subtle",
  "tar",
  "tempfile",
+ "url",
  "uuid",
  "windows 0.61.3",
  "zeroize",

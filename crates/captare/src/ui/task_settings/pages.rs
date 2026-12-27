@@ -551,6 +551,31 @@ impl TaskWindow {
                 self.choose("exists", &[(IfExists::KeepBoth, tr("Keep Both")), (IfExists::Ask, tr("Ask")), (IfExists::Replace, tr("Replace")), (IfExists::Skip, tr("Don't Save"))], &c.task.if_exists, G, |c, v| c.task.if_exists = v, t),
                 t,
             ))
+            .child(row(
+                tr("Save Text as a File"),
+                Some(tr("Recognized text, text from QR codes and text you upload is saved with your captures. Text sent as a secret (OneTimeSecret, PrivateBin) is not")),
+                self.toggle("save-text", c.text_files.save_text, G, |c| c.text_files.save_text = !c.text_files.save_text, t),
+                t,
+            ))
+            .when(c.text_files.save_text, |d| {
+                let types = captare_core::config::TextFileType::ALL.map(|k| (k, text_type_label(k)));
+                d.child(row(tr("Text File Type"), None, self.choose("text-type", &types, &c.text_files.text_type, G, |c, v| c.text_files.text_type = v, t), t))
+            })
+            .child(row(
+                tr("Save Links as Files"),
+                Some(tr("Shortened links and links from QR codes are saved as files that open them")),
+                self.toggle("save-links", c.text_files.save_links, G, |c| c.text_files.save_links = !c.text_files.save_links, t),
+                t,
+            ))
+            .when(c.text_files.save_links, |d| {
+                let types = captare_core::config::LinkFileType::ALL.map(|k| (k, link_type_label(k)));
+                d.child(row(
+                    tr("Link File Type"),
+                    Some(tr("URL opens on Windows, WEBLOC on macOS, DESKTOP on Linux, HTML everywhere")),
+                    self.choose("link-type", &types, &c.text_files.link_type, G, |c, v| c.text_files.link_type = v, t),
+                    t,
+                ))
+            })
             // One counter for all captures.
             .when(self.defaults(), |d| {
                 let offset = c.output.name_utc_offset;
@@ -1457,6 +1482,27 @@ impl TaskWindow {
             )));
         }
         cards
+    }
+}
+
+fn text_type_label(k: captare_core::config::TextFileType) -> &'static str {
+    use captare_core::config::TextFileType as T;
+    match k {
+        T::Txt => "TXT",
+        T::Rtf => "RTF",
+        T::Csv => "CSV",
+        T::Md => "MD",
+        T::Docx => "DOCX",
+    }
+}
+
+fn link_type_label(k: captare_core::config::LinkFileType) -> &'static str {
+    use captare_core::config::LinkFileType as L;
+    match k {
+        L::Url => "URL",
+        L::Webloc => "WEBLOC",
+        L::Desktop => "DESKTOP",
+        L::Html => "HTML",
     }
 }
 

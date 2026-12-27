@@ -213,9 +213,20 @@ fn entry_dims(e: &HistoryEntry) -> Option<String> {
 fn entry_type(e: &HistoryEntry) -> String {
     let ext = match e.kind {
         EntryKind::Image | EntryKind::Video | EntryKind::File => std::path::Path::new(&e.file_name).extension().and_then(|x| x.to_str()).filter(|x| !x.is_empty() && x.len() <= 8),
-        EntryKind::Text | EntryKind::Url => None,
+        // Named after their contents until they are files.
+        EntryKind::Text | EntryKind::Url => e.file_path.as_ref().and_then(|p| p.extension()).and_then(|x| x.to_str()),
     };
     ext.map(str::to_uppercase).unwrap_or_else(|| crate::ui::history_window::kind_label(e.kind).to_string())
+}
+
+/// Text for the preview: a very long one is cut (the file has all of it).
+fn shown_text(text: &str) -> String {
+    const MOST: usize = 20_000;
+    let shown = match text.char_indices().nth(MOST) {
+        Some((i, _)) => format!("{}…", &text[..i]),
+        None => text.to_string(),
+    };
+    shown.replace('\t', crate::ui::history_window::TAB)
 }
 
 /// Where it is: the destination it went to, else the folder of its file.
@@ -514,7 +525,7 @@ impl MainWindow {
                     .child(match (anim_frame, thumb) {
                         (Some(frame), _) => img(frame).max_w_full().max_h_full().into_any_element(),
                         (None, Some(thumb)) => img(thumb).max_w_full().max_h_full().into_any_element(),
-                        (None, None) => icon(kind_icon, t.text_muted, if small { 22.0 } else { 32.0 }).into_any_element(),
+                        (None, None) => crate::ui::history_window::text_thumb(e, thumb_h, t).unwrap_or_else(|| icon(kind_icon, t.text_muted, if small { 22.0 } else { 32.0 }).into_any_element()),
                     })
                     .when(has_thumb && is_video, |d| d.child(crate::ui::player::video_watermark(if small { 12.0 } else { 22.0 })))
                     .children(type_badge(&e.file_name, small, cx))
@@ -587,7 +598,7 @@ impl MainWindow {
         let inner = match (anim_frame, thumb) {
             (Some(frame), _) => img(frame).max_w_full().max_h_full().into_any_element(),
             (None, Some(p)) => img(p).max_w_full().max_h_full().into_any_element(),
-            (None, None) => icon(crate::ui::history_window::kind_icon(e.kind), t.text_muted, icon_size).into_any_element(),
+            (None, None) => crate::ui::history_window::text_thumb(e, h, t).unwrap_or_else(|| icon(crate::ui::history_window::kind_icon(e.kind), t.text_muted, icon_size).into_any_element()),
         };
         div()
             .relative()
@@ -1568,6 +1579,23 @@ impl MainWindow {
         let center: gpui::AnyElement = match image_path {
             Some(p) => self.zoomable_image(p, picture, size, sf, cx),
             None if starting => div().into_any_element(),
+            None if e.kind == EntryKind::Text && e.text.is_some() => div()
+                .id("lb-text")
+                .w(px(760.0))
+                .max_w_full()
+                .max_h_full()
+                .mx(px(84.0))
+                .my_4()
+                .p_4()
+                .overflow_y_scroll()
+                .rounded(px(t.radius))
+                .bg(t.surface)
+                .text_color(t.text)
+                .text_sm()
+                .cursor_default()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(soft_wrap(&shown_text(e.text.as_deref().unwrap_or_default())))
+                .into_any_element(),
             None => div()
                 .flex()
                 .flex_col()
@@ -1856,7 +1884,10 @@ mod tests {
         e.host = None;
         e.file_path = Some(std::path::PathBuf::from("pictures").join("shot.png"));
         assert_eq!(entry_location(&e), "pictures");
-        let u = HistoryEntry::new(EntryKind::Url, "example.com/a.b");
+        let mut u = HistoryEntry::new(EntryKind::Url, "example.com/a.b");
+        u.file_path = Some("/x/example.com.url".into());
+        assert_eq!(entry_type(&u), "URL");
+        u.file_path = None;
         assert_eq!(entry_type(&u), crate::ui::history_window::kind_label(EntryKind::Url));
         e.width = Some(640);
         e.height = Some(480);

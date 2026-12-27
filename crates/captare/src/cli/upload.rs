@@ -126,8 +126,10 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
         let r = (|| -> anyhow::Result<()> {
             let named = input == "-" && opts.stdin_named;
             let ups = if named { &named_ups } else { &ups };
+            let mut typed_text = None;
             let (kind, mut entry, data) = if opts.text {
                 let text = read_text(&f.path)?;
+                typed_text = Some(text.clone());
                 let (entry, mut data) = headless::text_upload(text, &env.config.upload);
                 // The text goes up under the name --name gave it, not a time stamp.
                 if named
@@ -148,6 +150,16 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
             // history keeps its name only, not a path that leads nowhere.
             if input == "-" {
                 entry.file_path = None;
+            }
+            // Text is saved as a file, as in the app.
+            let to = opts.destination.clone().unwrap_or_else(|| headless::destination_of(&env.task, kind, data.name()));
+            if opts.text
+                && input == "-"
+                && !headless::secret_text(&to)
+                && let Some(text) = &typed_text
+                && let Some(e) = headless::save_text(&env.config, &env.task, &headless::next_name(&env.config), &env.history, text, &mut entry)
+            {
+                out.info(format!("captare: saving the text failed: {e:#}"));
             }
             // An explicit --destination is used alone; the workflow's own gets its fallbacks.
             let explicit = opts.destination.is_some();
@@ -456,7 +468,11 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
         if let Ok(s) = r {
             let id = if s.uploader.is_empty() { dest.as_str() } else { s.uploader.as_str() };
             let name = env.registry.get(id).map(|u| u.name()).unwrap_or_else(|| id.to_string());
-            headless::record_history(&env.history, &env.config.history, &headless::url_entry(u, s, &name), None);
+            let mut entry = headless::url_entry(u, s, &name);
+            if let Some(e) = headless::save_link(&env.config, &env.task, &headless::next_name(&env.config), &env.history, &s.url, &mut entry) {
+                out.info(format!("captare: saving the link failed: {e:#}"));
+            }
+            headless::record_history(&env.history, &env.config.history, &entry, None);
         }
     }
     let short: Vec<&str> = results.iter().filter_map(|r| r.as_ref().ok().map(|s| s.url.as_str())).collect();

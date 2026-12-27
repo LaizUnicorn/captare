@@ -21,6 +21,8 @@ pub struct Config {
     pub recording: RecordingSettings,
     pub scrolling: ScrollingSettings,
     pub output: OutputSettings,
+    /// What recognized text and links are saved as.
+    pub text_files: TextFileSettings,
     /// Default task settings used by every action unless a workflow overrides them.
     pub task: TaskSettings,
     pub workflows: Vec<Workflow>,
@@ -114,6 +116,7 @@ fn store(t: &mut TaskSettings, c: &Config, group: TaskGroup) {
         G::Files => {
             (t.subfolder_template, t.filename_template) = (c.task.subfolder_template.clone(), c.task.filename_template.clone());
             t.screenshots_dir = Some(c.output.screenshots_dir.clone());
+            t.text_files = Some(c.text_files);
             t.if_exists = c.task.if_exists;
         }
         G::Notifications => {
@@ -1335,6 +1338,73 @@ impl OutputSettings {
     }
 }
 
+/// The file type of saved text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TextFileType {
+    #[default]
+    Txt,
+    Rtf,
+    Csv,
+    Md,
+    Docx,
+}
+
+impl TextFileType {
+    pub const ALL: [TextFileType; 5] = [TextFileType::Txt, TextFileType::Rtf, TextFileType::Csv, TextFileType::Md, TextFileType::Docx];
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            TextFileType::Txt => "txt",
+            TextFileType::Rtf => "rtf",
+            TextFileType::Csv => "csv",
+            TextFileType::Md => "md",
+            TextFileType::Docx => "docx",
+        }
+    }
+}
+
+/// The file type of a saved link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkFileType {
+    #[default]
+    Url,
+    Webloc,
+    Desktop,
+    Html,
+}
+
+impl LinkFileType {
+    pub const ALL: [LinkFileType; 4] = [LinkFileType::Url, LinkFileType::Webloc, LinkFileType::Desktop, LinkFileType::Html];
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            LinkFileType::Url => "url",
+            LinkFileType::Webloc => "webloc",
+            LinkFileType::Desktop => "desktop",
+            LinkFileType::Html => "html",
+        }
+    }
+}
+
+/// Text (recognized, from a QR code, uploaded) and links (shortened, from a QR code) saved
+/// as files, in the folder and under the name captures get.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextFileSettings {
+    pub save_text: bool,
+    pub text_type: TextFileType,
+    pub save_links: bool,
+    pub link_type: LinkFileType,
+}
+
+impl Default for TextFileSettings {
+    fn default() -> Self {
+        Self { save_text: true, text_type: TextFileType::Txt, save_links: true, link_type: LinkFileType::Url }
+    }
+}
+
 /// How pictures are printed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1872,6 +1942,7 @@ impl Default for Config {
                 enabled: false,
                 hidden_window: true,
             }],
+            text_files: TextFileSettings::default(),
             history: HistorySettings::default(),
             ocr: OcrSettings::default(),
             upload: UploadSettings::default(),
@@ -2379,6 +2450,9 @@ impl Config {
         if let Some(o) = &task.ocr {
             c.ocr = o.clone();
         }
+        if let Some(f) = task.text_files {
+            c.text_files = f;
+        }
         if let Some(a) = &task.actions {
             c.actions = a.clone();
         }
@@ -2453,6 +2527,7 @@ impl Config {
                 G::Files => {
                     (t.subfolder_template, t.filename_template) = (self.task.subfolder_template.clone(), self.task.filename_template.clone());
                     t.screenshots_dir = None;
+                    t.text_files = None;
                     t.if_exists = self.task.if_exists;
                 }
                 G::Notifications => (t.general, t.notifications) = (None, None),

@@ -1703,6 +1703,44 @@ pub(crate) fn kind_icon(k: EntryKind) -> &'static str {
     }
 }
 
+/// A tab in text that is shown, not edited: the fonts have no picture for one.
+pub(crate) const TAB: &str = "    ";
+
+/// The thumbnail of saved text or of a link: the beginning of what it says. None for other
+/// entries, and where there is no room to read it.
+pub(crate) fn text_thumb(e: &HistoryEntry, height: f32, t: &Theme) -> Option<gpui::AnyElement> {
+    if height < 56.0 {
+        return None;
+    }
+    let (font, line) = if height < 110.0 { (9.0, 12.0) } else { (11.0, 15.0) };
+    let page = div().size_full().overflow_hidden().text_size(px(font)).line_height(px(line)).text_color(t.text_muted);
+    match e.kind {
+        EntryKind::Text => {
+            // No more than fits: long text costs time to lay out at every draw.
+            let start: String = e.text.as_deref()?.trim_start().chars().take(600).collect::<String>().replace('\t', TAB);
+            let lines = ((height - 12.0) / line).max(1.0) as usize;
+            let lines: Vec<&str> = start.lines().take(lines).collect();
+            Some(page.px_2().py(px(6.0)).text_left().children(lines.into_iter().map(|l| div().min_h(px(line)).child(soft_wrap(l)))).into_any_element())
+        }
+        EntryKind::Url => {
+            let url: String = e.best_url()?.chars().take(120).collect();
+            let shown = url.trim_start_matches("https://").trim_start_matches("http://").to_string();
+            Some(
+                page.flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .px_2()
+                    .child(icon("link", t.text_muted, if height < 110.0 { 18.0 } else { 26.0 }))
+                    .child(div().max_w_full().max_h(px(line * 2.0)).overflow_hidden().text_center().child(soft_wrap(&shown)))
+                    .into_any_element(),
+            )
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn kind_label(k: EntryKind) -> &'static str {
     match k {
         EntryKind::Image => tr("Image"),
