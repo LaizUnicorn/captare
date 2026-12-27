@@ -3,6 +3,29 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.47 - 2026-12-26
+
+### Added
+
+- Recognized text, text from QR codes, AI image descriptions and text you upload are saved as
+  files with your captures: **TXT** by default, or RTF, CSV, MD or DOCX. Text sent as a
+  secret (OneTimeSecret, PrivateBin) is not
+- Shortened links and links from QR codes are saved as files that open them: **URL** by
+  default, or WEBLOC (macOS), DESKTOP (Linux) or HTML. Both are under File Naming in the
+  Task Settings, also per workflow
+- **Upload Anonymously** for Imgur, Catbox, vgy.me, img.fish, Pastebin and OneTimeSecret:
+  uploads go out as a guest's while your account stays set up
+
+### Improved
+
+- Home and the History window show the beginning of a text, or the address of a link, as its
+  thumbnail, and the preview shows the text
+
+### Fixed
+
+- Recognizing text or scanning a QR code no longer adds a picture without a file to the
+  History, only the text or link
+
 ## 0.1.46 - 2026-12-26
 
 ### Added

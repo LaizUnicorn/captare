@@ -437,6 +437,17 @@ impl UploadContext<'_> {
         self.secrets.get(&format!("{uploader}.{field}"))
     }
 
+    /// A saved account's `field`, for an upload: none while "Upload Anonymously" is on, so
+    /// the upload goes out as a guest's. Managing older uploads still uses the account.
+    pub(crate) fn account_secret(&self, uploader: &str, field: &str) -> Option<&str> {
+        if self.anonymous() { None } else { self.secret(uploader, field) }
+    }
+
+    /// Whether to upload as a guest although an account is set.
+    pub(crate) fn anonymous(&self) -> bool {
+        self.opt_bool("anonymous", false)
+    }
+
     pub(crate) fn http(&self) -> Result<http::Http> {
         http::Http::new(self.settings)
     }
@@ -462,6 +473,10 @@ impl UploadContext<'_> {
         }
         Ok(())
     }
+}
+
+pub(crate) fn option_bool(options: &toml::Table, key: &str) -> bool {
+    matches!(option_str(options, key).as_str(), "true" | "1" | "yes" | "on")
 }
 
 pub(crate) fn option_str(options: &toml::Table, key: &str) -> String {
@@ -580,6 +595,12 @@ pub struct ShareTarget {
 }
 
 /// Helper for `is_configured`: every listed field is present (secret or option).
+/// The switch of a destination that takes uploads both with and without an account.
+/// `help`: what a guest's upload lacks there.
+pub(crate) fn anonymous_field(help: &'static str) -> SettingField {
+    SettingField::new("anonymous", "Upload Anonymously", FieldKind::Bool).default("false").help(help)
+}
+
 pub(crate) fn has_fields(id: &str, options: &toml::Table, secrets: &Secrets, secret_keys: &[&str], option_keys: &[&str]) -> bool {
     secret_keys.iter().all(|k| secrets.get(&format!("{id}.{k}")).is_some())
         && option_keys.iter().all(|k| !option_str(options, k).trim().is_empty())

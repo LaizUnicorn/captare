@@ -125,6 +125,7 @@ impl Uploader for Pastebin {
             SettingField::new("username", "Username (optional)", Text).help("Log in to paste into your account"),
             SettingField::new("password", "Password", Secret),
             SettingField::new("user_key", "User Key (filled in automatically after login)", Secret),
+            crate::anonymous_field("Pastes as a guest: only the developer key is sent. A guest can't make private pastes or delete them from History."),
             SettingField::new("raw", "Return Raw Link", Bool).default("false"),
             SettingField::new("privacy", "Visibility", Choice(vec!["public".into(), "unlisted".into(), "private".into()])).default("unlisted"),
             SettingField::new("expire", "Expiration", Choice(["N", "10M", "1H", "1D", "1W", "2W", "1M", "6M", "1Y"].map(String::from).to_vec())).default("N"),
@@ -141,6 +142,10 @@ impl Uploader for Pastebin {
             "private" => "2",
             _ => "1",
         };
+        // Not sent as unlisted instead: that is less private than asked for.
+        if privacy == "2" && ctx.anonymous() {
+            bail!("Pastebin: private pastes need an account; choose another visibility or turn off Upload Anonymously");
+        }
         let text = text_of(data)?;
         let expire = ctx.opt_or("expire", "N");
         let format = ctx.opt_or("format", "text");
@@ -159,7 +164,7 @@ impl Uploader for Pastebin {
         let user = ctx.opt("username");
         let pw = ctx.secret("pastebin", "password").unwrap_or_default();
         let who = [user.as_str(), pw];
-        let can_login = !user.trim().is_empty() && !pw.is_empty();
+        let can_login = !ctx.anonymous() && !user.trim().is_empty() && !pw.is_empty();
         let mut login = || -> Result<String> {
             let r = ctx.send(Request::post(format!("{api}/api/api_login.php")).form(&[("api_dev_key", dev), ("api_user_name", &user), ("api_user_password", pw)]))?;
             if r.body.starts_with("Bad API request") || !r.is_success() {
@@ -178,7 +183,7 @@ impl Uploader for Pastebin {
             ctx.send(Request::post(format!("{api}/api/api_post.php")).form(&f))
         };
         // A key from a login that was changed since is not used any more.
-        let cached = ctx.secret("pastebin", "user_key").filter(|k| !(can_login && super::from_other_login(ctx.secret("pastebin", "login"), k, &who)));
+        let cached = ctx.account_secret("pastebin", "user_key").filter(|k| !(can_login && super::from_other_login(ctx.secret("pastebin", "login"), k, &who)));
         let mut signed_in = true;
         let resp = match cached {
             Some(k) => {
@@ -567,6 +572,7 @@ impl Uploader for OneTimeSecret {
         vec![
             SettingField::new("username", "Account Email (optional)", Text),
             SettingField::new("api_key", "API Key (optional)", Secret),
+            crate::anonymous_field("Secrets leave the account out. They can't be destroyed from History then."),
             SettingField::new("ttl", "Lifetime (seconds)", Number).default("604800"),
             SettingField::new("passphrase", "Passphrase (optional)", Secret),
         ]
@@ -581,7 +587,7 @@ impl Uploader for OneTimeSecret {
         }
         let api = ctx.api("https://onetimesecret.com");
         let mut req = Request::post(format!("{api}/api/v1/share")).form(&form);
-        let auth = ots_auth(ctx);
+        let auth = ots_auth(ctx).filter(|_| !ctx.anonymous());
         if let Some(a) = &auth {
             req = req.header("Authorization", a.clone());
         }

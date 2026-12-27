@@ -1005,6 +1005,12 @@
 "Shared with {service}" = "Shared with {service}"
 
 # crates/captare/src/pipeline.rs
+"Saving the text failed" = "Saving the text failed"
+
+# crates/captare/src/pipeline.rs
+"Saving the link failed" = "Saving the link failed"
+
+# crates/captare/src/pipeline.rs
 "Nothing to upload" = "Nothing to upload"
 
 # crates/captare/src/pipeline.rs
@@ -5741,6 +5747,18 @@
 "If the File Exists" = "If the File Exists"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Save Text as a File" = "Save Text as a File"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Text File Type" = "Text File Type"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Save Links as Files" = "Save Links as Files"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Link File Type" = "Link File Type"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Next Counter Number" = "Next Counter Number"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: image effect parameter (Image Effects)
@@ -6216,6 +6234,15 @@
 
 # crates/captare/src/ui/task_settings/pages.rs, captare-core: ImportMetadata (Settings)
 "Ask" = "Ask"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Recognized text, text from QR codes and text you upload is saved with your captures. Text sent as a secret (OneTimeSecret, PrivateBin) is not" = "Recognized text, text from QR codes and text you upload is saved with your captures. Text sent as a secret (OneTimeSecret, PrivateBin) is not"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Shortened links and links from QR codes are saved as files that open them" = "Shortened links and links from QR codes are saved as files that open them"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"URL opens on Windows, WEBLOC on macOS, DESKTOP on Linux, HTML everywhere" = "URL opens on Windows, WEBLOC on macOS, DESKTOP on Linux, HTML everywhere"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Time in Names" = "Time in Names"
@@ -10727,6 +10754,9 @@
 "Account (optional)" = "Account (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
+"Upload Anonymously" = "Upload Anonymously"
+
+# captare-upload: uploader setting (Destination Settings)
 "Album (account uploads)" = "Album (account uploads)"
 
 # captare-upload: uploader setting (Destination Settings)
@@ -11150,10 +11180,16 @@
 "Register an application at https://api.imgur.com/oauth2/addclient (callback URL http://127.0.0.1:41785/callback). The client ID alone allows anonymous uploads." = "Register an application at https://api.imgur.com/oauth2/addclient (callback URL http://127.0.0.1:41785/callback). The client ID alone allows anonymous uploads."
 
 # captare-upload: uploader setting help (Destination Settings)
+"Uploads don't go to your account, though you stay signed in. Needs the client ID; they can still be deleted from History." = "Uploads don't go to your account, though you stay signed in. Needs the client ID; they can still be deleted from History."
+
+# captare-upload: uploader setting help (Destination Settings)
 "The album's address or its ID, such as https://imgur.com/a/AbCdE12. Empty: no album." = "The album's address or its ID, such as https://imgur.com/a/AbCdE12. Empty: no album."
 
 # captare-upload: uploader setting help (Destination Settings)
 "From your catbox.moe account page; uploads are then listed in your account." = "From your catbox.moe account page; uploads are then listed in your account."
+
+# captare-upload: uploader setting help (Destination Settings)
+"Uploads leave the user hash out. They can't be deleted from History then." = "Uploads leave the user hash out. They can't be deleted from History then."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://pomf.example/upload.php" = "e.g. https://pomf.example/upload.php"
@@ -11174,6 +11210,9 @@
 "From https://vgy.me/account/details to upload into your account" = "From https://vgy.me/account/details to upload into your account"
 
 # captare-upload: uploader setting help (Destination Settings)
+"Uploads leave the user key out, so they aren't listed in your account." = "Uploads leave the user key out, so they aren't listed in your account."
+
+# captare-upload: uploader setting help (Destination Settings)
 "e.g. https://img.example.com/api/1/upload" = "e.g. https://img.example.com/api/1/upload"
 
 # captare-upload: uploader setting help (Destination Settings)
@@ -11181,6 +11220,9 @@
 
 # captare-upload: uploader setting help (Destination Settings)
 "From https://s-ul.eu account settings" = "From https://s-ul.eu account settings"
+
+# captare-upload: uploader setting help (Destination Settings)
+"Uploads leave the API key out, so they aren't tied to your account." = "Uploads leave the API key out, so they aren't tied to your account."
 
 # captare-upload: uploader setting help (Destination Settings)
 "Get one at https://www.sendspace.com/dev_apikeys.html (anonymous uploads)" = "Get one at https://www.sendspace.com/dev_apikeys.html (anonymous uploads)"
@@ -11348,6 +11390,9 @@
 "Log in to paste into your account" = "Log in to paste into your account"
 
 # captare-upload: uploader setting help (Destination Settings)
+"Pastes as a guest: only the developer key is sent. A guest can't make private pastes or delete them from History." = "Pastes as a guest: only the developer key is sent. A guest can't make private pastes or delete them from History."
+
+# captare-upload: uploader setting help (Destination Settings)
 "GitHub → Settings → Developer settings → OAuth Apps → New, callback URL http://127.0.0.1:41785/callback. Or skip sign-in and paste a token below." = "GitHub → Settings → Developer settings → OAuth Apps → New, callback URL http://127.0.0.1:41785/callback. Or skip sign-in and paste a token below."
 
 # captare-upload: uploader setting help (Destination Settings)
@@ -11355,6 +11400,9 @@
 
 # captare-upload: uploader setting help (Destination Settings)
 "From https://paste.ee/account/api" = "From https://paste.ee/account/api"
+
+# captare-upload: uploader setting help (Destination Settings)
+"Secrets leave the account out. They can't be destroyed from History then." = "Secrets leave the account out. They can't be destroyed from History then."
 
 # captare-upload: uploader setting help (Destination Settings)
 "e.g. https://hastebin.example - documents are POSTed to /documents." = "e.g. https://hastebin.example - documents are POSTed to /documents."
