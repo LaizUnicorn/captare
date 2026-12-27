@@ -599,6 +599,17 @@ impl Busy {
         (!CHECKING.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(Busy)
     }
 }
+
+/// What `take` gives, once it gives something; `pause` waits between the tries.
+async fn once_free<T>(take: impl Fn() -> Option<T>, pause: impl AsyncFn()) -> T {
+    loop {
+        match take() {
+            Some(t) => return t,
+            None => pause().await,
+        }
+    }
+}
+
 impl Drop for Busy {
     fn drop(&mut self) {
         CHECKING.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -695,7 +706,6 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
         type_to_confirm: None,
     };
     let answer = crate::ui::confirm::ask(spec, cx).await;
-    drop(offering);
     log::info!("update to {}: {}{}", rel.version, if answer.confirmed { "accepted" } else { "not now" }, if answer.checked { ", skip this version" } else { "" });
     if answer.checked {
         update_state(|s| s.skipped = rel.version.clone());
@@ -710,7 +720,10 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
         }
         return;
     }
-    let Some(_busy) = Busy::take() else { return log::warn!("the update to {} is not downloaded: a check is running", rel.version) };
+    // A check that began while the dialog was open ends first; it doesn't offer the same again.
+    let timer = cx.background_executor().clone();
+    let _busy = once_free(Busy::take, async || timer.timer(Duration::from_millis(200)).await).await;
+    drop(offering);
     cx.update(|cx| {
         crate::pipeline::notify_text(trf!("Downloading Captare {version}…", version = rel.version), "", cx);
         cx.refresh_windows();
@@ -931,6 +944,14 @@ fn restart(exe: PathBuf, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_accepted_update_waits_for_a_running_check() {
+        let checks = std::cell::Cell::new(3);
+        let take = || (checks.get() == 0).then_some("busy");
+        let got = smol::block_on(once_free(take, async || checks.set(checks.get() - 1)));
+        assert_eq!((got, checks.get()), ("busy", 0));
+    }
 
     #[test]
     fn check_times() {
