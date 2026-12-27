@@ -36,15 +36,20 @@ fn stamp_of(path: &Path) -> std::io::Result<Stamp> {
     Ok(integrity::stamp(&std::fs::metadata(path)?))
 }
 
+/// Held while a file is looked at and its hash recorded, so of two records the later is right.
+/// Not the database's lock: the UI waits for that one, and a network share can be slow to answer.
+static RECORDING: Mutex<()> = Mutex::new(());
+
 /// Record `hash` for the file at `path`. With `stamp`, the file must still have the size and
 /// date it had when it was read (`false`: it was written again, and `hash` is the older
-/// contents'). Looked at with the database locked, so of two records the later is right.
+/// contents').
 fn record(hist: &Mutex<History>, path: &Path, hash: String, stamp: Option<Stamp>) -> anyhow::Result<bool> {
-    let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+    let _one = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
     let (size, modified) = stamp_of(path)?;
     if stamp.is_some_and(|s| s != (size, modified)) {
         return Ok(false);
     }
+    let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
     h.record_hash(path, &Record { hash, size, modified, verified: now(), corrupt: false })?;
     Ok(true)
 }
@@ -63,10 +68,9 @@ fn record_read(hist: &Mutex<History>, path: &Path, mut hash: impl FnMut() -> std
 }
 
 /// Compare the file at `path` with its record. Whether it matches (`None`: a hash of an unknown
-/// kind), and its size and date when they aren't the recorded ones. `matches` reads it: a file
-/// written during that counts as changed, not as damaged.
-fn compare(rec: &Record, path: &Path, matches: impl FnOnce() -> std::io::Result<Option<bool>>) -> std::io::Result<(Option<bool>, Option<Stamp>)> {
-    let before = stamp_of(path)?;
+/// kind), and its size and date when they aren't the recorded ones. `before`: those it had when
+/// `matches` began to read it. A file written during that counts as changed, not as damaged.
+fn compare(rec: &Record, path: &Path, before: Stamp, matches: impl FnOnce() -> std::io::Result<Option<bool>>) -> std::io::Result<(Option<bool>, Option<Stamp>)> {
     let mut ok = matches()?;
     let after = stamp_of(path)?;
     if before != after && ok == Some(true) {
@@ -141,7 +145,7 @@ pub fn check_one(path: std::path::PathBuf, cx: &mut App) {
             .background_spawn(async move {
                 let rec = hist.lock().ok().and_then(|h| h.hash_record(&p).ok().flatten());
                 let Some(rec) = rec else { return Ok(None) };
-                let (ok, moved) = compare(&rec, &p, || integrity::matches(&rec.hash, &p, &STOP))?;
+                let (ok, moved) = compare(&rec, &p, stamp_of(&p)?, || integrity::matches(&rec.hash, &p, &STOP))?;
                 // A matching file whose date alone moved (copied back, touched) is whole:
                 // its record follows it.
                 let new = match (ok, moved) {
@@ -286,7 +290,7 @@ fn run(hist: &Mutex<History>, settings: &Integrity) -> (bool, Option<Duration>) 
                 // Changed size or date: marked as changed from the metadata alone; reading it
                 // would tell nothing more.
                 Ok(meta) if rec.verdict(&meta) == integrity::Verdict::Changed => rec.corrupt,
-                Ok(meta) => match compare(&rec, &path, || integrity::matches(&rec.hash, &path, &STOP)) {
+                Ok(meta) => match compare(&rec, &path, integrity::stamp(&meta), || integrity::matches(&rec.hash, &path, &STOP)) {
                     // Written while it was read.
                     Ok((Some(_), Some(_))) => rec.corrupt,
                     Ok((Some(ok), None)) => {
@@ -408,7 +412,7 @@ mod tests {
         record_file(&hist, &settings, &p);
         let old = recorded(&hist, &p);
         // Written between the look at its date and the end of the reading.
-        let found = compare(&old, &p, || {
+        let found = compare(&old, &p, stamp_of(&p).unwrap(), || {
             std::fs::write(&p, b"second save").unwrap();
             integrity::matches(&old.hash, &p, &STOP)
         });

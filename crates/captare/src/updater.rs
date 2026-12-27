@@ -586,34 +586,12 @@ pub fn check_now(cx: &mut App) {
     cx.spawn(async move |cx| check(true, cx).await).detach();
 }
 
-static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Held by a check, and by the download and installation of an update.
+static CHECKING: smol::lock::Mutex<()> = smol::lock::Mutex::new(());
 
 /// Whether a check or an update download is running (Settings disables "Check Now").
 pub fn busy() -> bool {
-    CHECKING.load(std::sync::atomic::Ordering::SeqCst)
-}
-
-struct Busy;
-impl Busy {
-    fn take() -> Option<Busy> {
-        (!CHECKING.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(Busy)
-    }
-}
-
-/// What `take` gives, once it gives something; `pause` waits between the tries.
-async fn once_free<T>(take: impl Fn() -> Option<T>, pause: impl AsyncFn()) -> T {
-    loop {
-        match take() {
-            Some(t) => return t,
-            None => pause().await,
-        }
-    }
-}
-
-impl Drop for Busy {
-    fn drop(&mut self) {
-        CHECKING.store(false, std::sync::atomic::Ordering::SeqCst);
-    }
+    CHECKING.try_lock().is_none()
 }
 
 static OFFERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -632,7 +610,7 @@ impl Drop for Offering {
 }
 
 async fn check(manual: bool, cx: &mut AsyncApp) {
-    let Some(_busy) = Busy::take() else { return log::debug!("update check left out: one is running already") };
+    let Some(_busy) = CHECKING.try_lock() else { return log::debug!("update check left out: one is running already") };
     log::info!("{} update check (running {})", if manual { "manual" } else { "automatic" }, current());
     cx.update(|cx| cx.refresh_windows());
     let settings = cx.update(|cx| AppState::config(cx).upload.clone());
@@ -721,8 +699,7 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
         return;
     }
     // A check that began while the dialog was open ends first; it doesn't offer the same again.
-    let timer = cx.background_executor().clone();
-    let _busy = once_free(Busy::take, async || timer.timer(Duration::from_millis(200)).await).await;
+    let _busy = CHECKING.lock().await;
     drop(offering);
     cx.update(|cx| {
         crate::pipeline::notify_text(trf!("Downloading Captare {version}…", version = rel.version), "", cx);
@@ -944,14 +921,6 @@ fn restart(exe: PathBuf, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_accepted_update_waits_for_a_running_check() {
-        let checks = std::cell::Cell::new(3);
-        let take = || (checks.get() == 0).then_some("busy");
-        let got = smol::block_on(once_free(take, async || checks.set(checks.get() - 1)));
-        assert_eq!((got, checks.get()), ("busy", 0));
-    }
 
     #[test]
     fn check_times() {

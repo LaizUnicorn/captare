@@ -397,7 +397,7 @@ media helper's own process. A bug there is not ruled out.
 
 | Wrong state | How it is reached | Evidence | Status |
 | --- | --- | --- | --- |
-| "Download and Install" does nothing | A scheduled check ran at that moment: only the log said so | `updater.rs:713` | Fixed: it waits for the check. Test: `an_accepted_update_waits_for_a_running_check`* |
+| "Download and Install" does nothing | A scheduled check ran at that moment: only the log said so | `updater.rs:713` | Fixed: `CHECKING` is a lock now, and the download waits for it. No test of its own |
 
 ### Known and Left as They Are
 

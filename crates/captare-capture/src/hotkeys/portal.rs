@@ -9,6 +9,10 @@ use futures::StreamExt;
 
 use super::{parse_bindings, Binding, Callback};
 
+/// How long the portal may take: it can show a dialog. One nobody answers must not hold up the
+/// changes after it for ever.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
 enum Cmd {
     Rebind(Vec<Binding>, std_mpsc::Sender<Result<()>>),
     Configure(std_mpsc::Sender<Result<()>>),
@@ -26,7 +30,7 @@ impl PortalHotkeys {
             smol::block_on(run(bindings, cb, rx, ready_tx));
         })?;
         ready_rx
-            .recv_timeout(std::time::Duration::from_secs(120))
+            .recv_timeout(PATIENCE)
             .map_err(|_| anyhow!("GlobalShortcuts portal did not respond"))??;
         Ok(PortalHotkeys { tx })
     }
@@ -34,8 +38,7 @@ impl PortalHotkeys {
     pub fn rebind(&self, bindings: Vec<Binding>) -> Result<()> {
         let (tx, rx) = std_mpsc::channel();
         self.tx.send_blocking(Cmd::Rebind(bindings, tx)).map_err(|_| anyhow!("hotkey thread gone"))?;
-        // As long as `start` waits: a dialog nobody answers must not hold up later changes.
-        rx.recv_timeout(std::time::Duration::from_secs(120)).map_err(|_| anyhow!("GlobalShortcuts portal did not respond"))?
+        rx.recv_timeout(PATIENCE).map_err(|_| anyhow!("GlobalShortcuts portal did not respond"))?
     }
 
     /// The portal went away (its signals ended): nothing is registered any more.

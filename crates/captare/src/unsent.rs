@@ -381,7 +381,7 @@ async fn run_due(cx: &mut AsyncApp) {
         put_off(&due);
     } else {
         for (i, id) in due.iter().enumerate() {
-            if stopped(send(id, How::Alone, cx).await, &due[i..]) {
+            if put_off_if_stopped(send(id, How::Alone, cx).await, &due[i..]) {
                 break;
             }
         }
@@ -390,13 +390,14 @@ async fn run_due(cx: &mut AsyncApp) {
     cx.update(plan);
 }
 
-/// Whether a try ended with "Stop All Uploads": it and those after it (`ids`) are put off, or
-/// one that is due would start again a second later.
-fn stopped(sent: Sent, ids: &[String]) -> bool {
-    if sent == Sent::Stopped {
+/// After a try that ended with "Stop All Uploads", put it and those after it (`ids`) off, or one
+/// that is due would start again a second later. Returns whether it ended that way.
+fn put_off_if_stopped(sent: Sent, ids: &[String]) -> bool {
+    let stopped = sent == Sent::Stopped;
+    if stopped {
         put_off(ids);
     }
-    sent == Sent::Stopped
+    stopped
 }
 
 /// Uploads were stopped or are turned off: not now, then.
@@ -558,7 +559,7 @@ pub fn try_again(id: String, cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         let sent = send(&id, How::Asked, cx).await;
-        stopped(sent, &[id]);
+        put_off_if_stopped(sent, &[id]);
         cx.update(plan);
     })
     .detach();
@@ -584,7 +585,7 @@ pub fn send_all(cx: &mut App) {
     let ids: Vec<String> = list().iter().map(|u| u.id.clone()).collect();
     cx.spawn(async move |cx| {
         for (i, id) in ids.iter().enumerate() {
-            if stopped(send(id, How::All, cx).await, &ids[i..]) {
+            if put_off_if_stopped(send(id, How::All, cx).await, &ids[i..]) {
                 break;
             }
         }
@@ -666,8 +667,8 @@ mod tests {
         list().push(unsent(&id, now() - 600, Source::Copy));
         assert!(due());
         // It failed on its own: `send` has set the next try already.
-        assert!(!stopped(Sent::No, std::slice::from_ref(&id)) && due());
-        assert!(stopped(Sent::Stopped, std::slice::from_ref(&id)));
+        assert!(!put_off_if_stopped(Sent::No, std::slice::from_ref(&id)) && due());
+        assert!(put_off_if_stopped(Sent::Stopped, std::slice::from_ref(&id)));
         assert!(!due(), "Stop All Uploads would start it again at once");
         list().retain(|u| u.id != id);
         erase(&dir(), &id);
