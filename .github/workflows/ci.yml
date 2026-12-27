@@ -29,7 +29,7 @@ env:
   TEST_GIF: R0lGODlhQAAwAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAQAAwAAAIWgABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtGnRgAAh+QQBCgABACwAAAAAQAAwAIEAAP8AAAAAAAAAAAAIWgABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtGnRgAA7
 
 # captare-media, Captare's media helper, links video and sound codecs built from the git
-# submodules in third_party/codecs: every build checks them out (submodules: recursive)
+# submodules in third_party/codecs: every build fetches them (scripts/fetch-codecs.sh)
 # and needs a C/C++ compiler, CMake and NASM.
 
 # Caches: the test jobs and the Windows package reuse the compiled dependencies and codecs of
@@ -50,8 +50,11 @@ jobs:
       # GStreamer: what captare-media plays, decodes and records with on Linux.
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev tesseract-ocr tesseract-ocr-eng libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      # With retries, which the checkout's own `submodules` option doesn't have.
+      - &codec-sources
+        name: Codec sources
+        shell: bash
+        run: scripts/fetch-codecs.sh
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
@@ -138,8 +141,7 @@ jobs:
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel rustup sudo clang cmake nasm git libxkbcommon libxkbcommon-x11 libxcb wayland vulkan-icd-loader fontconfig freetype2 xdg-desktop-portal
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - run: rustup default stable
       # captare and captare-media.
       - run: scripts/build-release.sh --locked
@@ -161,8 +163,7 @@ jobs:
     steps:
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # captare and captare-media.
       - run: scripts/build-release.sh --locked
@@ -179,8 +180,7 @@ jobs:
     steps:
       - run: dnf install -y gcc gcc-c++ clang cmake nasm git rpm-build tar desktop-file-utils pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - name: Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -216,8 +216,7 @@ jobs:
     steps:
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev librsvg2-bin
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # captare and captare-media.
       - run: scripts/build-release.sh --locked
@@ -253,8 +252,7 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.freedesktop.Sdk.Extension.rust-stable//26.08
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - run: scripts/build-flatpak.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -266,8 +264,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # The codecs' assembly. CMake and the C/C++ compiler (MSVC) are part of the runner's
       # image; NASM is a fixed release, checked by its SHA-256.
@@ -346,8 +343,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - *nasm
       # Compiled dependencies and codecs of earlier runs on main; see "Caches" at the top.

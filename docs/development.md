@@ -30,6 +30,9 @@ itself. In a clone made without `--recurse-submodules`, fetch them with:
 git submodule update --init --recursive
 ```
 
+`scripts/fetch-codecs.sh` does the same and tries again when one of their servers fails for
+a moment; CI uses it.
+
 ## 2. Install the Tools
 
 Every platform needs **Rust 1.95 or newer**, installed with [rustup](https://rustup.rs).
