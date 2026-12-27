@@ -498,10 +498,27 @@ impl History {
         Ok(self.conn.query_row("SELECT MIN(verified) FROM file_hashes", [], |r| r.get(0))?)
     }
 
-    /// A full check of the file at `path` ended: its contents matched (`corrupt` false) or not.
-    pub fn set_hash_checked(&self, path: &Path, corrupt: bool, now: i64) -> Result<()> {
-        self.conn.execute("UPDATE file_hashes SET verified=?2, corrupt=?3 WHERE path=?1", params![path.to_string_lossy().into_owned(), now, corrupt])?;
-        Ok(())
+    /// A check of the file at `path` against the record `old` ended with `new`. Kept only while
+    /// `old` is still the record: a file written again or accepted during the check has a newer
+    /// one, which the check says nothing about. Returns whether it was kept.
+    pub fn update_hash(&self, path: &Path, old: &crate::integrity::Record, new: &crate::integrity::Record) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE file_hashes SET hash=?2, size=?3, modified=?4, verified=?5, corrupt=?6 WHERE path=?1 AND hash=?7 AND size=?8 AND modified=?9 AND verified=?10 AND corrupt=?11",
+            params![
+                path.to_string_lossy().into_owned(),
+                new.hash,
+                new.size as i64,
+                new.modified,
+                new.verified,
+                new.corrupt,
+                old.hash,
+                old.size as i64,
+                old.modified,
+                old.verified,
+                old.corrupt
+            ],
+        )?;
+        Ok(n > 0)
     }
 
     /// Forget the hash of the file at `path` (deleted by Captare, or accepted as it is now).
@@ -996,7 +1013,10 @@ mod tests {
         assert_eq!(h.hash_record(Path::new("/shots/bug2.png")).unwrap(), Some(rec.clone()));
         assert_eq!(h.hash_record(Path::new("/shots/bug.png")).unwrap(), None);
         assert_eq!(h.hashes_due(1, 10).unwrap().len(), 1);
-        h.set_hash_checked(Path::new("/shots/bug2.png"), true, 50).unwrap();
+        let checked = crate::integrity::Record { verified: 50, corrupt: true, ..rec.clone() };
+        assert!(h.update_hash(Path::new("/shots/bug2.png"), &rec, &checked).unwrap());
+        // It isn't the record any more: what a check of it found is not kept.
+        assert!(!h.update_hash(Path::new("/shots/bug2.png"), &rec, &rec).unwrap());
         assert!(h.hashes_due(50, 10).unwrap().is_empty());
         assert!(h.hash_record(Path::new("/shots/bug2.png")).unwrap().unwrap().corrupt);
         // Listed by an entry: kept; an unlisted one is forgotten.
