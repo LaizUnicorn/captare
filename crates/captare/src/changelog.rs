@@ -189,9 +189,11 @@ mod tests {
             include_str!("../../../.github/workflows/ci.yml"),
             include_str!("../../../.github/workflows/release.yml"),
             include_str!("../../../.github/workflows/fuzz.yml"),
+            include_str!("../../../.github/actions/rust-cache/action.yml"),
+            include_str!("../../../.github/actions/test-samples/action.yml"),
         ]
         .join("\n");
-        // A workflow of this repository ("./…") comes from the same commit.
+        // A workflow or action of this repository ("./…") comes from the same commit.
         let uses: Vec<&str> = ci.lines().filter_map(|l| l.trim().trim_start_matches("- ").strip_prefix("uses: ")).filter(|u| !u.starts_with("./")).collect();
         assert!(uses.len() > 10);
         for u in uses {
