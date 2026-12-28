@@ -73,6 +73,8 @@ jobs:
   linux-tests:
     name: Linux (${{ matrix.name }})
     runs-on: ubuntu-24.04
+    # Without a cache they take up to 40 minutes. A test that hangs would hold the machine for 6 hours.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -204,7 +206,7 @@ jobs:
       - run: scripts/build-release.sh --locked
       - name: cargo-deb
         run: |
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cargo-deb.deb" https://github.com/kornelski/cargo-deb/releases/download/v3.8.0/cargo-deb_3.8.0-1_amd64.deb
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/cargo-deb.deb" https://github.com/kornelski/cargo-deb/releases/download/v3.8.0/cargo-deb_3.8.0-1_amd64.deb
           echo "c6bd0a4affaa232814cc615b2597457f1d44fdfe1c8ebd643f3a491a1f244040  $RUNNER_TEMP/cargo-deb.deb" | sha256sum -c -
           sudo dpkg -i "$RUNNER_TEMP/cargo-deb.deb"
       - run: scripts/gen-shell-files.sh && cargo deb -p captare --no-build
@@ -415,6 +417,7 @@ jobs:
   windows-tests:
     name: Windows (${{ matrix.name }})
     runs-on: windows-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
