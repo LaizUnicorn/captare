@@ -332,16 +332,18 @@ distribution won't run on older ones.
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push and pull
 request:
 
-1. Tests and clippy on Linux; tests on Windows.
-2. Every package is built.
+1. Tests and clippy on Linux; tests on Windows. Each has several jobs side by side, and
+   `Tests (Linux)` and `Tests (Windows)` have the result of them all.
+2. Every package is built. A pull request that touches neither the packaging nor the
+   dependencies gets only the Debian and the Windows packages.
 3. Every package is installed on a clean system (Ubuntu, Debian, Fedora, Arch, plus
    Flatpak, AppImage and both Windows installers) and started. The `.msi` is also
    uninstalled again, to check it leaves nothing behind.
 
-The tests and the Windows package reuse the dependencies and codecs compiled by the last run
-on `main`, so only what changed is compiled again. The packages of a release are always
-compiled from scratch. Outside a release the Windows package is also optimised less: it
-compiles much faster, but is a bit larger and slower than the released one.
+The tests, the Debian and the Windows package reuse the dependencies and codecs compiled by
+the last run on `main`, so only what changed is compiled again. The packages of a release are
+always compiled from scratch. Outside a release the packages are also optimised less: they
+compile much faster, but are a bit larger and slower than the released ones.
 
 A run started by hand (`gh workflow run ci.yml --ref main`) is a release build: it makes every
 package exactly as a release ships it.
