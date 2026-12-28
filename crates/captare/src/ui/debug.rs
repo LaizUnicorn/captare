@@ -310,7 +310,7 @@ impl Render for LogWindow {
             .child(div().flex_1())
             .child(
                 div()
-                    .id("debug-log-folder")
+                    .id("debug-log-folder-link")
                     .min_w_0()
                     .truncate()
                     .cursor_pointer()
@@ -393,13 +393,19 @@ fn save_text(title: &'static str, name: String, make: impl FnOnce() -> String + 
 pub fn tell_about_crash(report: PathBuf, cx: &mut App) {
     let text = std::fs::read_to_string(&report).unwrap_or_default();
     // What happened: the lines right after the mark.
-    let details: Vec<String> = text.lines().skip_while(|l| !l.starts_with(logs::CRASH_MARK)).take(2).map(str::to_string).collect();
+    let crashed = text.lines().any(|l| l.starts_with(logs::CRASH_MARK));
+    let mark = if crashed { logs::CRASH_MARK } else { logs::STALL_MARK };
+    let details: Vec<String> = text.lines().skip_while(|l| !l.starts_with(mark)).take(if crashed { 2 } else { 1 }).map(str::to_string).collect();
     cx.spawn(async move |cx| {
         let spec = crate::ui::confirm::Confirm {
             title: tr("Crash Report").into(),
             heading: tr("Captare Closed Unexpectedly").into(),
             warning: Vec::new(),
-            message: tr("The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report.").into(),
+            message: if crashed {
+                tr("The last time it ran, Captare crashed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report.").into()
+            } else {
+                tr("The last time it ran, Captare stopped reacting until it was closed. A report with the details is on this computer; nothing was sent. If it keeps happening, please report it on GitHub and attach the report.").into()
+            },
             details,
             changes: Vec::new(),
             confirm: tr("Show Report").into(),
@@ -495,9 +501,22 @@ pub fn test_upload(test: Test, cx: &mut App) {
 
 struct DisplayWindow {
     layout: Option<captare_core::geometry::Layout>,
+    selected: Option<usize>,
     text: String,
+    updated_at: String,
     copied: bool,
     focus: FocusHandle,
+}
+
+fn layout_matches(layout: &captare_core::geometry::Layout, displays: &[(i32, i32, i32, i32)]) -> bool {
+    if layout.monitors.len() != displays.len() {
+        return false;
+    }
+    let mut a: Vec<(i32, i32, i32, i32)> = layout.monitors.iter().map(|m| (m.logical.x, m.logical.y, m.logical.w, m.logical.h)).collect();
+    let mut b = displays.to_vec();
+    a.sort();
+    b.sort();
+    a == b
 }
 
 struct DisplayHandle(WindowHandle<DisplayWindow>);
@@ -518,7 +537,7 @@ pub fn open_displays(cx: &mut App) {
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
-            let mut w = DisplayWindow { layout: None, text: String::new(), copied: false, focus };
+            let mut w = DisplayWindow { layout: None, selected: None, text: String::new(), updated_at: String::new(), copied: false, focus };
             w.refresh(cx);
             w
         })
@@ -535,6 +554,14 @@ impl DisplayWindow {
         let st = AppState::get(cx);
         let (cap, backend) = (st.capturer.clone(), st.config.capture.backend);
         let displays = crate::diagnostics::displays(cx);
+        let display_rects: Vec<(i32, i32, i32, i32)> = cx
+            .displays()
+            .iter()
+            .map(|d| {
+                let b = d.bounds();
+                (f32::from(b.origin.x).round() as i32, f32::from(b.origin.y).round() as i32, f32::from(b.size.width).round() as i32, f32::from(b.size.height).round() as i32)
+            })
+            .collect();
         cx.spawn(async move |this, cx| {
             // The capture backend answers; it may be busy with a capture.
             let found = cx
@@ -546,16 +573,30 @@ impl DisplayWindow {
             let (layout, body) = match found {
                 (Ok((name, l)), facts) => {
                     let m = crate::diagnostics::monitors(&l);
-                    (Some(l), format!("Capture backend: {name}\n{facts}\n{m}\n"))
+                    let verdict = if layout_matches(&l, &display_rects) {
+                        "Check: capture backend and window system agree."
+                    } else {
+                        "Check: MISMATCH — capture backend and window system disagree on monitor layout."
+                    };
+                    (Some(l), format!("Capture backend: {name}\n{facts}\n{m}\n{verdict}\n"))
                 }
                 (Err(e), facts) => {
                     log::error!("display diagnostics: {e:#}");
                     (None, format!("The monitors can't be read: {e:#}\n{facts}"))
                 }
             };
+            let stamp = chrono::Local::now().format("%H:%M:%S").to_string();
             let _ = this.update(cx, |w, cx| {
                 w.layout = layout;
-                w.text = format!("Captare {}\nSystem: {}\n{body}\nAs the window system sees them:\n{displays}", crate::updater::current(), crate::diagnostics::system());
+                if w.selected.is_some_and(|i| w.layout.as_ref().is_none_or(|l| i >= l.monitors.len())) {
+                    w.selected = None;
+                }
+                w.updated_at = stamp.clone();
+                w.text = format!(
+                    "Captare {}\nSystem: {}\nUpdated: {stamp}\n{body}\nAs the window system sees them:\n{displays}",
+                    crate::updater::current(),
+                    crate::diagnostics::system()
+                );
                 log::debug!("display diagnostics:\n{}", w.text);
                 cx.notify();
             });
@@ -563,8 +604,8 @@ impl DisplayWindow {
         .detach();
     }
 
-    /// The monitors drawn to scale.
-    fn picture(&self, t: &Theme) -> Option<gpui::Div> {
+    /// The monitors drawn to scale. Clicking a monitor selects it to focus its details below.
+    fn picture(&self, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
         const W: f32 = 640.0;
         const H: f32 = 190.0;
         let l = self.layout.as_ref()?;
@@ -573,9 +614,12 @@ impl DisplayWindow {
             return None;
         }
         let k = (W / b.w as f32).min(H / b.h as f32);
+        let hover = t.surface_hover;
         let mut area = div().relative().flex_none().w(px(b.w as f32 * k)).h(px(b.h as f32 * k));
         for (i, m) in l.monitors.iter().enumerate() {
             let r = m.logical;
+            let sel = self.selected == Some(i);
+            let highlight = sel || (self.selected.is_none() && m.primary);
             area = area.child(
                 div()
                     .absolute()
@@ -586,6 +630,7 @@ impl DisplayWindow {
                     .p(px(2.0))
                     .child(
                         div()
+                            .id(ElementId::Name(format!("display-mon-{i}").into()))
                             .size_full()
                             .overflow_hidden()
                             .flex()
@@ -594,9 +639,19 @@ impl DisplayWindow {
                             .justify_center()
                             .rounded(px(t.radius))
                             .border_2()
-                            .border_color(if m.primary { t.accent } else { t.border })
-                            .bg(t.surface)
+                            .border_color(if highlight { t.accent } else { t.border })
+                            .bg(if sel { t.selection_bg() } else { t.surface })
+                            .cursor_pointer()
+                            .when(!sel, |d| d.hover(move |s| s.bg(hover)))
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.selected = if w.selected == Some(i) { None } else { Some(i) };
+                                cx.notify();
+                            }))
                             .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child((i + 1).to_string()))
+                            .child(div().text_xs().text_color(t.text).child(m.name.trim_start_matches(r"\\.\").to_string()))
+                            .when(!m.description.is_empty() && m.description != m.name.trim_start_matches(r"\\.\"), |d| {
+                                d.child(div().text_xs().text_color(t.text_muted).truncate().child(m.description.clone()))
+                            })
                             .child(div().text_xs().text_color(t.text_muted).child(format!("{}×{}", m.physical_width, m.physical_height)))
                             .child(div().text_xs().text_color(t.text_muted).child(format!("{:.0} %", m.scale * 100.0))),
                     ),
@@ -604,13 +659,43 @@ impl DisplayWindow {
         }
         Some(div().flex().flex_none().justify_center().p_4().child(area))
     }
+
+    fn shown_text(&self) -> String {
+        let Some(i) = self.selected else { return self.text.clone() };
+        let Some(m) = self.layout.as_ref().and_then(|l| l.monitors.get(i)) else { return self.text.clone() };
+        let name = m.name.trim_start_matches(r"\\.\");
+        let desc = if !m.description.is_empty() && m.description != name { format!(" ({})", m.description) } else { String::new() };
+        let role = if m.primary { "primary" } else { "secondary" };
+        let mut out = format!(
+            "Monitor {}{desc} [{name}, {role}]\nPhysical: {}×{}\nLogical: {}×{} at ({}, {})\nScale: {:.0} %\nUpdated: {}\n",
+            i + 1,
+            m.physical_width,
+            m.physical_height,
+            m.logical.w,
+            m.logical.h,
+            m.logical.x,
+            m.logical.y,
+            m.scale * 100.0,
+            self.updated_at,
+        );
+        let matching: Vec<&str> = self.text.lines().filter(|l| l.contains(name) || (!m.description.is_empty() && l.contains(&m.description))).collect();
+        if !matching.is_empty() {
+            out.push('\n');
+            for l in matching {
+                out.push_str(l);
+                out.push('\n');
+            }
+        }
+        out
+    }
 }
 
 impl Render for DisplayWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
-        let lines = self.text.lines().map(|l| div().min_h(px(16.0)).child(soft_wrap(l))).collect::<Vec<_>>();
-        let body = div().id("display-text").flex_1().min_h_0().mx_4().mb_4().p_3().rounded(px(t.radius)).bg(t.surface).border_1().border_color(t.border).text_xs().font_family("monospace").children(lines);
+        let shown = self.shown_text();
+        let lines = shown.lines().map(|l| div().min_h(px(16.0)).child(soft_wrap(l))).collect::<Vec<_>>();
+        let body = div().id("display-text").flex_1().min_h_0().mx_4().mb_4().p_3().rounded(px(t.radius)).bg(t.surface).border_1().border_color(t.border).text_xs().font_family(crate::theme::mono_font()).children(lines);
         let root = window_root(&t)
             .track_focus(&self.focus)
             .on_key_down(|ev: &KeyDownEvent, window, _| {
@@ -618,7 +703,7 @@ impl Render for DisplayWindow {
                     window.remove_window();
                 }
             })
-            .children(self.picture(&t).or_else(|| Some(div().h(px(16.0)))))
+            .children(self.picture(&t, cx).or_else(|| Some(div().h(px(16.0)))))
             .child(scrolls("display-text", body))
             .child(
                 div()
@@ -629,7 +714,15 @@ impl Render for DisplayWindow {
                     .p_3()
                     .border_t_1()
                     .border_color(t.border)
-                    .child(div().flex_1().text_xs().text_color(t.accent).children(self.copied.then(|| tr("Copied"))))
+                    .child(div().flex_1().text_xs().text_color(if self.copied { t.accent } else { t.text_muted }).children(
+                        if self.copied {
+                            Some(tr("Copied").to_string())
+                        } else if !self.updated_at.is_empty() {
+                            Some(trf!("Updated {time}", time = self.updated_at.clone()))
+                        } else {
+                            None
+                        }
+                    ))
                     .child(button("display-refresh", tr("Refresh"), ButtonKind::Normal, &t).on_click(cx.listener(|w, _, _, cx| w.refresh(cx))))
                     .child(button("display-save", tr("Save…"), ButtonKind::Normal, &t).on_click(cx.listener(|w, _, _, cx| {
                         let text = logs::hide(&w.text);
@@ -649,6 +742,25 @@ impl Render for DisplayWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_layout_matches_regardless_of_order() {
+        use captare_core::geometry::{Layout, Monitor, Rect};
+        let mon = |x, y, w, h| Monitor {
+            name: String::new(),
+            description: String::new(),
+            logical: Rect::new(x, y, w, h),
+            physical_width: w as u32,
+            physical_height: h as u32,
+            scale: 1.0,
+            refresh_mhz: 0,
+            primary: false,
+        };
+        let layout = Layout { monitors: vec![mon(0, 0, 1536, 864), mon(-1536, 0, 1536, 864)] };
+        assert!(layout_matches(&layout, &[(-1536, 0, 1536, 864), (0, 0, 1536, 864)]));
+        assert!(!layout_matches(&layout, &[(0, 0, 1920, 1080), (-1920, 0, 1920, 1080)]));
+        assert!(!layout_matches(&layout, &[(0, 0, 1536, 864)]));
+    }
 
     #[test]
     fn the_log_filters_by_level_and_words() {

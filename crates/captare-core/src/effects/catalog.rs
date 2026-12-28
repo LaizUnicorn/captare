@@ -7,7 +7,7 @@ impl ImageEffect {
     pub fn catalog() -> Vec<ImageEffect> {
         use ImageEffect::*;
         let g = Gradient::default;
-        vec![
+        let mut all = vec![
             // Manipulations
             Resize { width: 1280, height: 720, keep_aspect: true, mode: ResizeMode::ResizeAll },
             Scale { percent: 50.0 },
@@ -167,11 +167,25 @@ impl ImageEffect {
             MedianFilter { radius: 2 },
             UnsharpMask { radius: 2.0, amount: 1.0, threshold: 0 },
             // Framing
-            WindowFrame { style: FrameStyle::Mac, dark: false },
+            WindowFrame { style: FrameStyle::Mac, dark: false, title: String::new(), corner_radius: 0, shadow_size: 0, padding: 0 },
+            DrawLine { x1: 0, y1: 0, x2: 120, y2: 120, width: 3, color: Rgba::RED, dash_style: DashStyle::Solid },
+            DrawShape {
+                shape: DrawShapeKind::Rectangle,
+                x: 16,
+                y: 16,
+                width: 120,
+                height: 80,
+                stroke_width: 3,
+                stroke_color: Rgba::RED,
+                fill_color: Rgba::TRANSPARENT,
+                corner_radius: 0,
+            },
             InnerShadow { size: 24, color: Rgba([0, 0, 0, 140]) },
             EdgeFeather { size: 24 },
             GradientOverlay { from: Rgba([0x63, 0x66, 0xf1, 70]), to: Rgba([0xec, 0x48, 0x99, 70]), angle: 135.0 },
-        ]
+        ];
+        all.extend(MoreEffect::all().iter().map(MoreEffect::usual));
+        all
     }
 
     /// The catalog grouped by category, in ShareX's order.

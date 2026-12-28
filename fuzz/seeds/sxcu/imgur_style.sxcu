@@ -1,0 +1,15 @@
+{
+  "Version": "16.1.0",
+  "Name": "Imgur style",
+  "DestinationType": "ImageUploader, FileUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "https://example.com/3/image",
+  "Headers": { "Authorization": "Client-ID abc123", "X-Name": "{filename}" },
+  "Body": "MultipartFormData",
+  "Arguments": { "type": "file", "title": "{filename}", "album": "" },
+  "FileFormName": "image",
+  "URL": "{json:data.link}",
+  "ThumbnailURL": "{regex:{outputurl}|^(.+)\\\\.png$|1}m.png",
+  "DeletionURL": "https://imgur.example/delete/{json:data.deletehash}",
+  "ErrorMessage": "{json:data.error}"
+}

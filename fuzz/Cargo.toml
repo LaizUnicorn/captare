@@ -1,0 +1,162 @@
+# Fuzz tests for the code that reads files and replies from outside. See README.md here.
+[package]
+name = "captare-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+captare-codecs = { path = "../crates/captare-codecs", features = ["fuzzing"] }
+captare-media = { path = "../crates/captare-media", features = ["worker", "fuzzing"] }
+captare-upload = { path = "../crates/captare-upload", features = ["fuzzing"] }
+
+# Its own workspace: cargo-fuzz needs a nightly compiler, the rest of Captare must not.
+[workspace]
+
+[profile.release]
+debug = "line-tables-only"
+
+[[bin]]
+name = "hevc"
+path = "fuzz_targets/hevc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "av1"
+path = "fuzz_targets/av1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vpx"
+path = "fuzz_targets/vpx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "demux"
+path = "fuzz_targets/demux.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "streams"
+path = "fuzz_targets/streams.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pictures"
+path = "fuzz_targets/pictures.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sound"
+path = "fuzz_targets/sound.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mpeg12"
+path = "fuzz_targets/mpeg12.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mpeg4"
+path = "fuzz_targets/mpeg4.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "aac"
+path = "fuzz_targets/aac.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ac3"
+path = "fuzz_targets/ac3.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flac"
+path = "fuzz_targets/flac.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vorbis"
+path = "fuzz_targets/vorbis.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jpeg2000"
+path = "fuzz_targets/jpeg2000.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "heif"
+path = "fuzz_targets/heif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sxcu"
+path = "fuzz_targets/sxcu.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "syntax"
+path = "fuzz_targets/syntax.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_path"
+path = "fuzz_targets/json_path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xml_path"
+path = "fuzz_targets/xml_path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xml_listing"
+path = "fuzz_targets/xml_listing.rs"
+test = false
+doc = false
+bench = false

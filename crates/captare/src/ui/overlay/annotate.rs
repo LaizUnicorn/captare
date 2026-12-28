@@ -22,6 +22,40 @@ pub(super) fn text_pad(balloon: bool, font: f32) -> f32 {
     if balloon { (font * captare_image::annotate::BALLOON_PAD + 1.0).max(16.0) } else { 4.0 }
 }
 
+/// A shape for the log: what it is, where and how big, never the text in it.
+fn described(s: &Shape) -> String {
+    let b = s.bounds();
+    let turned = if s.rot() != 0.0 { format!(", turned {:.0}°", s.rot()) } else { String::new() };
+    format!("{} at {},{}, {}×{}{turned}", s.kind.name(), b.x, b.y, b.w, b.h)
+}
+
+/// Distance of a selected shape's rotation handle from its edge (as in the editor).
+const ROTATE_GAP: f32 = 26.0;
+
+/// Where the rotation handle of `s` is, for shapes that turn: above the shape, or (`true`)
+/// under it when there is no screen above, where it could not be reached.
+pub(super) fn rotation_handle(s: &Shape, gap: f32, on_screen: impl Fn(IPoint) -> bool) -> Option<(IPoint, bool)> {
+    let above = s.rotate_handle(gap)?;
+    let under = opposite(s, above);
+    Some(if !on_screen(above) && on_screen(under) { (under, true) } else { (above, false) })
+}
+
+/// `p` on the other side of the point `s` turns around.
+fn opposite(s: &Shape, p: IPoint) -> IPoint {
+    let c = s.rotation_center();
+    IPoint::new(2.0 * c.x - p.x, 2.0 * c.y - p.y)
+}
+
+/// The fonts (and the emoji list) are looked up while the user aims, not when they are
+/// needed: with a cold disk that takes seconds.
+fn warm_for(t: ATool, cx: &mut Context<Session>) {
+    match t {
+        ATool::Emoji => crate::ui::emoji::warm(cx),
+        ATool::Text | ATool::Balloon | ATool::Step => cx.background_spawn(async { captare_image::text::warm() }).detach(),
+        _ => {}
+    }
+}
+
 impl Session {
     /// An annotation tool other than the region tool is active.
     pub(super) fn annotating(&self) -> bool {
@@ -32,6 +66,8 @@ impl Session {
         self.finish_text(cx);
         let before = self.tool;
         self.tool = t;
+        did!("overlay: tool {t:?}");
+        warm_for(t, cx);
         self.emoji_at = None;
         self.hovered_window = None;
         // The shape just drawn stays selected while its tool (or Select) is active. Another
@@ -87,6 +123,7 @@ impl Session {
         self.finish_text(cx);
         if let Some(prev) = self.history.pop() {
             self.future.push(std::mem::replace(&mut self.shapes, prev));
+            did!("overlay: undo, {} shape(s) now", self.shapes.len());
             self.selected_shape = None;
             self.schedule_render(cx);
         }
@@ -99,6 +136,7 @@ impl Session {
         self.finish_text(cx);
         if let Some(next) = self.future.pop() {
             self.history.push(std::mem::replace(&mut self.shapes, next));
+            did!("overlay: redo, {} shape(s) now", self.shapes.len());
             self.selected_shape = None;
             self.schedule_render(cx);
         }
@@ -121,7 +159,8 @@ impl Session {
         }
         if let Some(i) = self.selected_shape.take().filter(|i| *i < self.shapes.len()) {
             self.push_undo();
-            self.shapes.remove(i);
+            let gone = self.shapes.remove(i);
+            did!("overlay: deleted {}", gone.kind.name());
             renumber_steps(&mut self.shapes);
             self.schedule_render(cx);
         }
@@ -131,6 +170,7 @@ impl Session {
         self.push_undo();
         s.id = self.next_id;
         self.next_id += 1;
+        did!("overlay: added {}", described(&s));
         self.shapes.push(s);
         self.selected_shape = Some(self.shapes.len() - 1);
         self.schedule_render(cx);
@@ -160,6 +200,17 @@ impl Session {
         self.shapes.iter().rposition(|s| s.hit_test(p, tol))
     }
 
+    /// [`rotation_handle`] on these screens. It stays on its side while it is dragged.
+    pub(super) fn rotation_handle_of(&self, s: &Shape) -> Option<(IPoint, bool)> {
+        let c = s.rotation_center();
+        let gap = ROTATE_GAP * self.units_at((c.x, c.y));
+        if let Some(ADrag::Handle { handle: AHandle::Rotate, below, .. }) = &self.adrag {
+            let above = s.rotate_handle(gap)?;
+            return Some((if *below { opposite(s, above) } else { above }, *below));
+        }
+        rotation_handle(s, gap, |p| self.layout.monitor_at(p.x.floor() as i32, p.y.floor() as i32).is_some())
+    }
+
     pub(super) fn is_text(&self, i: usize) -> bool {
         self.shapes.get(i).is_some_and(|s| matches!(s.kind, ShapeKind::Text { .. } | ShapeKind::SpeechBalloon { .. }))
     }
@@ -169,10 +220,14 @@ impl Session {
         // Handles of the selected shape take priority in every tool.
         if let Some(i) = self.selected_shape {
             let tol = 7.0 * self.units_at(p);
-            let hit = self.shapes.get(i).and_then(|s| s.handles().into_iter().find(|(_, hp)| (hp.x - p.0).abs() <= tol && (hp.y - p.1).abs() <= tol));
-            if let Some((h, hp)) = hit {
+            let hit = self.shapes.get(i).and_then(|s| {
+                let rotate = self.rotation_handle_of(s).map(|(at, below)| (AHandle::Rotate, at, below));
+                let all = rotate.into_iter().chain(s.handles().into_iter().map(|(h, at)| (h, at, false)));
+                all.into_iter().find(|(_, hp, _)| (hp.x - p.0).abs() <= tol && (hp.y - p.1).abs() <= tol)
+            });
+            if let Some((h, hp, below)) = hit {
                 let grab = (hp.x - p.0, hp.y - p.1);
-                self.adrag = Some(ADrag::Handle { index: i, handle: h, from: Box::new(self.shapes[i].clone()), changed: false, grab });
+                self.adrag = Some(ADrag::Handle { index: i, handle: h, from: Box::new(self.shapes[i].clone()), changed: false, below, grab });
                 cx.notify();
                 return;
             }
@@ -207,7 +262,10 @@ impl Session {
                 let s = self.new_shape(ShapeKind::Step { number: n }, ip);
                 self.add_shape(s, cx);
             }
-            ATool::Emoji => self.emoji_at = Some(p),
+            ATool::Emoji => {
+                did!("overlay: the emoji list opens at {:.0},{:.0}", p.0, p.1);
+                self.emoji_at = Some(p);
+            }
             ATool::ImageFile => self.insert_image_file(p, cx),
             ATool::ImageScreen => {
                 self.selected_shape = None;
@@ -313,10 +371,11 @@ impl Session {
                 rerender = true;
             }
             Some(ADrag::Move { .. }) => {}
-            Some(ADrag::Handle { index, handle, from, changed, grab }) => {
+            Some(ADrag::Handle { index, handle, from, changed, below, grab }) => {
                 let h = *handle;
                 let mut moved = from.as_ref().clone();
-                moved.drag_handle(h, IPoint::new(ip.x + grab.0, ip.y + grab.1), shift);
+                let to = IPoint::new(ip.x + grab.0, ip.y + grab.1);
+                moved.drag_handle(h, if *below { opposite(from, to) } else { to }, shift);
                 let first = !*changed && moved != **from;
                 *changed |= first;
                 let i = *index;
@@ -347,6 +406,11 @@ impl Session {
                 let path = matches!(&shape.kind, ShapeKind::Freehand { points } if points.len() > 1);
                 if !tiny || path {
                     self.add_shape(shape, cx);
+                }
+            }
+            ADrag::Move { index, moved: true, .. } | ADrag::Handle { index, changed: true, .. } => {
+                if let Some(s) = self.shapes.get(index) {
+                    did!("overlay: moved or reshaped {}", described(s));
                 }
             }
             ADrag::Move { .. } | ADrag::Handle { .. } => {}
@@ -461,6 +525,7 @@ impl Session {
         // typing would go nowhere. Keep it in the new field.
         window.prevent_default();
         self.text_edit = Some(TextEdit { index, at, balloon, state });
+        did!("overlay: typing {} at {:.0},{:.0}", if balloon { "a speech balloon" } else { "text" }, at.0, at.1);
         // Hide the shape being edited from the composite.
         self.schedule_render(cx);
         cx.notify();
@@ -484,6 +549,7 @@ impl Session {
         };
         let text = te.state.read(cx).as_str().to_string();
         let empty = text.trim().is_empty();
+        did!("overlay: text finished ({} characters{})", text.chars().count(), if te.index.is_some() { ", an existing one" } else { "" });
         match te.index {
             Some(i) if i < self.shapes.len() => {
                 if empty {
@@ -533,6 +599,7 @@ impl Session {
 
     /// Set the active color (and the selected shape's).
     pub(super) fn set_color(&mut self, c: CRgba, cx: &mut Context<Self>) {
+        did!("overlay: colour {:?}", c.0);
         if self.options_tool() == ATool::Highlight {
             self.highlight_color = c;
         } else {
@@ -551,6 +618,7 @@ impl Session {
     }
 
     pub(super) fn set_width(&mut self, level: usize, cx: &mut Context<Self>) {
+        did!("overlay: line width {level}");
         self.width_level = level;
         let k = self.selected_units();
         self.apply_to_selected(
@@ -566,6 +634,7 @@ impl Session {
     }
 
     pub(super) fn set_font(&mut self, level: usize, cx: &mut Context<Self>) {
+        did!("overlay: text size {level}");
         self.font_level = level;
         let font = FONT_SIZES[level] * self.selected_units();
         let old = self.selected_shape.and_then(|i| self.shapes.get(i)).map(|s| s.style.font_size);
@@ -597,6 +666,7 @@ impl Session {
     }
 
     pub(super) fn set_strength(&mut self, level: usize, cx: &mut Context<Self>) {
+        did!("overlay: strength {level}");
         self.strength_level = level;
         let k = self.selected_units();
         self.apply_to_selected(
@@ -735,5 +805,47 @@ impl Session {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn emoji(y: f32) -> Shape {
+        let mut s = Shape::new(ShapeKind::Emoji { emoji: "x".into() }, IPoint::new(100.0, y), IPoint::new(140.0, y + 40.0), Style::default());
+        s.id = 1;
+        s
+    }
+
+    #[test]
+    fn an_emoji_is_turned_by_its_handle() {
+        let mut s = emoji(100.0);
+        let (at, below) = rotation_handle(&s, 26.0, |p| p.y >= 0.0).expect("emoji turn");
+        assert_eq!((at.x, at.y, below), (120.0, 74.0, false));
+        s.drag_handle(AHandle::Rotate, IPoint::new(200.0, 120.0), false);
+        assert!((s.rot() - 90.0).abs() < 0.01, "{}", s.rot());
+        assert_eq!((s.start.x, s.end.y), (100.0, 140.0), "turned in place");
+        // Shift: steps of 15 degrees.
+        s.drag_handle(AHandle::Rotate, IPoint::new(150.0, 88.0), true);
+        assert!((s.rot() - 45.0).abs() < 0.01, "{}", s.rot());
+    }
+
+    #[test]
+    fn at_the_top_of_the_screen_the_handle_is_under_the_shape() {
+        let mut s = emoji(10.0);
+        let (at, below) = rotation_handle(&s, 26.0, |p| p.y >= 0.0).unwrap();
+        assert_eq!((at.x, at.y, below), (120.0, 76.0, true));
+        // Grabbed and not moved, nothing turns; pulled to the left, the top goes right.
+        s.drag_handle(AHandle::Rotate, opposite(&s, at), false);
+        assert!(s.rot().abs() < 0.01, "{}", s.rot());
+        s.drag_handle(AHandle::Rotate, opposite(&s, IPoint::new(60.0, 30.0)), false);
+        assert!((s.rot() - 90.0).abs() < 0.01, "{}", s.rot());
+    }
+
+    #[test]
+    fn areas_that_filter_the_picture_stay_upright() {
+        let s = Shape::new(ShapeKind::Blur, IPoint::new(0.0, 50.0), IPoint::new(40.0, 90.0), Style::default());
+        assert!(rotation_handle(&s, 26.0, |_| true).is_none());
     }
 }

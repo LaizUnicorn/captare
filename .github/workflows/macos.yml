@@ -39,17 +39,16 @@ jobs:
       # The codecs need CMake and Apple's command line tools (clang); on Apple Silicon their
       # assembly needs no NASM.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      # With retries, which the checkout's own `submodules` option doesn't have.
+      - name: Codec sources
+        shell: bash
+        run: scripts/fetch-codecs.sh
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
       - uses: ./.github/actions/rust-cache
       # No reference FFmpeg here yet: the comparison tests and the text recognition test skip.
-      # The AC-3 recordings aren't fetched: their one test needs that and the media helper.
       - uses: ./.github/actions/test-samples
-        with:
-          ac3: "false"
       # Every crate's tests, even after one fails: a failure on a Mac is often about the Mac.
       - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

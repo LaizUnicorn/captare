@@ -11,6 +11,8 @@ default = []
 # The `captare-media` program: codecs, screen capture, Media Foundation / GStreamer.
 # Captare itself uses only the pure-Rust part (default-features = false).
 worker = ["platform", "dep:captare-codecs", "dep:image"]
+# Only for the fuzz tests in fuzz/: ways in to private decoders.
+fuzzing = ["worker"]
 # Screen capture, Media Foundation (Windows), GStreamer (Linux).
 platform = ["dep:windows", "dep:windows-core", "dep:libloading", "dep:zstd"]
 
@@ -39,6 +41,7 @@ windows = { version = "0.61", optional = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
@@ -47,6 +50,7 @@ windows = { version = "0.61", optional = true, features = [
     "Win32_Media_KernelStreaming",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
     "Win32_System_Ole",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",

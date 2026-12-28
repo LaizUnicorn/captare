@@ -269,7 +269,7 @@ impl Render for Toolbar {
             .text_color(t.text)
             .theme_font(&t)
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(with_alpha(a, 0.25)).border_color(a))
-            .on_drop(|paths: &ExternalPaths, _, cx| crate::pipeline::upload_files(paths.paths().to_vec(), None, cx))
+            .on_drop(|paths: &ExternalPaths, _, cx| crate::pipeline::upload_dropped(paths, None, cx))
             .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.defer(close))
             .on_mouse_up(MouseButton::Right, |ev, window, cx| {
                 let p = window.bounds().origin + ev.position;

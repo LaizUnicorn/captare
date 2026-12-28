@@ -24,14 +24,25 @@ use crate::{oauth, Registry, UploadContext};
 mod azure;
 mod b2;
 mod dropbox;
+mod folders;
 mod ftp;
 mod gcs;
 mod gdrive;
 mod local;
 mod onedrive;
 mod s3;
+mod taken;
 mod webdav;
 mod xml;
+
+/// Reads a listing, for the fuzz tests.
+#[cfg(feature = "fuzzing")]
+pub fn xml_listing(text: &str) {
+    if let Ok(x) = xml::Xml::parse(text) {
+        let root = x.root();
+        let _ = (root.text_of("Name"), root.all("Contents").count());
+    }
+}
 
 use azure::*;
 use b2::*;
@@ -41,6 +52,8 @@ use gdrive::*;
 use local::*;
 use onedrive::*;
 use s3::*;
+pub use folders::{folder_key, folder_setting, has_folders, new_folder, rename};
+pub use taken::{There, names_there};
 use webdav::*;
 pub(crate) use webdav::webdav_size;
 use xml::*;
@@ -275,19 +288,24 @@ pub fn list(registry: &Registry, id: &str, ctx: &UploadContext, dir: &str) -> Re
 }
 
 fn list_inner(registry: &Registry, id: &str, ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
+    list_from(registry, id, ctx, dir, "")
+}
+
+/// [`list_inner`], where the service can: only what begins with `start`.
+fn list_from(registry: &Registry, id: &str, ctx: &UploadContext, dir: &str, start: &str) -> Result<Vec<RemoteEntry>> {
     if let Some(base) = account_base(id) {
-        return via_account(id, base, ctx, |c| list_inner(registry, base, c, dir));
+        return via_account(id, base, ctx, |c| list_from(registry, base, c, dir, start));
     }
     check(registry, id, ctx)?;
     let dir = if id == "google_drive" { dir.trim().to_string() } else { clean(dir)? };
     let mut v = match id {
-        "s3" => S3::from_ctx(ctx)?.list(ctx, &dir)?,
+        "s3" => S3::from_ctx(ctx)?.list(ctx, &dir, start)?,
         "webdav" => webdav_list(ctx, &dir)?,
         "shared_folder" | "localhost" => local_list(ctx, &dir)?,
         "ftp" => ftp::list(ctx, &dir)?,
-        "gcs" => gcs_list(ctx, &dir)?,
-        "azure" => Azure::from_ctx(ctx)?.list(ctx, &dir)?,
-        "b2" => B2::authorize(ctx)?.list(ctx, &dir)?,
+        "gcs" => gcs_list(ctx, &dir, start)?,
+        "azure" => Azure::from_ctx(ctx)?.list(ctx, &dir, start)?,
+        "b2" => B2::authorize(ctx)?.list(ctx, &dir, start)?,
         "dropbox" => dropbox_list(ctx, &dir)?,
         "google_drive" => gdrive_list(ctx, &dir)?,
         "onedrive" => onedrive_list(ctx, &dir)?,

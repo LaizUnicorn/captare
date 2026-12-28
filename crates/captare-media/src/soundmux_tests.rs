@@ -12,7 +12,7 @@ use crate::demux::mp4::tests::{ffmpeg, p, run as ff_run};
 use std::process::Command;
 
 fn bitexact() -> MuxOptions {
-    MuxOptions { bitexact: true }
+    MuxOptions { bitexact: true, ..Default::default() }
 }
 
 fn no_cancel() -> AtomicBool {
@@ -447,7 +447,7 @@ fn opus_2_1_and_4_0_refused() {
         let o = Command::new(&ff).args(a).output().unwrap();
         assert!(!o.status.success(), "ffmpeg took {ch} channels into libopus");
         let ours = d.join(format!("ours{ch}.webm"));
-        let e = mux_sound(&v, &[t], &ours, Sound::Opus128k, false, &no_cancel()).unwrap_err();
+        let e = mux_sound(&v, &[t], &ours, Sound::Opus128k, false, false, &no_cancel()).unwrap_err();
         assert!(format!("{e:#}").contains("Invalid channel layout"), "{e:#}");
         assert!(!ours.exists());
     }
@@ -470,7 +470,7 @@ fn opus_channels_in_place() {
     for ch in [5u16, 6, 7, 8] {
         let t = raw(&ff, d, SampleFormat::F32, 48000, ch, 2.0, 440);
         let out = d.join(format!("place{ch}.webm"));
-        mux_sound(&v, std::slice::from_ref(&t), &out, Sound::Opus128k, false, &no_cancel()).unwrap();
+        mux_sound(&v, std::slice::from_ref(&t), &out, Sound::Opus128k, false, false, &no_cancel()).unwrap();
         let lfe = default_layout(ch as usize).and_then(|m| index_of(m, LFE));
         let want: Vec<i64> = (0..ch as i64).map(|k| if Some(k as usize) == lfe { 60 + 4 } else { 440 + 97 * k }).collect();
         for dec in [None, Some("libopus")] {
@@ -560,17 +560,17 @@ fn cancel_and_bad_tracks() {
     // cancelled: an error and no output
     let out = d.join("cancel.mp4");
     let stop = AtomicBool::new(true);
-    assert!(mux_sound(&v, std::slice::from_ref(&t), &out, Sound::Aac160k, true, &stop).is_err());
+    assert!(mux_sound(&v, std::slice::from_ref(&t), &out, Sound::Aac160k, true, false, &stop).is_err());
     assert!(!out.exists());
     // a missing track: an error before anything is written, an existing file kept
     let out = d.join("missing.mp4");
     std::fs::write(&out, b"keep").unwrap();
     let missing = RawTrack { path: d.join("nope.raw"), ..t.clone() };
-    assert!(mux_sound(&v, &[missing], &out, Sound::Aac160k, true, &no_cancel()).is_err());
+    assert!(mux_sound(&v, &[missing], &out, Sound::Aac160k, true, false, &no_cancel()).is_err());
     assert_eq!(std::fs::read(&out).unwrap(), b"keep");
     // no tracks, an unknown extension
-    assert!(mux_sound(&v, &[], &d.join("none.mp4"), Sound::Aac160k, true, &no_cancel()).is_err());
-    assert!(mux_sound(&v, std::slice::from_ref(&t), &d.join("x.avi"), Sound::Aac160k, true, &no_cancel()).is_err());
+    assert!(mux_sound(&v, &[], &d.join("none.mp4"), Sound::Aac160k, true, false, &no_cancel()).is_err());
+    assert!(mux_sound(&v, std::slice::from_ref(&t), &d.join("x.avi"), Sound::Aac160k, true, false, &no_cancel()).is_err());
     // an empty track: ffmpeg succeeds and writes no packets at all (its sync queue never
     // learns where the sound is); the same here
     let empty = RawTrack { path: d.join("empty.raw"), ..t.clone() };

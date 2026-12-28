@@ -56,7 +56,7 @@ pub(super) fn propfind(ctx: &UploadContext, path: &str, depth: &str) -> Result<V
             Ok(u) => percent_decode(u.path()),
             Err(_) => percent_decode(href),
         };
-        let Some(rel) = href_path.strip_prefix(&root_path) else {
+        let Some(rel) = href_path.strip_prefix(&root_path).filter(|r| r.is_empty() || r.starts_with('/')) else {
             outside += 1;
             continue;
         };

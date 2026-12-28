@@ -7,6 +7,11 @@ pub mod accounts;
 pub mod ai;
 pub mod browse;
 pub mod builtin;
+#[cfg(feature = "fuzzing")]
+pub mod fuzzing {
+    //! Ways in for the fuzz tests in `fuzz/` to what is private here.
+    pub use crate::browse::xml_listing;
+}
 pub mod http;
 pub mod multipart;
 pub mod oauth;
@@ -145,7 +150,8 @@ impl UploadData {
         self.renamed(random_name(self.name()))
     }
 
-    fn renamed(&self, name: String) -> UploadData {
+    /// The same data under another name.
+    pub fn renamed(&self, name: String) -> UploadData {
         match self {
             UploadData::File { path, mime, .. } => UploadData::File { path: path.clone(), name, mime: mime.clone() },
             UploadData::Bytes { data, mime, .. } => UploadData::Bytes { data: data.clone(), name, mime: mime.clone() },
@@ -277,7 +283,7 @@ pub fn is_unusable_answer(e: &anyhow::Error) -> bool {
 /// 4xx answer (the same request gets the same answer). Errors without a known status
 /// (network failures, most built-in uploaders' own messages) are tried again.
 pub fn is_retryable(e: &anyhow::Error) -> bool {
-    if is_cancelled(e) || is_refused(e) || is_unusable_answer(e) {
+    if is_cancelled(e) || is_refused(e) || is_unusable_answer(e) || is_disabled(e) {
         return false;
     }
     match e.downcast_ref::<HttpStatus>() {
@@ -325,7 +331,7 @@ pub fn is_disabled(e: &anyhow::Error) -> bool {
 /// Refuse when "Disable Uploads" is on. Every upload, shortening and sharing goes
 /// through here, so nothing leaves even from a path the user interface missed.
 fn check_enabled(id: &str, ctx: &UploadContext) -> Result<()> {
-    if ctx.settings.disabled {
+    if ctx.settings.off() {
         log::info!("{id}: not sent, uploading is turned off");
         return Err(UploadsDisabled.into());
     }
@@ -431,6 +437,17 @@ impl UploadContext<'_> {
         self.secrets.get(&format!("{uploader}.{field}"))
     }
 
+    /// A saved account's `field`, for an upload: none while "Upload Anonymously" is on, so
+    /// the upload goes out as a guest's. Managing older uploads still uses the account.
+    pub(crate) fn account_secret(&self, uploader: &str, field: &str) -> Option<&str> {
+        if self.anonymous() { None } else { self.secret(uploader, field) }
+    }
+
+    /// Whether to upload as a guest although an account is set.
+    pub(crate) fn anonymous(&self) -> bool {
+        self.opt_bool("anonymous", false)
+    }
+
     pub(crate) fn http(&self) -> Result<http::Http> {
         http::Http::new(self.settings)
     }
@@ -456,6 +473,10 @@ impl UploadContext<'_> {
         }
         Ok(())
     }
+}
+
+pub(crate) fn option_bool(options: &toml::Table, key: &str) -> bool {
+    matches!(option_str(options, key).as_str(), "true" | "1" | "yes" | "on")
 }
 
 pub(crate) fn option_str(options: &toml::Table, key: &str) -> String {
@@ -574,6 +595,12 @@ pub struct ShareTarget {
 }
 
 /// Helper for `is_configured`: every listed field is present (secret or option).
+/// The switch of a destination that takes uploads both with and without an account.
+/// `help`: what a guest's upload lacks there.
+pub(crate) fn anonymous_field(help: &'static str) -> SettingField {
+    SettingField::new("anonymous", "Upload Anonymously", FieldKind::Bool).default("false").help(help)
+}
+
 pub(crate) fn has_fields(id: &str, options: &toml::Table, secrets: &Secrets, secret_keys: &[&str], option_keys: &[&str]) -> bool {
     secret_keys.iter().all(|k| secrets.get(&format!("{id}.{k}")).is_some())
         && option_keys.iter().all(|k| !option_str(options, k).trim().is_empty())
@@ -1012,7 +1039,7 @@ mod tests {
             "imgur", "catbox", "litterbox", "0x0", "uguu", "pomf", "imgbb", "s3", "webdav", "localhost", "gist",
             "pastebin", "paste_rs", "dpaste", "hastebin", "is_gd", "v_gd", "tinyurl", "dagd", "kutt", "yourls", "shlink",
             "imageshack", "flickr", "vgyme", "chevereto", "puush", "streamable", "sul", "imgfish", "lambda", "sendspace",
-            "pushbullet", "transfersh", "dropbox", "google_drive", "onedrive", "box", "youtube", "mediafire", "gcs", "azure",
+            "pushbullet", "transfersh", "dropbox", "google_drive", "onedrive", "box", "mega", "youtube", "mediafire", "gcs", "azure",
             "b2", "ftp", "smb", "shared_folder", "seafile", "immich", "plik", "email", "paste_ee", "privatebin",
             "onetimesecret", "paste2", "upaste", "slexy", "bitly", "polr", "zws", "turl", "qrnet", "vurl", "2gp",
         ] {

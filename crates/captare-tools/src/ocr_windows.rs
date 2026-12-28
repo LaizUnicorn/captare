@@ -44,19 +44,25 @@ pub fn available() -> bool {
 /// languages of the user's profile). Lines are joined with newlines, or spaces for
 /// `single_line`.
 pub fn recognize(img: &RgbaImage, language: &str, single_line: bool) -> Result<String> {
+    Ok(crate::ocr::text_of(&read(img, language)?, single_line))
+}
+
+/// The lines of text in `img`, with their places.
+pub fn read(img: &RgbaImage, language: &str) -> Result<Vec<crate::ocr::Line>> {
     #[cfg(windows)]
     {
-        imp::recognize(img, language, single_line)
+        imp::read(img, language)
     }
     #[cfg(not(windows))]
     {
-        let _ = (img, language, single_line);
+        let _ = (img, language);
         anyhow::bail!("Windows OCR is only available on Windows")
     }
 }
 
 #[cfg(windows)]
 mod imp {
+    use crate::ocr::{Line, around};
     use anyhow::{Context, Result, bail};
     use image::RgbaImage;
     use windows::Globalization::Language;
@@ -81,7 +87,7 @@ mod imp {
         Ok(out)
     }
 
-    pub fn recognize(img: &RgbaImage, language: &str, single_line: bool) -> Result<String> {
+    pub fn read(img: &RgbaImage, language: &str) -> Result<Vec<Line>> {
         init();
         let engine = if language.is_empty() {
             OcrEngine::TryCreateFromUserProfileLanguages().context("no Windows OCR language for your profile languages (add one in Settings > Time & language)")?
@@ -94,6 +100,7 @@ mod imp {
         };
         // The engine refuses images larger than its limit: scale down to fit.
         let max = OcrEngine::MaxImageDimension()?.max(1);
+        let full = img.width();
         let img = if img.width() > max || img.height() > max {
             let s = max as f32 / img.width().max(img.height()) as f32;
             let (w, h) = (((img.width() as f32 * s) as u32).max(1), ((img.height() as f32 * s) as u32).max(1));
@@ -103,13 +110,14 @@ mod imp {
             img.clone()
         };
         if img.width() == 0 || img.height() == 0 {
-            return Ok(String::new());
+            return Ok(Vec::new());
         }
         let (w, h) = img.dimensions();
-        run(&engine, &super::opaque_bgra(img), w, h, single_line)
+        run(&engine, &super::opaque_bgra(img), w, h, full as f32 / w as f32)
     }
 
-    fn run(engine: &OcrEngine, bgra: &[u8], w: u32, h: u32, single_line: bool) -> Result<String> {
+    /// `scale`: the full picture's size to the one read.
+    fn run(engine: &OcrEngine, bgra: &[u8], w: u32, h: u32, scale: f32) -> Result<Vec<Line>> {
         let writer = DataWriter::new()?;
         writer.WriteBytes(bgra)?;
         let buffer = writer.DetachBuffer()?;
@@ -117,12 +125,19 @@ mod imp {
         let result = engine.RecognizeAsync(&bitmap)?.get()?;
         let mut lines = Vec::new();
         for line in result.Lines()? {
-            let t = line.Text()?.to_string();
-            if !t.trim().is_empty() {
-                lines.push(t);
+            let text = line.Text()?.to_string();
+            if text.trim().is_empty() {
+                continue;
             }
+            let mut area: Option<[f32; 4]> = None;
+            for word in line.Words()? {
+                let r = word.BoundingRect()?;
+                let r = [r.X, r.Y, r.Width, r.Height].map(|v| v * scale);
+                area = Some(area.map_or(r, |a| around(a, r)));
+            }
+            lines.push(Line { text, area: area.unwrap_or_default(), paragraph: false });
         }
-        Ok(lines.join(if single_line { " " } else { "\n" }))
+        Ok(lines)
     }
 }
 

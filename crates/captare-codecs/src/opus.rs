@@ -243,13 +243,11 @@ impl Encoder {
         self.pending.extend_from_slice(samples);
         let whole = self.frame_size * self.channels;
         let mut out = Vec::new();
-        let mut done = 0;
-        while self.pending.len() - done >= whole {
-            let frame = self.pending[done..done + whole].to_vec();
+        while self.pending.len() >= whole {
+            let frame = self.pending[..whole].to_vec();
             out.push(self.encode_frame(&frame, self.frame_size)?);
-            done += whole;
+            self.pending.drain(..whole);
         }
-        self.pending.drain(..done);
         Ok(out)
     }
 
@@ -277,10 +275,18 @@ impl Encoder {
 
     /// One input frame of `nb_samples` real samples (`frame` is a whole, padded frame).
     fn encode_frame(&mut self, frame: &[f32], nb_samples: usize) -> Result<Packet> {
-        // ff_af_queue_add.
+        // ff_af_queue_add before encoding (encode_packet reads remaining_samples/got_input); roll back on error.
+        let (prev_rem, prev_got) = (self.remaining_samples, self.got_input);
         self.remaining_samples += nb_samples as i64;
         self.got_input = true;
-        self.encode_packet(frame)
+        match self.encode_packet(frame) {
+            Ok(pkt) => Ok(pkt),
+            Err(e) => {
+                self.remaining_samples = prev_rem;
+                self.got_input = prev_got;
+                Err(e)
+            }
+        }
     }
 
     fn encode_packet(&mut self, frame: &[f32]) -> Result<Packet> {
@@ -404,9 +410,12 @@ impl Decoder {
 
     /// Decode one packet into interleaved float samples at 48 kHz (FFmpeg's channel order).
     pub fn decode(&mut self, packet: &[u8]) -> Result<Vec<f32>> {
+        let Ok(len) = i32::try_from(packet.len()) else {
+            bail!("libopus: packet too large");
+        };
         let mut pcm = vec![0f32; MAX_FRAME_SIZE * self.channels];
         // SAFETY: `pcm` holds MAX_FRAME_SIZE samples per channel; packet bytes are valid.
-        let n = unsafe { copus_dec_decode(self.raw, packet.as_ptr(), packet.len() as i32, pcm.as_mut_ptr(), MAX_FRAME_SIZE as c_int) };
+        let n = unsafe { copus_dec_decode(self.raw, packet.as_ptr(), len, pcm.as_mut_ptr(), MAX_FRAME_SIZE as c_int) };
         if n < 0 {
             bail!("Decoding error: {}", strerror(n));
         }

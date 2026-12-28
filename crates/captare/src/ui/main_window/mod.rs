@@ -32,11 +32,11 @@ pub(crate) use pages::workflows::{action_icon, action_menu, preset_in_use, same_
 #[cfg(test)]
 pub(crate) use pages::workflows::is_tool;
 mod sidebar;
-pub(crate) use history::{FileState, alert_corner, alert_disc};
+pub(crate) use history::{FileState, alert_corner, alert_disc, stored_icon};
 
-/// When the backups were looked at, those that need a look (name and what's wrong), and how
-/// many there are.
-type BackupHealth = (std::time::Instant, Vec<(String, FileState)>, usize);
+/// When the backups were looked at, which folder, those that need a look (name and what's
+/// wrong), and how many there are.
+type BackupHealth = (std::time::Instant, std::path::PathBuf, Vec<(String, FileState)>, usize);
 mod zoom;
 
 pub struct MainWindow {
@@ -50,6 +50,8 @@ pub struct MainWindow {
     thumbs_checked: std::collections::HashSet<i64>,
     /// Entries whose file is gone, damaged or was never saved (looked up with the pictures).
     file_states: std::collections::HashMap<i64, history::FileState>,
+    /// Entries whose file is only in an archive or backup.
+    stored_marks: std::collections::HashMap<i64, crate::history_sources::StoredMark>,
     /// The backups in the backup folder that are missing, changed or damaged (by their
     /// hashes), and when that was looked at: the Backups page shows it.
     backup_health: Option<BackupHealth>,
@@ -80,8 +82,20 @@ pub struct MainWindow {
     view: zoom::PreviewView,
     /// Plays the previewed file when it moves.
     player: Option<gpui::Entity<crate::ui::player::Player>>,
+    /// Plays an animated thumbnail (GIF, WebP, APNG, PNG, AVIF, JXL) while the pointer hovers it.
+    hover_anim: Option<(i64, gpui::Entity<crate::ui::player::Player>, gpui::Subscription)>,
     /// Files that are only on a destination, loaded from their link for the preview.
     linked: std::collections::HashMap<i64, history::Linked>,
+    /// Files backed by an archive or backup, loaded inline for the preview.
+    stored: std::collections::HashMap<i64, history::StoredPreview>,
+    /// Session passwords typed for locked archives/backups in the lightbox.
+    stored_passwords: std::collections::HashMap<std::path::PathBuf, captare_tools::archive::SecretString>,
+    /// Session private key files chosen for locked archives/backups in the lightbox.
+    stored_key_files: std::collections::HashMap<std::path::PathBuf, std::path::PathBuf>,
+    /// Secret keys currently revealed in Settings (masked by default).
+    revealed_secrets: std::collections::HashSet<String>,
+    /// Password input for unlocking an archive/backup inside the lightbox.
+    stored_pw_input: gpui::Entity<gpui_ce_elements::editable_text::EditableTextState>,
     /// The full-screen preview surface: `Some(None)` while it opens.
     fullscreen: Option<Option<AnyWindowHandle>>,
     focus: gpui::FocusHandle,
@@ -106,6 +120,9 @@ pub struct MainWindow {
     custom: pages::custom_uploaders::CustomState,
     /// Settings → Archive: a public key being pasted, and why it was refused.
     archive_key_draft: String,
+    /// Whether the user selected Custom for Debug Log retention days.
+    custom_log_days: bool,
+    log_days_draft: String,
     archive_key_error: Option<String>,
     /// Settings: what the search box starts with, and how often it was set from outside.
     settings_search: (u32, String),
@@ -129,13 +146,23 @@ pub fn open_next_behind() {
 
 /// Bring the main window to the front once it is open, even though no click opened it
 /// (the start after installing or updating, launched by the installer): Windows would
-/// otherwise only flash its taskbar button.
-pub fn bring_to_front_when_open(cx: &mut App) {
-    when_open(cx, |hwnd| {
+/// otherwise only flash its taskbar button. `restarted`: by its own update, so on Wayland
+/// without the token a launcher gives; on KDE Plasma, KWin is then asked for it.
+pub fn bring_to_front_when_open(restarted: bool, cx: &mut App) {
+    #[cfg(target_os = "linux")]
+    let executor = cx.background_executor().clone();
+    when_open(cx, move |hwnd| {
         #[cfg(windows)]
-        captare_capture::force_foreground(hwnd);
+        {
+            let _ = restarted;
+            captare_capture::force_foreground(hwnd);
+        }
         #[cfg(not(windows))]
-        let _ = hwnd;
+        let _ = (hwnd, restarted);
+        #[cfg(target_os = "linux")]
+        if restarted {
+            executor.spawn(async { crate::ui::tools_more::activate_own_window() }).detach();
+        }
     });
 }
 
@@ -179,6 +206,18 @@ fn when_open(cx: &mut App, f: impl FnOnce(isize) + 'static) {
         }
     })
     .detach();
+}
+
+/// Keep the main window above the others, or not, as the setting says.
+#[cfg(windows)]
+pub fn apply_on_top(cx: &mut App) {
+    let on = AppState::config(cx).general.main_window_on_top;
+    let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) else { return };
+    let hwnd = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten();
+    if let Some(hwnd) = hwnd {
+        // Later: Windows tells the window about it at once, which is still in use here.
+        cx.spawn(async move |_| captare_capture::set_topmost(hwnd, on)).detach();
+    }
 }
 
 pub fn show(page: Option<Page>, cx: &mut App) {
@@ -226,6 +265,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 thumbs: Default::default(),
                 thumbs_checked: Default::default(),
                 file_states: Default::default(),
+                stored_marks: Default::default(),
                 backup_health: None,
                 on_disk: Default::default(),
                 images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
@@ -249,6 +289,8 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 notice: None,
                 custom: Default::default(),
                 archive_key_draft: String::new(),
+                custom_log_days: false,
+                log_days_draft: String::new(),
                 archive_key_error: None,
                 settings_search: (0, String::new()),
                 settings_section: crate::debug_hooks::value(crate::debug_hooks::SETTINGS_SECTION),
@@ -261,7 +303,13 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 preview: crate::debug_hooks::parse(crate::debug_hooks::HISTORY_PREVIEW),
                 fullscreen: None,
                 player: None,
+                hover_anim: None,
                 linked: Default::default(),
+                stored: Default::default(),
+                stored_passwords: Default::default(),
+                stored_key_files: Default::default(),
+                revealed_secrets: Default::default(),
+                stored_pw_input: cx.new(|cx| gpui_ce_elements::editable_text::EditableTextState::new(gpui_ce_elements::editable_text::StringStorage::default(), cx)),
                 view: Default::default(),
                 focus: cx.focus_handle(),
             };
@@ -315,6 +363,10 @@ pub fn show(page: Option<Page>, cx: &mut App) {
         Ok(h) => {
             AppState::get_mut(cx).main_window = Some(AnyWindowHandle::from(h));
             cx.set_global(MainHandle(Some(h)));
+            #[cfg(windows)]
+            if AppState::config(cx).general.main_window_on_top {
+                apply_on_top(cx);
+            }
             // Windows only lets the foreground app put a new window in front: started by
             // the installer, at login or from the tray, the window opened behind the
             // others and Captare seemed not to start. gpui's activate gets around that.
@@ -390,8 +442,10 @@ pub fn flush_edits(cx: &mut App) {
     }
     crate::app::report_save(&AppState::config(cx).save(), cx);
     let saved = AppState::get(cx).secrets.save();
-    crate::app::report_save(&saved, cx);
+    crate::app::report_save_secrets(&saved, cx);
     crate::app::sync_tray(cx);
+    // Keep other open windows synced with debounced text edits.
+    cx.defer(|cx| cx.refresh_windows());
 }
 
 /// Draw the main window again, if it is open.
@@ -608,6 +662,36 @@ pub(crate) fn forget_entries(ids: Vec<i64>, cx: &mut App) {
     delete_entries(ids.into_iter().map(|id| (id, None)).collect(), cx);
 }
 
+/// Ask, then delete `file` and its entries in History.
+pub(crate) fn ask_delete_file(file: PathBuf, cx: &mut App) {
+    let hist = AppState::get(cx).history.clone();
+    let consequence = crate::deleting::consequence(AppState::config(cx).general.delete_to_trash);
+    cx.spawn(async move |cx| {
+        let question = crate::ui::confirm::Confirm {
+            title: tr("Delete File").into(),
+            heading: trn!("Delete {n} file from disk?", "Delete {n} files from disk?", 1),
+            warning: Vec::new(),
+            message: consequence.into(),
+            details: vec![file.display().to_string()],
+            changes: Vec::new(),
+            confirm: tr("Delete").into(),
+            cancel: tr("Cancel").into(),
+            danger: true,
+            checkbox: None,
+            type_to_confirm: None,
+        };
+        if !crate::ui::confirm::ask(question, cx).await.confirmed {
+            return;
+        }
+        let f = file.clone();
+        let ids = cx.background_spawn(async move { hist.lock().ok().and_then(|h| h.ids_for_file(&f).ok()).unwrap_or_default() }).await;
+        // Without an entry only the file goes (no entry has the number 0).
+        let ids = if ids.is_empty() { vec![0] } else { ids };
+        cx.update(|cx| delete_entries(ids.into_iter().enumerate().map(|(i, id)| (id, (i == 0).then(|| file.clone()))).collect(), cx));
+    })
+    .detach();
+}
+
 /// Delete history entries (and their files, where given) off the UI thread. An entry whose
 /// file can't be deleted stays.
 fn delete_entries(entries: Vec<(i64, Option<PathBuf>)>, cx: &mut App) {
@@ -793,6 +877,7 @@ impl MainWindow {
                     let ids: std::collections::HashSet<i64> = mw.history.in_range(0..mw.history.len()).map(|e| e.id).collect();
                     mw.thumbs.retain(|id, _| ids.contains(id));
                     mw.file_states.retain(|id, _| ids.contains(id));
+                    mw.stored_marks.retain(|id, _| ids.contains(id));
                     mw.thumbs_checked.clear();
                     mw.on_disk.forget();
                 }
@@ -857,13 +942,83 @@ impl MainWindow {
     }
 
     fn bound_secret(&mut self, key: String, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = Theme::get(cx).clone();
         let current = AppState::get(cx).secrets.get(&key).unwrap_or("").to_string();
-        let (edited, el) = edited_text_field(ElementId::Name(format!("secret-{key}").into()), &current, placeholder.into(), window, cx);
+        let revealed = self.revealed_secrets.contains(&key);
+        let id = ElementId::Name(format!("secret-{key}").into());
+        let state = gpui_ce_elements::editable_text::EditableTextState::use_keyed_init(id.clone(), window, cx, {
+            let initial = current.clone();
+            move |_, _| gpui_ce_elements::editable_text::StringStorage::from(initial)
+        });
+        let edited = follow_field(&id, &state, &current, window, cx);
         if let Some(now) = edited {
-            AppState::get_mut(cx).secrets.set_typed(key, now);
+            AppState::get_mut(cx).secrets.set_typed(key.clone(), now);
             save_soon(cx);
         }
-        el.into_any_element()
+        let dot_count = state.read(cx).as_str().chars().count().min(48);
+        let input = gpui_ce_elements::editable_text::text_input(id)
+            .state(state.downgrade())
+            .placeholder(placeholder)
+            .placeholder_color(t.text_muted)
+            .caret_color(hsla(t.accent))
+            .w_full()
+            .whitespace_nowrap()
+            .min_w_0()
+            .overflow_x_scroll()
+            .px_2()
+            .py(px(5.0))
+            .rounded(px(t.radius))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .text_sm()
+            .text_color(if revealed { t.text } else { with_alpha(t.text, 0.0) });
+        let field = if revealed {
+            div().relative().flex_1().min_w_0().child(input)
+        } else {
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .child(input)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(9.0))
+                        .right(px(9.0))
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .text_sm()
+                        .text_color(t.text)
+                        .child("•".repeat(dot_count)),
+                )
+        };
+        let key_toggle = key.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .w_full()
+            .min_w_0()
+            .child(field)
+            .child(
+                button(
+                    ElementId::Name(format!("secret-toggle-{key}").into()),
+                    if revealed { tr("Hide") } else { tr("Show") },
+                    ButtonKind::Normal,
+                    &t,
+                )
+                .on_click(cx.listener(move |mw, _, _, cx| {
+                    if !mw.revealed_secrets.remove(&key_toggle) {
+                        mw.revealed_secrets.insert(key_toggle.clone());
+                    }
+                    cx.notify();
+                })),
+            )
+            .into_any_element()
     }
 
     fn toggle(&self, id: &str, on: bool, f: impl Fn(&mut Config) + 'static, t: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -1003,6 +1158,15 @@ impl Render for MainWindow {
                     cx.notify();
                     return;
                 }
+                // Home: Ctrl+V uploads what is on the clipboard.
+                let m = &ev.keystroke.modifiers;
+                if mw.page == Page::History && mw.preview.is_none() && mw.focus.is_focused(window) && (m.control || m.platform) && !m.shift && !m.alt && ev.keystroke.key == "v" {
+                    if !ev.is_held {
+                        crate::pipeline::paste_to_upload(cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if mw.focus.is_focused(window) && mw.history_key(ev, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -1026,6 +1190,11 @@ impl Render for MainWindow {
                     cx.notify();
                 }
             }))
+            .drag_over::<gpui::ExternalPaths>({
+                let a = t.accent;
+                move |s, _, _, _| s.bg(with_alpha(a, 0.18))
+            })
+            .on_drop(|paths: &gpui::ExternalPaths, _, cx| crate::pipeline::upload_dropped(paths, None, cx))
             .relative()
             .size_full()
             .flex()

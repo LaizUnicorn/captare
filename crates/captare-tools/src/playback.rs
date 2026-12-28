@@ -9,7 +9,7 @@ use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, sync_channel};
+use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -249,6 +249,8 @@ pub fn animation_size(input: &Path, limits: &Limits) -> Result<Option<(u32, u32)
 /// stops the sound.
 pub struct Sound {
     helper: Helper,
+    /// Tells the sound's thread to begin; dropped unused, it ends.
+    begin: Option<Sender<()>>,
     /// Microseconds heard so far; 0 until something is.
     heard: Arc<AtomicU64>,
 }
@@ -257,7 +259,10 @@ pub struct Sound {
 pub const KNOWS_HEARD: bool = cfg!(windows);
 
 impl Sound {
-    pub fn start(program: &Path, input: &Path, from: f64) -> Result<Sound> {
+    /// Get the sound of `input` from second `from` on ready; [`Sound::play`] lets it be
+    /// heard. Starting the decoder and the output takes a while (some 200 ms).
+    pub fn ready(program: &Path, input: &Path, from: f64) -> Result<Sound> {
+        let (begin, begun) = channel();
         let (helper, heard) = (Helper::default(), Arc::new(AtomicU64::new(0)));
         let args = input_args(input, from)?;
         let (h, n, program) = (helper.clone(), heard.clone(), program.to_path_buf());
@@ -269,6 +274,9 @@ impl Sound {
                 let mut cmd = proc::tool_command(program);
                 cmd.arg("sound").args(args);
                 let r = (|| -> Result<()> {
+                    if begun.recv().is_err() {
+                        return Ok(());
+                    }
                     let mut f = std::fs::File::create(&file)?;
                     if let Some(mut out) = h.run(cmd, "writing a video's sound")? {
                         std::io::copy(&mut out, &mut f)?;
@@ -281,12 +289,19 @@ impl Sound {
                 h.stop();
                 return;
             }
-            if let Err(e) = output::play(&h, &n, program, args) {
+            if let Err(e) = output::play(&h, &n, program, args, &begun) {
                 log::warn!("the video plays without sound: {e:#}");
             }
             h.stop();
         })?;
-        Ok(Sound { helper, heard })
+        Ok(Sound { helper, begin: Some(begin), heard })
+    }
+
+    /// Play it, unless it plays already.
+    pub fn play(&mut self) {
+        if let Some(b) = self.begin.take() {
+            let _ = b.send(());
+        }
     }
 
     /// How many seconds have been heard (only where [`KNOWS_HEARD`]).
@@ -312,7 +327,11 @@ impl Drop for Sound {
 mod output {
     use super::*;
 
-    pub fn play(helper: &Helper, _heard: &AtomicU64, program: PathBuf, args: Vec<String>) -> Result<()> {
+    pub fn play(helper: &Helper, _heard: &AtomicU64, program: PathBuf, args: Vec<String>, begun: &Receiver<()>) -> Result<()> {
+        // The helper would play right away.
+        if begun.recv().is_err() {
+            return Ok(());
+        }
         let mut cmd = proc::tool_command(program);
         cmd.args(["sound", "--play", "1"]).args(args);
         if let Some(mut out) = helper.run(cmd, "playing a video's sound")? {
@@ -431,16 +450,20 @@ mod output {
         n - n % ALIGN as usize
     }
 
-    pub fn play(helper: &Helper, heard: &AtomicU64, program: PathBuf, args: Vec<String>) -> Result<()> {
+    pub fn play(helper: &Helper, heard: &AtomicU64, program: PathBuf, args: Vec<String>, begun: &Receiver<()>) -> Result<()> {
         let mut cmd = proc::tool_command(program);
         cmd.arg("sound").args(args);
         let Some(mut out) = helper.run(cmd, "decoding a video's sound")? else { return Ok(()) };
+        // Opening takes about as long as the decoder needs to start.
+        let mut dev = Device::open()?;
         let mut buf = vec![0u8; CHUNK];
         let mut n = fill(&mut out, &mut buf);
         if n == 0 {
             return Ok(());
         }
-        let mut dev = Device::open()?;
+        if begun.recv().is_err() {
+            return Ok(());
+        }
         let wait = |dev: &Device, i: usize| {
             while dev.queued(i) && !helper.stopped() {
                 if let Some(h) = dev.heard() {
@@ -516,6 +539,28 @@ mod tests {
         small.max_image_width = Some(4);
         assert!(animation_size(&gif(t.path(), 2), &small).is_err());
         assert_eq!((delay(0.0), delay(10.0), delay(20.0)), (0.1, 0.1, 0.02));
+    }
+
+    #[test]
+    fn sound_that_was_never_begun_ends_when_dropped() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("a.mp4");
+        std::fs::write(&p, b"x").unwrap();
+        // No such program: nothing is started, and nothing may be left waiting.
+        let mut s = Sound::ready(&t.path().join("none"), &p, 0.0).unwrap();
+        s.play();
+        s.play();
+        for _ in 0..500 {
+            if s.ended() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(s.ended() && s.heard() == 0.0);
+        let s = Sound::ready(&t.path().join("none"), &p, 0.0).unwrap();
+        let helper = s.helper.clone();
+        drop(s);
+        assert!(helper.stopped());
     }
 
     #[test]

@@ -26,6 +26,8 @@ const MAX_DEPTH: usize = 16;
 const MAX_OUTPUT: usize = 1024 * 1024;
 const REGEX_SIZE_LIMIT: usize = 256 * 1024;
 const REGEX_BACKTRACK_LIMIT: usize = 200_000;
+/// Steps of a compiled pattern: one that calls itself (`\g0`) has no end without it.
+const REGEX_PROGRAM_LIMIT: usize = 5_000;
 const MAX_XML_NODES: usize = 200_000;
 const MAX_JSON_MATCHES: usize = 10_000;
 /// Nesting of a JSON path's filters (`!`, parentheses, filters in filters).
@@ -842,13 +844,42 @@ fn compare(l: Option<&Value>, r: Option<&Value>, op: &str) -> bool {
 
 // ---------------------------------------------------------------------------- Regex
 
+/// Whether `pattern` refers to a group by a number over 999 (`\1000`, `\k<1000>`, `\g1000`,
+/// `(?1000)`, `(?(1000)…)`): fancy-regex takes memory for as many groups as that.
+fn names_a_huge_group(pattern: &str) -> bool {
+    let b = pattern.as_bytes();
+    let number_at = |mut i: usize, skip: &[u8]| {
+        while b.get(i).is_some_and(|c| skip.contains(c)) {
+            i += 1;
+        }
+        b[i.min(b.len())..].iter().take_while(|c| c.is_ascii_digit()).skip_while(|c| **c == b'0').count() > 3
+    };
+    let mut i = 0;
+    while i < b.len() {
+        match (b[i], b.get(i + 1)) {
+            (b'\\', Some(b'g' | b'k')) if number_at(i + 2, b"<'{+-=") => return true,
+            (b'\\', _) if number_at(i + 1, b"") => return true,
+            // What is escaped starts nothing.
+            (b'\\', _) => i += 1,
+            (b'(', Some(b'?')) if number_at(i + 2, b"(<'+-") && b.get(i + 2) != Some(&b'<') => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 /// A .NET-compatible regex (look-around and back-references included), bounded for
 /// untrusted patterns.
 fn build_regex(pattern: &str) -> Result<fancy_regex::Regex> {
+    if names_a_huge_group(pattern) {
+        bail!("invalid regex: a group number is too large");
+    }
     fancy_regex::RegexBuilder::new(pattern)
         .backtrack_limit(REGEX_BACKTRACK_LIMIT)
         .delegate_size_limit(REGEX_SIZE_LIMIT)
         .delegate_dfa_size_limit(REGEX_SIZE_LIMIT)
+        .max_prog_size(REGEX_PROGRAM_LIMIT)
         .build()
         .map_err(|e| anyhow!("invalid regex: {e}"))
 }
@@ -1237,6 +1268,34 @@ mod tests {
         assert_eq!(eval("{regex:{filename}|(png\\|jpg)$|1}", &c).unwrap(), "png");
         assert!(eval("{regex:nomatch}", &c).is_err());
         assert!(eval("{regex:(a{1000}){1000}}", &c).is_err());
+        // One that calls itself twice doubles at each level.
+        assert!(eval("{regex:a\\g0?b\\g0?c}", &c).is_err());
+    }
+
+    /// Inputs that once took a minute, or all memory (the fuzz tests found them).
+    #[test]
+    fn found_expressions_end_at_once() {
+        let t = std::time::Instant::now();
+        let found = include_str!("../../../fuzz/found/json_path/regex-calls-itself");
+        let (path, reply) = found.split_once('\0').unwrap();
+        let _ = json_path(reply, path);
+        let u = crate::sxcu::parse(include_str!("../../../fuzz/found/sxcu/regex-huge-group-number")).unwrap();
+        for (_, field) in u.syntax_fields() {
+            let _ = eval(field, &ctx("some reply", &[]));
+        }
+        assert!(t.elapsed() < std::time::Duration::from_secs(20));
+    }
+
+    #[test]
+    fn huge_group_numbers_are_refused() {
+        for p in [r"a\g0000000833410908362608184", r"(a)\99999999999", r"(a)\k<99999999999>", r"(a)\g<99999999999>", r"(a)\g'-99999999999'", "(?99999999999)", "(?(99999999999)a|b)", "(?+99999999999)"] {
+            assert!(names_a_huge_group(p), "{p}");
+            assert!(build_regex(p).is_err(), "{p}");
+        }
+        for p in [r"(a)\1", r"(a)\k<1>", r"(?<=12345)a", r"(?>12345)", r"\\12345", r"\(?12345", r"id=(\d+)12345", r"(?<n>12345)\k<n>", r"a{1,1000}"] {
+            assert!(!names_a_huge_group(p), "{p}");
+            assert!(build_regex(p).is_ok(), "{p}");
+        }
     }
 
     #[test]

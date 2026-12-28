@@ -136,7 +136,7 @@ impl PromptView {
                         .rounded_md()
                         .bg(t.bg_alt)
                         .text_sm()
-                        .font_family("monospace")
+                        .font_family(crate::theme::mono_font())
                         .child(SharedString::from(soft_wrap(&text)))),
                 );
                 buttons = buttons.child(button("up-close", tr("Close"), ButtonKind::Primary, &t).on_click(cx.listener(|v, _, w, _| v.finish(None, w))));

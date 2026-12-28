@@ -168,7 +168,7 @@ impl Render for Ruler {
             .items_center()
             .gap_1()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().px_1().text_xs().font_family("monospace").child(readout))
+            .child(div().px_1().text_xs().font_family(crate::theme::mono_font()).child(readout))
             .child(icon_button("redo", tr("Rotate (R)"), &t).size(px(24.0)).on_click(cx.listener(|r, _, w, cx| r.toggle_orientation(w, cx))))
             .child(icon_button("close", tr("Close (Esc)"), &t).size(px(24.0)).on_click(|_, w, _| w.remove_window()));
         let controls = if vertical { controls.bottom(px(4.0)).right(px(2.0)).flex_col() } else { controls.right(px(18.0)).bottom(px(4.0)) };

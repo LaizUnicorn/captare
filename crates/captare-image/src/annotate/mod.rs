@@ -128,6 +128,7 @@ pub struct Style {
     pub picked_color: Option<Rgba>,
     /// Resampling for inserted images (ShareX "Interpolation mode").
     pub image_filter: ImageFilter,
+    pub arrow_style: ArrowStyle,
 }
 
 /// Vertical text alignment (ShareX `AlignmentVertical`).
@@ -242,6 +243,7 @@ impl Default for Style {
             outline_width: None,
             picked_color: None,
             image_filter: ImageFilter::Bicubic,
+            arrow_style: ArrowStyle::Classic,
         }
     }
 }
@@ -253,6 +255,20 @@ pub enum ArrowHead {
     End,
     Start,
     Both,
+}
+
+/// How an arrow is drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum ArrowStyle {
+    /// A head with a notch at its back.
+    #[default]
+    Classic,
+    /// A plain triangle.
+    Triangle,
+    /// Two strokes, not filled.
+    Open,
+    /// The shaft grows from a point to the head.
+    Tapered,
 }
 
 /// How step markers are numbered.
@@ -339,6 +355,34 @@ pub enum ShapeKind {
     Clone { source: Rect },
     /// Color emoji scaled into the shape's rectangle.
     Emoji { emoji: String },
+}
+
+impl ShapeKind {
+    /// Its name for the log, without what it holds (typed text is private).
+    pub fn name(&self) -> &'static str {
+        match self {
+            ShapeKind::Rectangle => "rectangle",
+            ShapeKind::Ellipse => "ellipse",
+            ShapeKind::Line => "line",
+            ShapeKind::Arrow { .. } => "arrow",
+            ShapeKind::Freehand { .. } => "freehand line",
+            ShapeKind::FreehandArrow { .. } => "freehand arrow",
+            ShapeKind::Highlighter { .. } => "highlighter stroke",
+            ShapeKind::SmartEraser => "smart eraser",
+            ShapeKind::Text { .. } => "text",
+            ShapeKind::SpeechBalloon { .. } => "speech balloon",
+            ShapeKind::Step { .. } => "step",
+            ShapeKind::Blur => "blur",
+            ShapeKind::Pixelate => "pixelate",
+            ShapeKind::Highlight => "highlight",
+            ShapeKind::Magnify => "magnify",
+            ShapeKind::Spotlight => "spotlight",
+            ShapeKind::Image { .. } => "image",
+            ShapeKind::Cursor => "cursor",
+            ShapeKind::Clone { .. } => "clone",
+            ShapeKind::Emoji { .. } => "emoji",
+        }
+    }
 }
 
 mod b64 {
@@ -804,6 +848,21 @@ mod tests {
             assert!(changed > 200, "emoji drawn ({changed} px)");
         }
 
+        // Turned upside down, it is the same picture upside down.
+        let mut turned = shape(ShapeKind::Emoji { emoji: "👍".into() }, (40.0, 40.0), (100.0, 100.0));
+        turned.style.shadow = false;
+        let mut upright = Document::new(base.clone());
+        upright.add(turned.clone());
+        turned.rotation = 180.0;
+        let mut upside = Document::new(base.clone());
+        upside.add(turned);
+        let (a, b) = (upright.render(), upside.render());
+        let differ = |f: fn(u32) -> u32| (40..100).flat_map(|x| (40..100).map(move |y| (x, y))).map(|(x, y)| a.get_pixel(x, y).0[0].abs_diff(b.get_pixel(f(x), f(y)).0[0]) as u32).sum::<u32>();
+        if a != base {
+            let (same, flipped) = (differ(|v| v), differ(|v| 139 - v));
+            assert!(flipped * 2 < same, "turned: {flipped} against {same}");
+        }
+
         for ct in CursorType::all() {
             let mut d = Document::new(base.clone());
             let mut s = shape(ShapeKind::Cursor, (100.0, 60.0), (100.0, 60.0));
@@ -900,6 +959,24 @@ mod tests {
         d.crop = Some(Rect::new(0, 0, 30, 30));
         assert_eq!(d.color_at(Point::new(40.0, 40.0)), None, "cropped away");
         assert_eq!(d.color_at(Point::new(25.0, 25.0)), Some(Rgba([0, 0, 255, 255])));
+    }
+
+    #[test]
+    fn arrow_styles_differ_and_stay_in_their_bounds() {
+        let mut seen = Vec::new();
+        for style in [ArrowStyle::Classic, ArrowStyle::Triangle, ArrowStyle::Open, ArrowStyle::Tapered] {
+            let mut a = shape(ShapeKind::Arrow { head: ArrowHead::End, curved: false }, (30.0, 60.0), (160.0, 60.0));
+            a.style = Style { stroke: Rgba::BLACK, width: 8.0, shadow: false, arrow_style: style, ..Default::default() };
+            let b = a.bounds();
+            let mut doc = Document::new(RgbaImage::from_pixel(200, 120, image::Rgba([255, 255, 255, 255])));
+            doc.shapes.push(a);
+            let img = doc.render();
+            let dark = |x: u32, y: u32| img.get_pixel(x, y)[0] < 128;
+            assert!(dark(120, 60), "{style:?}: the shaft");
+            assert!((0..200).all(|x| (0..120).all(|y| !dark(x, y) || (b.x..b.right()).contains(&(x as i32)) && (b.y..b.bottom()).contains(&(y as i32)))), "{style:?}");
+            assert!(!seen.contains(&img), "{style:?} looks like another one");
+            seen.push(img);
+        }
     }
 
     #[test]

@@ -34,11 +34,12 @@ env:
   TEST_GIF: R0lGODlhQAAwAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAQAAwAAAIWgABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtGnRgAAh+QQBCgABACwAAAAAQAAwAIEAAP8AAAAAAAAAAAAIWgABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtGnRgAA7
 
 # captare-media, Captare's media helper, links video and sound codecs built from the git
-# submodules in third_party/codecs: every build checks them out (submodules: recursive)
+# submodules in third_party/codecs: every build fetches them (scripts/fetch-codecs.sh)
 # and needs a C/C++ compiler, CMake and NASM.
 
-# Caches (.github/actions/rust-cache): the tests, the .deb and the Windows package reuse the compiled dependencies and codecs of
-# the last run on main (only main writes them, so a pull request can't change what others get).
+# Caches (.github/actions/rust-cache): the tests, the .deb and the Windows package reuse the
+# compiled dependencies and codecs of the last run on main (only main writes them, so a pull
+# request can't change what others get).
 # The codecs are a crate of this workspace, which Cargo takes for changed when its files or
 # folders are newer than the build: both get an old date, and the cache's key has the hash of
 # their sources and of the versions of the tools that compile them, so that other sources or
@@ -73,6 +74,8 @@ jobs:
   linux-tests:
     name: Linux (${{ matrix.name }})
     runs-on: ubuntu-24.04
+    # Without a cache they take up to 40 minutes. A test that hangs would hold the machine for 6 hours.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -89,8 +92,11 @@ jobs:
       # GStreamer: what captare-media plays, decodes and records with on Linux.
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev tesseract-ocr tesseract-ocr-eng libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      # With retries, which the checkout's own `submodules` option doesn't have.
+      - &codec-sources
+        name: Codec sources
+        shell: bash
+        run: scripts/fetch-codecs.sh
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: ./.github/actions/rust-cache
         with:
@@ -132,15 +138,14 @@ jobs:
     steps:
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
       - uses: ./.github/actions/rust-cache
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy -p captare-media --features worker --all-targets --locked -- -D warnings
-      - run: sh scripts/clippy-release.sh
+      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+      - run: cargo clippy -p captare-media --features worker --all-targets --locked --keep-going -- -D warnings
+      - run: sh scripts/clippy-release.sh --keep-going
       - *trim-cache
 
   test:
@@ -160,8 +165,7 @@ jobs:
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel rustup sudo clang cmake nasm git libxkbcommon libxkbcommon-x11 libxcb wayland vulkan-icd-loader fontconfig freetype2 xdg-desktop-portal
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - run: rustup default stable
       # Only a release is worth the slowest optimisations (Cargo.toml's release profile): they
       # compile each crate on one core and optimise the whole program again when linking.
@@ -193,8 +197,7 @@ jobs:
     steps:
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - *quick-optimisations
       # Never for a release.
@@ -204,7 +207,7 @@ jobs:
       - run: scripts/build-release.sh --locked
       - name: cargo-deb
         run: |
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cargo-deb.deb" https://github.com/kornelski/cargo-deb/releases/download/v3.8.0/cargo-deb_3.8.0-1_amd64.deb
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/cargo-deb.deb" https://github.com/kornelski/cargo-deb/releases/download/v3.8.0/cargo-deb_3.8.0-1_amd64.deb
           echo "c6bd0a4affaa232814cc615b2597457f1d44fdfe1c8ebd643f3a491a1f244040  $RUNNER_TEMP/cargo-deb.deb" | sha256sum -c -
           sudo dpkg -i "$RUNNER_TEMP/cargo-deb.deb"
       - run: scripts/gen-shell-files.sh && cargo deb -p captare --no-build
@@ -223,8 +226,7 @@ jobs:
     steps:
       - run: dnf install -y gcc gcc-c++ clang cmake nasm git rpm-build tar desktop-file-utils pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - name: Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -263,8 +265,7 @@ jobs:
     steps:
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev librsvg2-bin
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - *quick-optimisations
       # captare and captare-media.
@@ -298,8 +299,7 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.freedesktop.Sdk.Extension.rust-stable//26.08
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       # The build's sandbox gets the checkout, not this job's environment.
       - name: Quicker optimisations, except for a release
         if: env.RELEASE_BUILD != 'true'
@@ -318,8 +318,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # The codecs' assembly. CMake and the C/C++ compiler (MSVC) are part of the runner's
       # image; NASM is a fixed release, checked by its SHA-256.
@@ -390,10 +389,9 @@ jobs:
     needs: [windows-app, windows-media]
     runs-on: windows-latest
     steps:
-      # The submodules have the codecs' licence texts.
+      # The codec sources: the package has their licence texts.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: windows-*
@@ -420,6 +418,7 @@ jobs:
   windows-tests:
     name: Windows (${{ matrix.name }})
     runs-on: windows-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -432,8 +431,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - *nasm
       - uses: ./.github/actions/rust-cache

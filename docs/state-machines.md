@@ -45,6 +45,7 @@ Code: `crates/captare/src/ui/recording.rs`, `crates/captare-capture/src/record/`
 | --- | --- |
 | Idle | no current recording, `STARTING` clear |
 | Selecting | `STARTING` and `SELECTING`, or `STARTING` with the overlay open |
+| Framing | `STARTING`, with the bar in `Phase::PreRecord`: the region can still be moved, and `GO` waits for Record |
 | Starting | `STARTING`: the portal's dialog, the countdown, the recorder's first moments |
 | Recording | `RecordingGlobal.current` holds the recording's slot, and the slot its `Recorder` |
 | Paused | as Recording, with `Recorder::paused_at` set |
@@ -66,7 +67,9 @@ Invariants:
 | From | Event | To | Notes |
 | --- | --- | --- | --- |
 | Idle | record | Selecting or Starting | refused while an overlay is open |
-| Selecting | region chosen | Starting | |
+| Selecting | region chosen | Framing or Starting | Framing only for a region chosen on the screen, if the setting is on |
+| Framing | Record on the bar | Starting | the bar, the outline and the webcam window stay |
+| Framing | record hotkey, stop, Esc or Cancel on the bar | Idle | `CANCEL` |
 | Selecting | overlay closed, `captare record stop` | Idle | |
 | Selecting | record hotkey | Selecting | ignored |
 | Starting | record hotkey, stop, Esc or Cancel on the bar | Idle | `CANCEL`; a recorder that runs already is discarded |
@@ -76,7 +79,8 @@ Invariants:
 | Paused | resume | Recording | a new part; an error leaves it Paused |
 | Recording, Paused | stop, record hotkey, quit | Finishing | a pause in progress ends first |
 | Recording | time limit, recorder ended | Finishing | only if it is still the current recording |
-| Recording, Paused | discard | Idle | its files are deleted |
+| Recording, Paused | discard | Idle | its files are deleted; the bar asks first, unless that is off |
+| Recording, Paused | restart | Starting | its files are deleted first, then the same is recorded again; left out while another recording starts |
 | Finishing | file written | Processing | |
 | Finishing | error | Idle | what was recorded is kept and named |
 | Processing | tasks done | Idle | |
@@ -189,6 +193,7 @@ Invariants:
 | Sending | another error, or no tries left | Falling back, or Failed |
 | Sending | the file was taken, unusable answer | Failed |
 | Waiting, Sending, Pausing, Falling back | Stop All Uploads | Stopped |
+| Sending, Pausing, Falling back | stopped alone (`progress::stop`) | Stopped; the others go on |
 
 ## Unsent Uploads
 

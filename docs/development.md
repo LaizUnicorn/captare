@@ -30,6 +30,9 @@ itself. In a clone made without `--recurse-submodules`, fetch them with:
 git submodule update --init --recursive
 ```
 
+`scripts/fetch-codecs.sh` does the same and tries again when one of their servers fails for
+a moment; CI uses it.
+
 ## 2. Install the Tools
 
 Every platform needs **Rust 1.95 or newer**, installed with [rustup](https://rustup.rs).
@@ -225,6 +228,8 @@ sh scripts/clippy-release.sh    # as a release build sees the code
 
   `CAPTARE_CODECS_NO_ASM=1` (another target folder) puts the parts that are otherwise
   assembly under it too.
+- **Fuzz tests:** [`fuzz/`](../fuzz/README.md) gives the readers of files and server replies
+  random broken input. Run its targets when you change a demuxer, a decoder or a parser.
 - **Formatting:** the code isn't formatted with `rustfmt`, so don't run `cargo fmt` on
   the whole project: it would rewrite thousands of unrelated lines. Match the style of
   the code around your change.
@@ -242,7 +247,9 @@ Debug → Debug Log shows the messages live. The module docs of
 [`crates/captare-core/src/logs.rs`](../crates/captare-core/src/logs.rs) say which level a
 message gets. Never log passwords, tokens, what the user typed, copied or uploaded, or the
 links of uploads; known secrets are hidden anyway, but that's only the safety net. A crash
-leaves `crash-*.txt` in the same folder.
+leaves `crash-*.txt` in the same folder, and so does a run that stopped reacting and was then
+ended from outside. `did!(...)` logs a step of the user; the freeze watch
+([`crates/captare/src/stall.rs`](../crates/captare/src/stall.rs)) names the last one.
 
 Captare also logs to standard error. `RUST_LOG` gives more detail there:
 
@@ -347,6 +354,9 @@ compile much faster, but are a bit larger and slower than the released ones.
 
 A run started by hand (`gh workflow run ci.yml --ref main`) is a release build: it makes every
 package exactly as a release ships it.
+
+[`fuzz.yml`](../.github/workflows/fuzz.yml) runs the [fuzz tests](../fuzz/README.md) every
+Monday.
 
 Each package is kept as a download on the run's page, so you can try a pull request's
 build without building it yourself.

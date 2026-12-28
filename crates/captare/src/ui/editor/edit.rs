@@ -5,6 +5,7 @@ use super::*;
 
 impl Editor {
     pub(super) fn commit(&mut self, cx: &mut Context<Self>) {
+        self.crop_box = None;
         self.dirty = true;
         self.revision = self.revision.wrapping_add(1);
         self.rerender(cx);
@@ -64,6 +65,7 @@ impl Editor {
             let (img, size) = task.await;
             let _ = this.update(cx, |e, cx| {
                 if e.render_generation == generation {
+                    e.shown_at = None;
                     if let Some(old) = e.rendered.replace(img) {
                         e.stale.push(old);
                     }
@@ -100,13 +102,68 @@ impl Editor {
     /// Push a finished new shape, select it and (optionally) switch to Select.
     pub(super) fn add_shape(&mut self, s: Shape, cx: &mut Context<Self>) {
         self.push_undo();
+        let b = s.bounds();
+        did!("editor: added {} at {},{}, {}×{}", s.kind.name(), b.x, b.y, b.w, b.h);
         self.doc.shapes.push(s);
         self.sel = vec![self.doc.shapes.len() - 1];
         self.renumber();
         if self.prefs.select_after_draw {
             self.tool = Tool::Select;
         }
+        self.grow_canvas();
         self.commit(cx);
+    }
+
+    /// Make the canvas larger when the selected shapes go past its edge. Part of the undo
+    /// step of what was done to them.
+    pub(super) fn grow_canvas(&mut self) {
+        if !self.prefs.grow_canvas || self.doc.canvas_padding > 0 {
+            return;
+        }
+        let region = self.doc.region();
+        // Effects and erasers change what is there: there is nothing past the edge.
+        let grows = |s: &&Shape| !matches!(s.kind, ShapeKind::Blur | ShapeKind::Pixelate | ShapeKind::Highlight | ShapeKind::Magnify | ShapeKind::Spotlight | ShapeKind::SmartEraser);
+        let boxes = self.sel.iter().filter_map(|i| self.doc.shapes.get(*i)).filter(grows).map(|s| s.bounds());
+        let [left, top, right, bottom] = boxes.fold([0; 4], |m, b| {
+            let n = room_needed(region, b);
+            std::array::from_fn(|i| m[i].max(n[i]))
+        });
+        let fits = |a: i32, b: i32, c: i32| a as i64 + b as i64 + c as i64 <= captare_image::MAX_DIMENSION as i64;
+        if [left, top, right, bottom] == [0; 4] || !fits(region.w, left, right) || !fits(region.h, top, bottom) {
+            return;
+        }
+        let part;
+        let whole = (region.w as u32, region.h as u32) == self.doc.base.dimensions();
+        let base = if whole {
+            &*self.doc.base
+        } else {
+            part = captare_image::ops::crop(&self.doc.base, region);
+            &part
+        };
+        let out = captare_image::ops::resize_canvas_margins(base, top, right, bottom, left, CRgba::TRANSPARENT);
+        self.doc.rebase(out, (1.0, 1.0), (left - region.x) as f32, (top - region.y) as f32);
+        // What is on the screen stays where it is.
+        if !self.fit {
+            let zoom = if self.last_zoom > 0.0 { self.last_zoom } else { 1.0 };
+            self.pan.0 += (right - left) as f32 / 2.0 * zoom;
+            self.pan.1 += (bottom - top) as f32 / 2.0 * zoom;
+        }
+        self.shown_at = Some([left as f32, top as f32, region.w as f32, region.h as f32]);
+        self.end_live_now();
+    }
+
+    /// Cut the image to the box drawn with the Crop tool.
+    pub(super) fn apply_crop(&mut self, cx: &mut Context<Self>) {
+        let Some((a, b)) = self.crop_box.take() else { return };
+        let r = captare_core::Rect::new(a.x.round() as i32, a.y.round() as i32, (b.x - a.x).round() as i32, (b.y - a.y).round() as i32);
+        if r != self.doc.region() && r.w > 0 && r.h > 0 {
+            self.push_undo();
+            self.doc.crop = Some(r);
+            did!("editor: cropped to {}×{} at {},{}", r.w, r.h, r.x, r.y);
+            self.tool = Tool::Select;
+            self.commit(cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn insert_sticker(&mut self, at: IPoint, cx: &mut Context<Self>) {
@@ -130,10 +187,15 @@ impl Editor {
     }
 
     pub(super) fn undo_(&mut self, cx: &mut Context<Self>) {
+        // A crop not applied yet is what goes first.
+        if self.crop_box.take().is_some() {
+            return cx.notify();
+        }
         // Text being typed holds its shape's position in the list, which may change here.
         self.finish_text(cx);
         if let Some(prev) = self.history.pop() {
             self.future.push(std::mem::replace(&mut self.doc, prev));
+            did!("editor: undo, {} shape(s) now", self.doc.shapes.len());
             self.sel.clear();
             self.undo_tag = None;
             self.restore_step_start();
@@ -142,9 +204,11 @@ impl Editor {
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
+        self.crop_box = None;
         self.finish_text(cx);
         if let Some(next) = self.future.pop() {
             self.history.push(std::mem::replace(&mut self.doc, next));
+            did!("editor: redo, {} shape(s) now", self.doc.shapes.len());
             self.sel.clear();
             self.undo_tag = None;
             self.restore_step_start();
@@ -265,6 +329,10 @@ impl Editor {
             cx,
         );
         cx.notify();
+    }
+
+    pub(super) fn set_arrow_style(&mut self, style: ArrowStyle, cx: &mut Context<Self>) {
+        self.apply(move |s| s.arrow_style = style, cx);
     }
 
     /// Straighten / bend the selected lines (the center handle bends them freely).
@@ -396,6 +464,7 @@ impl Editor {
             return;
         }
         let columns = dx >= dy;
+        did!("editor: cutting out {:.0} {}", if columns { dx } else { dy }, if columns { "columns" } else { "rows" });
         let (ox, oy) = self.view_origin();
         let (a, b) = if columns {
             ((start.x.min(end.x) - ox).max(0.0) as u32, (start.x.max(end.x) - ox).max(0.0) as u32)
@@ -444,6 +513,7 @@ impl Editor {
     /// that work is kept rather than replaced with a result made from the older image.
     pub(super) fn base_op_done(&mut self, revision: u64, cx: &mut Context<Self>) -> bool {
         self.op_busy = false;
+        log::debug!("editor: the image operation is done");
         if self.revision == revision && !self.editing_now() {
             return true;
         }
@@ -468,6 +538,7 @@ impl Editor {
 
     /// Image size: scale the image *and* the annotations (they stay editable).
     pub(super) fn resize_image(&mut self, w: u32, h: u32, cx: &mut Context<Self>) {
+        did!("editor: resizing the image to {w}×{h}");
         let region = self.doc.region();
         if w == 0 || h == 0 || region.w <= 0 || region.h <= 0 || (w as i32 == region.w && h as i32 == region.h) {
             return;
@@ -500,6 +571,7 @@ impl Editor {
     /// Canvas size: add (or, negative, remove) margins around the image; annotations
     /// move with the image.
     pub(super) fn resize_canvas(&mut self, top: i32, right: i32, bottom: i32, left: i32, color: CRgba, cx: &mut Context<Self>) {
+        did!("editor: canvas size, top {top}, right {right}, bottom {bottom}, left {left}");
         if top == 0 && right == 0 && bottom == 0 && left == 0 {
             return;
         }
@@ -523,6 +595,7 @@ impl Editor {
     }
 
     pub(super) fn apply_image_op(&mut self, op: ImageOp, cx: &mut Context<Self>) {
+        did!("editor: image operation {op:?}");
         use captare_core::effects::{ImageEffect as E, Rgba as R};
         self.finish_text(cx);
         if op == ImageOp::EffectsWindow {
@@ -627,10 +700,10 @@ impl Editor {
                         ImageOp::AutoCrop => ops::auto_crop(&flat, 8),
                         ImageOp::Border => fx(flat, &E::Border { width: 4, color: stroke }),
                         ImageOp::RoundedCorners => fx(flat, &E::RoundedCorners { radius: 16 }),
-                        ImageOp::Frame(style) => fx(flat, &E::WindowFrame { style, dark: false }),
+                        ImageOp::Frame(style) => fx(flat, &E::WindowFrame { style, dark: false, title: String::new(), corner_radius: 0, shadow_size: 0, padding: 0 }),
                         ImageOp::Shadow => fx(flat, &E::Shadow { radius: 18.0, offset_x: 0, offset_y: 8, color: R([0, 0, 0, 120]) }),
                         ImageOp::Showcase => match presets.iter().find(|p| p.name == "Showcase") {
-                            Some(p) => captare_image::effects::apply(flat, &p.effects),
+                            Some(p) => captare_image::effects::apply(flat, &p.active()),
                             None => captare_image::effects::apply(
                                 flat,
                                 &[
@@ -641,13 +714,22 @@ impl Editor {
                             ),
                         },
                         ImageOp::Preset(i) => match presets.get(i) {
-                            Some(p) => captare_image::effects::apply(flat, &p.effects),
+                            Some(p) => captare_image::effects::apply(flat, &p.active()),
                             None => flat,
                         },
                         ImageOp::Grayscale => fx(flat, &E::Grayscale),
                         ImageOp::Invert => fx(flat, &E::Invert),
                         ImageOp::Sharpen => fx(flat, &E::Sharpen),
                         ImageOp::InnerShadow => fx(flat, &E::InnerShadow { size: 24, color: R([0, 0, 0, 140]) }),
+                        ImageOp::Flatten => flat,
+                        ImageOp::BgShowcase { pad, radius, shadow, from, to } => captare_image::effects::apply(
+                            flat,
+                            &[
+                                E::RoundedCorners { radius },
+                                E::Shadow { radius: shadow, offset_x: 0, offset_y: (shadow * 0.4).round() as i32, color: R([0, 0, 0, 110]) },
+                                E::BackgroundGradient { from, to, angle: 135.0, padding: pad, radius: 0 },
+                            ],
+                        ),
                         ImageOp::ClearCrop | ImageOp::EffectsWindow => flat,
                     }
                 })
@@ -677,6 +759,14 @@ impl Insert {
 
 /// Whether a drag changes the document (and holds shape indices or an undo step taken for
 /// it). Panning and the selection box don't.
+/// How much larger (left, top, right, bottom) `region` must be to hold `b` with a small margin.
+fn room_needed(region: captare_core::Rect, b: captare_core::Rect) -> [i32; 4] {
+    const MARGIN: i32 = 16;
+    // The bounds are a little larger than what is drawn.
+    let need = |over: i32| if over > 2 { over + MARGIN } else { 0 };
+    [need(region.x - b.x), need(region.y - b.y), need(b.right() - region.right()), need(b.bottom() - region.bottom())]
+}
+
 fn drag_edits(d: &Drag) -> bool {
     !matches!(d, Drag::Pan { .. } | Drag::Marquee { .. })
 }
@@ -780,6 +870,16 @@ mod edit_tests {
 #[cfg(test)]
 mod undo_memory_tests {
     use super::*;
+
+    #[test]
+    fn the_canvas_grows_only_where_something_sticks_out() {
+        let r = |x, y, w, h| captare_core::Rect::new(x, y, w, h);
+        let region = r(10, 10, 100, 50);
+        assert_eq!(room_needed(region, r(20, 20, 50, 20)), [0; 4]);
+        assert_eq!(room_needed(region, r(9, 9, 102, 52)), [0; 4], "a hair over is only the edge's own softness");
+        assert_eq!(room_needed(region, r(-20, 20, 200, 10)), [46, 0, 86, 0]);
+        assert_eq!(room_needed(region, r(50, 0, 10, 100)), [0, 26, 0, 56]);
+    }
 
     #[test]
     fn shared_images_count_once_and_the_current_one_not_at_all() {

@@ -2,7 +2,8 @@
 //! tiles, content), their cards and rows, and the full-size preview (lightbox).
 
 use super::*;
-use captare_core::config::HomeView;
+use captare_core::config::{HomeClick, HomeNames, HomeView};
+use crate::ui::drag_out::Dragged;
 
 /// Smallest history card width in the Large Icons view; cards grow to fill the row.
 const CARD_MIN_W: f32 = 188.0;
@@ -19,6 +20,16 @@ pub(super) enum Linked {
     Loading,
     Ready(std::path::PathBuf),
     Failed(String),
+}
+
+/// State of an entry backed by an archive or backup inside the Home lightbox.
+pub(super) enum StoredPreview {
+    Loading,
+    Ready(std::path::PathBuf, crate::history_sources::StoredSource),
+    Remote(crate::history_sources::StoredSource),
+    Locked(crate::history_sources::StoredSource, captare_tools::archive::Locked),
+    Missing,
+    Failed(String, crate::history_sources::StoredSource),
 }
 
 /// The largest file loaded from a link.
@@ -202,9 +213,20 @@ fn entry_dims(e: &HistoryEntry) -> Option<String> {
 fn entry_type(e: &HistoryEntry) -> String {
     let ext = match e.kind {
         EntryKind::Image | EntryKind::Video | EntryKind::File => std::path::Path::new(&e.file_name).extension().and_then(|x| x.to_str()).filter(|x| !x.is_empty() && x.len() <= 8),
-        EntryKind::Text | EntryKind::Url => None,
+        // Named after their contents until they are files.
+        EntryKind::Text | EntryKind::Url => e.file_path.as_ref().and_then(|p| p.extension()).and_then(|x| x.to_str()),
     };
     ext.map(str::to_uppercase).unwrap_or_else(|| crate::ui::history_window::kind_label(e.kind).to_string())
+}
+
+/// Text for the preview: a very long one is cut (the file has all of it).
+fn shown_text(text: &str) -> String {
+    const MOST: usize = 20_000;
+    let shown = match text.char_indices().nth(MOST) {
+        Some((i, _)) => format!("{}…", &text[..i]),
+        None => text.to_string(),
+    };
+    shown.replace('\t', crate::ui::history_window::TAB)
 }
 
 /// Where it is: the destination it went to, else the folder of its file.
@@ -219,7 +241,33 @@ fn click_entry(mw: &mut MainWindow, id: i64, i: usize, ev: &gpui::ClickEvent, wi
         mw.mark(id, m.shift, window, cx);
     } else {
         mw.marked.clear();
-        mw.open_preview(i, window, cx);
+        if !click_action(mw, id, cx) {
+            mw.open_preview(i, window, cx);
+        }
+    }
+}
+
+/// What a click does instead of opening the preview; false: that's what it does.
+fn click_action(mw: &mut MainWindow, id: i64, cx: &mut Context<MainWindow>) -> bool {
+    use crate::ui::entry_menu::{Key, run};
+    let click = AppState::config(cx).history.home_click;
+    if click == HomeClick::Preview {
+        return false;
+    }
+    let entries = mw.entries_of(&[id].into(), cx);
+    match click {
+        HomeClick::Preview => false,
+        HomeClick::OpenFile => run(Key::Open, &entries, cx),
+        HomeClick::OpenFolder => run(Key::OpenFolder, &entries, cx),
+        HomeClick::Edit => run(Key::Edit, &entries, cx),
+        HomeClick::OpenLink => match entries.first().and_then(|e| e.best_url()) {
+            Some(url) => {
+                let url = url.to_string();
+                AppState::get(cx).commands.send(Command::OpenUrl { url });
+                true
+            }
+            None => false,
+        },
     }
 }
 
@@ -315,6 +363,12 @@ pub(crate) fn alert_corner(alert: impl IntoElement, out: f32, size: f32, t: &The
     alert_disc(alert, -out, size).bg(t.bg)
 }
 
+/// The mark of an entry whose file is only in an archive or backup, with which one as its
+/// tooltip. It goes where the exclamation mark would be.
+pub(crate) fn stored_icon(id: String, mark: &crate::history_sources::StoredMark, size: f32, t: &Theme) -> gpui::Stateful<gpui::Div> {
+    div().id(ElementId::Name(id.into())).flex_none().flex().items_center().child(icon(mark.icon(), t.accent, size)).tooltip(text_tooltip(mark.tip()))
+}
+
 /// The word typed to clear the history, in the interface's language: the dialog shows it,
 /// checks it and Settings names it, all from here.
 pub(crate) fn clear_history_word() -> &'static str {
@@ -376,6 +430,14 @@ pub(super) fn clear_history(type_to_clear: bool, cx: &mut Context<MainWindow>) {
             }
             mw.close_preview();
             mw.history = Default::default();
+            mw.stored.clear();
+            mw.linked.clear();
+            mw.stored_passwords.clear();
+            mw.stored_key_files.clear();
+            mw.thumbs_checked.clear();
+            mw.hover_anim = None;
+            crate::history_sources::invalidate();
+            crate::ui::archive_window::refresh(cx);
             refresh_history(cx);
         });
     })
@@ -386,21 +448,54 @@ impl MainWindow {
     /// Minimal history card: thumbnail (click to preview) and file name. Every action is
     /// in the right-click menu (also reachable from the "⋯" button shown on hover).
     /// `small`: the Small Icons view (smaller icon, star, button and name).
+    /// Start or stop playing an animated image thumbnail on hover.
+    pub(super) fn set_hover_anim(&mut self, id: i64, path: Option<std::path::PathBuf>, hovered: bool, cx: &mut Context<Self>) {
+        if !hovered {
+            if self.hover_anim.as_ref().is_some_and(|(cur, _, _)| *cur == id) {
+                self.hover_anim = None;
+                cx.notify();
+            }
+            return;
+        }
+        let Some(p) = path.filter(|p| crate::ui::player::maybe_animated(p) && p.exists()) else { return };
+        if self.hover_anim.as_ref().is_some_and(|(cur, _, _)| *cur == id) {
+            return;
+        }
+        let ent = crate::ui::player::Player::open(p, false, cx);
+        let sub = cx.observe(&ent, |_, _, cx| cx.notify());
+        self.hover_anim = Some((id, ent, sub));
+        cx.notify();
+    }
+
+    /// Current animation frame for `id` while hovered (if animated and decoded).
+    pub(super) fn hover_frame(&self, id: i64, cx: &App) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        self.hover_anim.as_ref().filter(|(cur, _, _)| *cur == id).and_then(|(_, p, _)| p.read(cx).picture())
+    }
+
     pub(super) fn history_card(&self, e: &HistoryEntry, i: usize, thumb_h: f32, small: bool, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let id = e.id;
         let thumb = self.thumbs.get(&id).cloned();
+        let has_thumb = thumb.is_some();
+        let anim_frame = self.hover_frame(id, cx);
+        let anim_path = e.file_path.clone().filter(|p| crate::ui::player::maybe_animated(p));
+        let is_video = crate::ui::player::is_video_entry(e.kind, &e.file_name);
         let kind_icon = crate::ui::history_window::kind_icon(e.kind);
         let menu_open = self.menu.open == Some(MenuKey::History(id));
         let marked = self.marked.contains(&id);
         let group: SharedString = format!("hcard-{id}").into();
         let accent = t.accent;
-        div()
-            .id(ElementId::Name(format!("hist-{id}").into()))
+        let names = AppState::config(cx).history.home_names;
+        self.draggable(div().id(ElementId::Name(format!("hist-{id}").into())), id, cx)
             .group(group.clone())
             .min_w_0()
             .flex()
-            .flex_col()
+            .map(|d| if names == HomeNames::Above { d.flex_col_reverse() } else { d.flex_col() })
             .gap_1()
+            .when_some(anim_path, |d, p| {
+                d.on_hover(cx.listener(move |mw, hovered: &bool, _, cx| {
+                    mw.set_hover_anim(id, (*hovered).then(|| p.clone()), *hovered, cx);
+                }))
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |mw, ev: &gpui::MouseDownEvent, window, cx| {
@@ -427,10 +522,12 @@ impl MainWindow {
                     .group_hover(group.clone(), move |s| s.border_color(accent))
                     .cursor_pointer()
                     .on_click(cx.listener(move |mw, ev: &gpui::ClickEvent, window, cx| click_entry(mw, id, i, ev, window, cx)))
-                    .child(match thumb {
-                        Some(thumb) => img(thumb).max_w_full().max_h_full().into_any_element(),
-                        None => icon(kind_icon, t.text_muted, if small { 22.0 } else { 32.0 }).into_any_element(),
+                    .child(match (anim_frame, thumb) {
+                        (Some(frame), _) => img(frame).max_w_full().max_h_full().into_any_element(),
+                        (None, Some(thumb)) => img(thumb).max_w_full().max_h_full().into_any_element(),
+                        (None, None) => crate::ui::history_window::text_thumb(e, thumb_h, t).unwrap_or_else(|| icon(kind_icon, t.text_muted, if small { 22.0 } else { 32.0 }).into_any_element()),
                     })
+                    .when(has_thumb && is_video, |d| d.child(crate::ui::player::video_watermark(if small { 12.0 } else { 22.0 })))
                     .children(type_badge(&e.file_name, small, cx))
                     .when(e.favorite, |d| d.child(if small { star_disc(3.0, 16.0, 10.0, t) } else { star_disc(5.0, 22.0, 14.0, t) }))
                     .children(self.file_alert(id, if small { 12.0 } else { 16.0 }, t).map(|a| if small { alert_disc(a, 3.0, 16.0) } else { alert_disc(a, 5.0, 22.0) }))
@@ -440,7 +537,8 @@ impl MainWindow {
                         self.more_button(id, 26.0, 16.0, &group, menu_open, t, cx).absolute().top(px(4.0)).right(px(4.0))
                     }),
             )
-            .child(
+            .when(names != HomeNames::Hidden, |d| {
+                d.child(
                 div()
                     .px_1()
                     .flex()
@@ -458,7 +556,8 @@ impl MainWindow {
                             .tooltip(text_tooltip(e.file_name.clone()))
                             .child(e.file_name.clone()),
                     ),
-            )
+                )
+            })
     }
 
     /// The "⋯" button that opens an entry's menu: shown while the pointer is on the entry
@@ -491,24 +590,43 @@ impl MainWindow {
     }
 
     /// The thumbnail of an entry in a `w` x `h` box, else the icon of its kind.
-    fn thumb_box(&self, e: &HistoryEntry, w: f32, h: f32, icon_size: f32, t: &Theme) -> gpui::Div {
-        let inner = match self.thumbs.get(&e.id).cloned() {
-            Some(p) => img(p).max_w_full().max_h_full().into_any_element(),
-            None => icon(crate::ui::history_window::kind_icon(e.kind), t.text_muted, icon_size).into_any_element(),
+    fn thumb_box(&self, e: &HistoryEntry, w: f32, h: f32, icon_size: f32, t: &Theme, cx: &App) -> gpui::Div {
+        let thumb = self.thumbs.get(&e.id).cloned();
+        let has_thumb = thumb.is_some();
+        let anim_frame = self.hover_frame(e.id, cx);
+        let is_video = crate::ui::player::is_video_entry(e.kind, &e.file_name);
+        let inner = match (anim_frame, thumb) {
+            (Some(frame), _) => img(frame).max_w_full().max_h_full().into_any_element(),
+            (None, Some(p)) => img(p).max_w_full().max_h_full().into_any_element(),
+            (None, None) => crate::ui::history_window::text_thumb(e, h, t).unwrap_or_else(|| icon(crate::ui::history_window::kind_icon(e.kind), t.text_muted, icon_size).into_any_element()),
         };
-        div().relative().flex_none().w(px(w)).h(px(h)).flex().items_center().justify_center().rounded(px(t.radius)).overflow_hidden().bg(t.bg_alt).child(inner)
+        div()
+            .relative()
+            .flex_none()
+            .w(px(w))
+            .h(px(h))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(t.radius))
+            .overflow_hidden()
+            .bg(t.bg_alt)
+            .child(inner)
+            .when(has_thumb && is_video, |d| d.child(crate::ui::player::video_watermark((w.min(h) * 0.36).clamp(8.0, 20.0))))
     }
 
     /// An entry of the List, Details, Tiles or Content view: a click previews it (Ctrl or
     /// Shift marks it), a right-click opens its menu. Highlighted while marked, while its
     /// menu is open and under the pointer; `boxed` draws a border like the cards'.
     /// Also gives its hover group, whether its menu is open and whether it is highlighted.
-    fn entry_row(&self, id: i64, i: usize, h: f32, boxed: bool, t: &Theme, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, SharedString, bool, bool) {
+    fn entry_row(&self, e: &HistoryEntry, i: usize, h: f32, boxed: bool, t: &Theme, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, SharedString, bool, bool) {
+        let id = e.id;
         let menu_open = self.menu.open == Some(MenuKey::History(id));
         let marked = self.marked.contains(&id);
         let lit = menu_open || marked;
         let group: SharedString = format!("hcard-{id}").into();
         let (accent, hover) = (t.accent, t.surface_hover);
+        let anim_path = e.file_path.clone().filter(|p| crate::ui::player::maybe_animated(p));
         let row = div()
             .id(ElementId::Name(format!("hist-{id}").into()))
             .group(group.clone())
@@ -520,6 +638,11 @@ impl MainWindow {
             .items_center()
             .rounded(px(t.radius + if boxed { 2.0 } else { 0.0 }))
             .cursor_pointer()
+            .when_some(anim_path, |d, p| {
+                d.on_hover(cx.listener(move |mw, hovered: &bool, _, cx| {
+                    mw.set_hover_anim(id, (*hovered).then(|| p.clone()), *hovered, cx);
+                }))
+            })
             .when(lit, |d| d.bg(t.selection_bg()))
             .when(!lit, |d| d.hover(move |s| s.bg(hover)))
             .when(boxed, |d| {
@@ -533,13 +656,42 @@ impl MainWindow {
                     mw.open_history_menu(id, ev.position, window, cx);
                 }),
             );
-        (row, group, menu_open, lit)
+        (self.draggable(row, id, cx), group, menu_open, lit)
+    }
+
+    /// Let an entry's file, or those of all marked ones, be dragged into another program.
+    fn draggable(&self, el: gpui::Stateful<gpui::Div>, id: i64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let view = cx.weak_entity();
+        let accent = Theme::get(cx).accent;
+        let onto = view.clone();
+        // Pictures dropped on another one: the Image Combiner opens with all of them.
+        let el = el.drag_over::<Dragged>(move |s, _, _, _| s.bg(with_alpha(accent, 0.25))).on_drop(move |d: &Dragged, _, cx| {
+            let from = d.files(cx);
+            let mut files = onto.update(cx, |mw, cx| crate::ui::entry_menu::files(&mw.entries_of(&[id].into(), cx))).unwrap_or_default();
+            if from.iter().any(|f| files.contains(f)) {
+                return;
+            }
+            files.extend(from);
+            if files.len() > 1 && files.iter().all(|f| crate::ui::entry_menu::is_picture(f)) {
+                crate::ui::tools::open_files(crate::ui::tools::Tool::Combiner, files, cx);
+            }
+        });
+        crate::ui::drag_out::drag_out(el, move |cx| {
+            view.update(cx, |mw, cx| {
+                let ids = if mw.marked.contains(&id) { mw.marked.iter().copied().collect() } else { [id].into() };
+                crate::ui::entry_menu::files(&mw.entries_of(&ids, cx))
+            })
+            .unwrap_or_default()
+        })
     }
 
     /// The exclamation mark of an entry whose file is gone, damaged or was never saved, with
-    /// what is wrong as its tooltip. It goes on the picture ([`alert_disc`], [`alert_corner`]).
+    /// what is wrong as its tooltip, or the mark of one whose file is only in an archive or
+    /// backup. It goes on the picture ([`alert_disc`], [`alert_corner`]).
     fn file_alert(&self, id: i64, size: f32, t: &Theme) -> Option<gpui::Stateful<gpui::Div>> {
-        let state = *self.file_states.get(&id)?;
+        let Some(&state) = self.file_states.get(&id) else {
+            return self.stored_marks.get(&id).map(|m| stored_icon(format!("hist-stored-{id}"), m, size, t));
+        };
         Some(
             div()
                 .id(ElementId::Name(format!("hist-alert-{id}").into()))
@@ -573,23 +725,23 @@ impl MainWindow {
                 self.history_card(e, i, lay.thumb_h, view == HomeView::SmallIcons, t, cx).into_any_element()
             }
             HomeView::List => {
-                let (row, group, menu_open, lit) = self.entry_row(id, i, h, false, t, cx);
+                let (row, group, menu_open, lit) = self.entry_row(e, i, h, false, t, cx);
                 row.gap_2()
                     .px_1()
                     .text_sm()
                     .tooltip(text_tooltip(e.file_name.clone()))
-                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t).rounded(px(3.0)).children(self.file_alert(id, 12.0, t).map(|a| alert_corner(a, 0.0, 13.0, t))))
+                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t, cx).rounded(px(3.0)).children(self.file_alert(id, 12.0, t).map(|a| alert_corner(a, 0.0, 13.0, t))))
                     .child(self.entry_name(e, lit, t))
                     .child(self.more_button(id, 22.0, 14.0, &group, menu_open, t, cx))
                     .into_any_element()
             }
             HomeView::Details => {
-                let (row, group, menu_open, lit) = self.entry_row(id, i, h, false, t, cx);
+                let (row, group, menu_open, lit) = self.entry_row(e, i, h, false, t, cx);
                 let cell = |w: f32, text: String| div().w(px(w)).flex_none().truncate().text_color(t.text_muted).child(text);
                 row.gap_3()
                     .px_3()
                     .text_sm()
-                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t).rounded(px(3.0)).children(self.file_alert(id, 12.0, t).map(|a| alert_corner(a, 0.0, 13.0, t))))
+                    .child(self.thumb_box(e, lay.thumb_h, lay.thumb_h, 14.0, t, cx).rounded(px(3.0)).children(self.file_alert(id, 12.0, t).map(|a| alert_corner(a, 0.0, 13.0, t))))
                     .child(self.entry_name(e, lit, t))
                     .when(cols.date, |d| d.child(cell(DATE_W, entry_date(e))))
                     .when(cols.kind, |d| d.child(cell(TYPE_W, entry_type(e))))
@@ -600,13 +752,13 @@ impl MainWindow {
                     .into_any_element()
             }
             HomeView::Tiles => {
-                let (row, group, menu_open, lit) = self.entry_row(id, i, h, true, t, cx);
+                let (row, group, menu_open, lit) = self.entry_row(e, i, h, true, t, cx);
                 let thumb_w = (lay.thumb_h * 1.5).round();
                 let more = [e.size.map(human_size), entry_dims(e)].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
                 row.gap_3()
                     .p_2()
                     .pr(px(32.0))
-                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))).children(self.file_alert(id, 13.0, t).map(|a| alert_disc(a, 3.0, 18.0))))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 24.0, t, cx).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(3.0, 18.0, 11.0, t))).children(self.file_alert(id, 13.0, t).map(|a| alert_disc(a, 3.0, 18.0))))
                     .child(
                         div()
                             .flex_1()
@@ -629,7 +781,7 @@ impl MainWindow {
                     .into_any_element()
             }
             HomeView::Content => {
-                let (row, group, menu_open, lit) = self.entry_row(id, i, h, false, t, cx);
+                let (row, group, menu_open, lit) = self.entry_row(e, i, h, false, t, cx);
                 let thumb_w = (lay.thumb_h * 1.5).round();
                 let line = |text: String| div().text_xs().truncate().text_color(t.text_muted).child(text);
                 let join = |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
@@ -658,7 +810,7 @@ impl MainWindow {
                     .when(!place.is_empty(), |d| d.child(line(place)));
                 row.gap_4()
                     .px_3()
-                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))).children(self.file_alert(id, 14.0, t).map(|a| alert_disc(a, 4.0, 20.0))))
+                    .child(self.thumb_box(e, thumb_w, lay.thumb_h, 28.0, t, cx).children(type_badge(&e.file_name, true, cx)).when(e.favorite, |d| d.child(star_disc(4.0, 20.0, 12.0, t))).children(self.file_alert(id, 14.0, t).map(|a| alert_disc(a, 4.0, 20.0))))
                     .child(info)
                     .when(side, |d| {
                         d.child(
@@ -720,16 +872,28 @@ impl MainWindow {
             .collect()
     }
 
-    /// The View button next to Clear History.
+    /// The View icon button next to Clear History.
     fn view_button(&self, view: HomeView, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let open = self.menu.open == Some(MenuKey::HomeView);
-        let (fg, muted) = if open { (t.accent_text, t.accent_text) } else { (t.text, t.text_muted) };
-        button("home-view", "", if open { ButtonKind::Primary } else { ButtonKind::Normal }, t)
-            .child(icon(view_icon(view), fg, 16.0))
-            .child(tr("View"))
-            .child(icon("chevron-down", muted, 14.0))
+        let hover = t.surface_hover;
+        let b = div()
+            .id("home-view")
+            .h(px(32.0))
+            .px_1()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap_0p5()
+            .rounded(px(t.radius))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(|s| s.opacity(0.8))
+            .child(icon(view_icon(view), t.text, 18.0))
+            .child(icon("chevron-down", t.text_muted, 12.0))
             .tooltip(text_tooltip(view_label(view)))
             .on_click(cx.listener(|mw, ev: &gpui::ClickEvent, window, cx| {
+                did!("clicked: View (home-view)");
                 if mw.menu.open == Some(MenuKey::HomeView) {
                     mw.menu.close();
                 } else {
@@ -737,21 +901,57 @@ impl MainWindow {
                     mw.focus.focus(window, cx);
                 }
                 cx.notify();
-            }))
+            }));
+        selectable(b, open, t)
     }
 
-    /// The Favorites button next to View: only the favorites, or everything again.
+    /// The Favorites icon button next to View: only the favorites, or everything again.
     fn favorites_button(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let on = self.history_favorites;
-        button("home-favorites", "", if on { ButtonKind::Primary } else { ButtonKind::Normal }, t)
-            .child(icon("star", if on { t.accent_text } else { t.warning }, 16.0))
-            .child(tr("Favorites"))
+        let hover = t.surface_hover;
+        let b = div()
+            .id("home-favorites")
+            .size(px(32.0))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(t.radius))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(|s| s.opacity(0.8))
+            .child(icon("star", t.warning, 18.0))
             .tooltip(text_tooltip(tr("Favorites Only")))
             .on_click(cx.listener(move |mw, _, _, cx| {
+                did!("clicked: Favorites (home-favorites)");
                 mw.history_favorites = !on;
                 mw.history_dirty = true;
                 mw.home_to_top();
                 cx.notify();
+            }));
+        selectable(b, on, t)
+    }
+
+    /// The Clear History icon button (red trash icon matching the theme's danger colour).
+    fn clear_history_button(&self, nothing_to_clear: bool, type_to_clear: bool, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let hover = t.surface_hover;
+        div()
+            .id("clear-history")
+            .size(px(32.0))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(t.radius))
+            .cursor_pointer()
+            .when(nothing_to_clear, |b| b.opacity(0.55))
+            .hover(move |s| s.bg(hover))
+            .active(|s| s.opacity(0.8))
+            .child(icon("trash", t.danger, 17.0))
+            .tooltip(tooltip_text(tr("Clear History")))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                did!("clicked: Clear History (clear-history)");
+                clear_history(type_to_clear, cx);
             }))
     }
 
@@ -787,7 +987,10 @@ impl MainWindow {
         // each stretched to share the leftover space. Only the visible rows are built
         // (uniform list), so long histories stay fast.
         let view = AppState::config(cx).history.home_view;
-        let lay = layout(view, f32::from(window.viewport_size().width) - SIDEBAR_W - HISTORY_PAGE_PAD);
+        let mut lay = layout(view, f32::from(window.viewport_size().width) - SIDEBAR_W - HISTORY_PAGE_PAD);
+        if AppState::config(cx).history.home_names == HomeNames::Hidden && icon_size(view).is_some() {
+            lay.row_h = lay.thumb_h + lay.gap_y;
+        }
         let cols = lay.cols;
         let details = details_columns(lay.item_w);
         // Another view (or width): keep the entry that was at the top in sight.
@@ -849,6 +1052,7 @@ impl MainWindow {
         let view_button = self.view_button(view, t, cx);
         let favorites_button = self.favorites_button(t, cx);
         let type_to_clear = AppState::config(cx).history.type_to_clear;
+        let clear_button = self.clear_history_button(nothing_to_clear, type_to_clear, t, cx);
         div()
             .size_full()
             .p_6()
@@ -857,9 +1061,27 @@ impl MainWindow {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().flex().items_center().gap_3().pr(px(12.0)).child(heading(tr("Home"), t)).children(count).child(div().flex_1()).child(favorites_button).child(view_button).child(
-                button("clear-history", tr("Clear History"), ButtonKind::Danger, t).when(nothing_to_clear, |b| b.opacity(0.5)).on_click(cx.listener(move |_, _, _, cx| clear_history(type_to_clear, cx))),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .pr(px(12.0))
+                    .child(heading(tr("Home"), t))
+                    .children(count)
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(icon_button("rotate-right", tr("Scan Captare Folders, Archives & Backups"), t).on_click(cx.listener(|mw, _, _, cx| mw.scan_all_sources(cx))))
+                            .child(favorites_button)
+                            .child(view_button)
+                            .child(div().flex_none().w(px(1.0)).h(px(18.0)).mx_1().bg(t.border))
+                            .child(clear_button),
+                    ),
+            )
             .child(div().flex().flex_wrap().gap_3().items_center().pr(px(12.0)).child(div().flex_1().min_w(px(220.0)).flex().items_center().gap_1().child(div().flex_1().min_w_0().child(search_el)).child(search_help("history-search-help", &typed, t))).child(segmented(
                 "hkind",
                 &kinds,
@@ -896,7 +1118,7 @@ impl MainWindow {
         let keep = AppState::config(cx).history.keep_thumbnails;
         let hist = AppState::get(cx).history.clone();
         cx.spawn(async move |this, cx| {
-            type Found = (i64, Option<std::path::PathBuf>, Option<FileState>);
+            type Found = (i64, Option<std::path::PathBuf>, Option<FileState>, Option<crate::history_sources::StoredMark>);
             let mut todo = todo.into_iter();
             // Shown every so often: making the thumbnails of files found in a folder takes a
             // while.
@@ -910,15 +1132,26 @@ impl MainWindow {
                             && let Some((id, kind, file, linked)) = todo.next()
                         {
                             let record = file.as_deref().and_then(|p| hist.lock().ok()?.hash_record(p).ok().flatten());
-                            let state = FileState::of(kind, file.as_deref(), linked, record.as_ref());
-                            found.push((id, card_picture(id, kind, file, keep), state));
+                            let mut state = FileState::of(kind, file.as_deref(), linked, record.as_ref());
+                            let mut pic = card_picture(id, kind, file.clone(), keep);
+                            let mut mark = None;
+                            if matches!(state, Some(FileState::Missing | FileState::NotSaved))
+                                && let Some(src) = crate::history_sources::lookup_blocking(&hist, id)
+                            {
+                                state = None;
+                                mark = Some(crate::history_sources::StoredMark::of(&src));
+                                if pic.is_none() {
+                                    pic = crate::history_sources::cached_thumb(&src);
+                                }
+                            }
+                            found.push((id, pic, state, mark));
                         }
                         (todo, found)
                     })
                     .await;
                 todo = rest;
                 let r = this.update(cx, |mw, cx| {
-                    for (id, p, state) in found {
+                    for (id, p, state, mark) in found {
                         match p {
                             Some(p) => mw.thumbs.insert(id, p),
                             None => mw.thumbs.remove(&id),
@@ -926,6 +1159,10 @@ impl MainWindow {
                         match state {
                             Some(s) => mw.file_states.insert(id, s),
                             None => mw.file_states.remove(&id),
+                        };
+                        match mark {
+                            Some(m) => mw.stored_marks.insert(id, m),
+                            None => mw.stored_marks.remove(&id),
                         };
                     }
                     cx.notify();
@@ -956,20 +1193,175 @@ impl MainWindow {
         self.player.clone()
     }
 
-    /// For a picture or video that is no longer on this computer: a button that gets it from
-    /// its archive or its link (only on request: nothing is contacted by just looking).
+    /// For a picture or video that is no longer on this computer: load it inline from its
+    /// archive or backup (prompting for password/key if encrypted, or on click if remote),
+    /// or from its link.
     fn only_linked(&mut self, e: &HistoryEntry, here: bool, t: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        if here || !matches!(e.kind, EntryKind::Image | EntryKind::Video) {
+        if here {
             return None;
         }
         let id = e.id;
         let at = || div().absolute().bottom(px(16.0)).left_0().right_0().flex().flex_col().items_center().gap_2().text_sm().text_color(gpui::rgb(0xeeeeee));
-        if crate::ui::archive_window::is_archived(id, cx) {
+        if let Some(st) = self.stored.get(&id) {
+            match st {
+                StoredPreview::Loading => return Some(at().child(tr("Loading from archive/backup…"))),
+                StoredPreview::Ready(_, _) => return None,
+                StoredPreview::Remote(src) => {
+                    let sk = src.stored_kind();
+                    let label = src.label();
+                    let is_archive = matches!(sk, crate::history_sources::StoredKind::Archive);
+                    return Some(
+                        at().child(div().text_xs().text_color(gpui::rgb(0xcccccc)).child(format!("{} · {label}", sk.badge())))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("lb-load-stored", tr("Load from Archive/Backup"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                        cx.stop_propagation();
+                                        mw.load_stored(id, true, cx);
+                                    })))
+                                    .when(is_archive, |d| {
+                                        d.child(button("lb-archived", tr("Open in Archive Window"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                            cx.stop_propagation();
+                                            mw.close_preview();
+                                            crate::ui::archive_window::open_history_entry(id, cx);
+                                            cx.notify();
+                                        })))
+                                    }),
+                            ),
+                    );
+                }
+                StoredPreview::Locked(src, locked) => {
+                    let label = src.label();
+                    let container = src.container_path().to_path_buf();
+                    let cancel_src = src.clone();
+                    let is_pw = matches!(locked, captare_tools::archive::Locked::Password);
+                    let pw_count = self.stored_pw_input.read(cx).as_str().chars().count().min(40);
+                    let box_bg = with_alpha(gpui::rgb(0x000000), 0.85);
+                    let mut card_el = div()
+                        .id("lb-unlock-card")
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .px_4()
+                        .py_3()
+                        .rounded(px(t.radius))
+                        .bg(box_bg)
+                        .border_1()
+                        .border_color(with_alpha(t.accent, 0.5))
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(div().text_sm().child(trf!("{name} is locked", name = label)));
+                    if is_pw {
+                        let c2 = container.clone();
+                        card_el = card_el
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(240.0))
+                                    .on_key_down(cx.listener(move |mw, ev: &gpui::KeyDownEvent, _, cx| {
+                                        if ev.keystroke.key == "enter" {
+                                            cx.stop_propagation();
+                                            mw.submit_stored_password(id, c2.clone(), cx);
+                                        }
+                                    }))
+                                    .child(
+                                        gpui_ce_elements::editable_text::text_input("lb-unlock-pw")
+                                            .state(self.stored_pw_input.downgrade())
+                                            .placeholder(tr("Password"))
+                                            .placeholder_color(t.text_muted)
+                                            .caret_color(hsla(t.accent))
+                                            .w_full()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded(px(t.radius))
+                                            .border_1()
+                                            .border_color(t.border)
+                                            .bg(t.surface)
+                                            .text_sm()
+                                            .text_color(gpui::transparent_black()),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .left(px(9.0))
+                                            .right(px(9.0))
+                                            .overflow_hidden()
+                                            .flex()
+                                            .items_center()
+                                            .text_sm()
+                                            .text_color(t.text)
+                                            .child("•".repeat(pw_count)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("lb-unlock-go", tr("Unlock"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                        cx.stop_propagation();
+                                        mw.submit_stored_password(id, container.clone(), cx);
+                                    })))
+                                    .child(button("lb-unlock-cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                        cx.stop_propagation();
+                                        mw.stored_pw_input.update(cx, |s, cx| s.emplace("", cx));
+                                        mw.stored.insert(id, StoredPreview::Remote(cancel_src.clone()));
+                                        cx.notify();
+                                    }))),
+                            );
+                    } else {
+                        card_el = card_el.child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(button("lb-unlock-key", tr("Choose Key File…"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                    cx.stop_propagation();
+                                    mw.choose_stored_key(id, container.clone(), cx);
+                                })))
+                                .child(button("lb-unlock-cancel", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                    cx.stop_propagation();
+                                    mw.stored.insert(id, StoredPreview::Remote(cancel_src.clone()));
+                                    cx.notify();
+                                }))),
+                        );
+                    }
+                    return Some(at().child(card_el));
+                }
+                StoredPreview::Failed(err, src) => {
+                    let is_archive = matches!(src.stored_kind(), crate::history_sources::StoredKind::Archive);
+                    return Some(
+                        at().child(div().max_w(px(640.0)).px_3().py_2().rounded(px(6.0)).bg(with_alpha(gpui::rgb(0x000000), 0.8)).text_color(gpui::rgb(0xffb4b4)).child(err.clone()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("lb-retry-stored", tr("Retry"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                        cx.stop_propagation();
+                                        mw.load_stored(id, true, cx);
+                                    })))
+                                    .when(is_archive, |d| {
+                                        d.child(button("lb-archived", tr("Open in Archive Window"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| {
+                                            cx.stop_propagation();
+                                            mw.close_preview();
+                                            crate::ui::archive_window::open_history_entry(id, cx);
+                                            cx.notify();
+                                        })))
+                                    }),
+                            ),
+                    );
+                }
+                StoredPreview::Missing => {}
+            }
+        }
+        if !matches!(e.kind, EntryKind::Image | EntryKind::Video) {
+            return None;
+        }
+        if !matches!(self.stored.get(&id), Some(StoredPreview::Missing)) && crate::ui::archive_window::is_archived(id, cx) {
             return Some(at().child(button("lb-archived", tr("Open from Archive"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
                 cx.stop_propagation();
-                mw.close_preview();
-                crate::ui::archive_window::open_history_entry(id, cx);
-                cx.notify();
+                mw.load_stored(id, true, cx);
             }))));
         }
         let url = e.url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
@@ -983,6 +1375,124 @@ impl MainWindow {
             Some(Linked::Failed(err)) => at().child(div().max_w(px(640.0)).px_3().py_2().rounded(px(6.0)).bg(with_alpha(gpui::rgb(0x000000), 0.8)).text_color(gpui::rgb(0xffb4b4)).child(err.clone())).child(load),
             _ => at().child(load),
         })
+    }
+
+    fn scan_all_sources(&mut self, cx: &mut Context<Self>) {
+        if crate::history_sources::is_scanning() {
+            return;
+        }
+        self.notice = Some((self.page, tr("Scanning Captare folders, archives, and backups…").to_string(), false));
+        cx.notify();
+        let ent = cx.entity();
+        crate::history_sources::scan_all(cx, move |report, cx| {
+            ent.update(cx, |mw, cx| {
+                mw.notice = Some((mw.page, report.summary_line(), false));
+                mw.history_dirty = true;
+                mw.thumbs_checked.clear();
+                mw.stored.clear();
+                cx.notify();
+            });
+        });
+    }
+
+    fn load_stored(&mut self, id: i64, allow_remote: bool, cx: &mut Context<Self>) {
+        if matches!(self.stored.get(&id), Some(StoredPreview::Loading)) {
+            return;
+        }
+        self.stored.insert(id, StoredPreview::Loading);
+        let hist = AppState::get(cx).history.clone();
+        let st = AppState::get(cx);
+        let env = crate::archiving_remote::Env { registry: st.registry.clone(), config: st.config.clone(), secrets: st.secrets.clone() };
+        let pw_map = self.stored_passwords.clone();
+        let key_map = self.stored_key_files.clone();
+        let cfg_key = AppState::config(cx).archive.key_file.clone();
+        let saved_pw = AppState::get(cx).secrets.get(crate::archiving::PASSWORD_KEY).filter(|p| !p.is_empty()).map(|p| captare_tools::archive::SecretString::from(p.to_string()));
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    let candidates = crate::history_sources::candidates_blocking(&hist, id);
+                    if candidates.is_empty() {
+                        return StoredPreview::Missing;
+                    }
+                    let mut first_locked = None;
+                    let mut last_err = None;
+                    for src in candidates {
+                        if !src.reachable() {
+                            if last_err.is_none() {
+                                last_err = Some((src.clone(), anyhow::anyhow!("{} is missing or unreachable", src.label())));
+                            }
+                            continue;
+                        }
+                        if src.is_remote() {
+                            if first_locked.is_some() {
+                                continue;
+                            }
+                            if !allow_remote {
+                                return StoredPreview::Remote(src);
+                            }
+                        }
+                        let pw = pw_map.get(src.container_path()).cloned().or_else(|| saved_pw.clone());
+                        let key_file = key_map.get(src.container_path()).cloned().or_else(|| cfg_key.clone());
+                        let unlock = captare_tools::archive::Unlock { password: pw, key_file };
+                        match crate::history_sources::extract_blocking(&src, &env, &unlock) {
+                            Ok(p) => {
+                                let _ = crate::history_sources::cached_thumb(&src).or_else(|| crate::history_sources::make_thumb_blocking(&src, &p));
+                                return StoredPreview::Ready(p, src);
+                            }
+                            Err(err) => {
+                                if let Some(locked) = captare_tools::archive::locked_out(&err) {
+                                    if first_locked.is_none() {
+                                        first_locked = Some((src, locked));
+                                    }
+                                    continue;
+                                }
+                                last_err = Some((src, err));
+                            }
+                        }
+                    }
+                    if let Some((src, locked)) = first_locked {
+                        StoredPreview::Locked(src, locked)
+                    } else if let Some((src, err)) = last_err {
+                        StoredPreview::Failed(format!("{err:#}"), src)
+                    } else {
+                        StoredPreview::Missing
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |mw, cx| {
+                if let StoredPreview::Locked(ref src, _) = res {
+                    mw.stored_passwords.remove(src.container_path());
+                }
+                mw.stored.insert(id, res);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn submit_stored_password(&mut self, id: i64, container: std::path::PathBuf, cx: &mut Context<Self>) {
+        let pw = self.stored_pw_input.read(cx).as_str().to_string();
+        if pw.is_empty() {
+            return;
+        }
+        self.stored_pw_input.update(cx, |s, cx| s.emplace("", cx));
+        self.stored_passwords.insert(container, captare_tools::archive::SecretString::from(pw));
+        self.load_stored(id, true, cx);
+    }
+
+    fn choose_stored_key(&mut self, id: i64, container: std::path::PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { crate::ui::dialogs::open_file_dialog(tr("Choose Your Private Key File"), false, false, &[]) }).await;
+            let _ = this.update(cx, |mw, cx| {
+                if let Ok(Some(file)) = r.map(|f| f.into_iter().next()) {
+                    mw.stored_key_files.insert(container, file);
+                    mw.load_stored(id, true, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn load_link(&mut self, id: i64, url: String, name: String, cx: &mut Context<Self>) {
@@ -1011,12 +1521,21 @@ impl MainWindow {
         let n = self.history.len();
         let on_disk = self.on_disk.get(&e).clone();
         let file = on_disk.file;
+        // Automatically look up local archive/backup copies when the live file isn't on disk.
+        if file.is_none() && !self.stored.contains_key(&e.id) {
+            self.load_stored(e.id, false, cx);
+        }
+        let stored_ready = match self.stored.get(&e.id) {
+            Some(StoredPreview::Ready(p, src)) if p.exists() => Some((p.clone(), src.clone())),
+            _ => None,
+        };
+        let stored_path = stored_ready.as_ref().map(|(p, _)| p.clone());
         let linked = match self.linked.get(&e.id) {
             Some(Linked::Ready(p)) => Some(p.clone()),
             _ => None,
         };
-        // What is shown: the file, or what its link gave when it is only on a destination.
-        let source = file.clone().or(linked);
+        // What is shown: the live file, else its extracted archive/backup copy, else its link.
+        let source = file.clone().or(stored_path.clone()).or(linked);
         let thumb = on_disk.thumb;
         let player = self.player_for(source.as_deref().filter(|p| crate::ui::player::plays(p)), cx);
         let (picture, size, still, moves, playing, failed) = match &player {
@@ -1026,13 +1545,16 @@ impl MainWindow {
             }
             None => (None, None, true, false, false, None),
         };
+        let starting = player.as_ref().is_some_and(|p| p.read(cx).is_starting());
         let image_path = match (e.kind, &source) {
             _ if picture.is_some() => source.clone(),
+            _ if starting => None,
             // Almost every PNG is a still: no need to wait for the answer.
             (EntryKind::Image, Some(f)) if still || f.extension().is_some_and(|x| x.eq_ignore_ascii_case("png")) => Some(f.clone()),
             _ => thumb,
         };
-        // A thumbnail stands in at the full size, so nothing jumps when the playing starts.
+        // An animation's thumbnail (its first picture) stands in at the full size, so nothing
+        // jumps when the playing starts.
         let size = size.filter(|_| image_path.is_some());
         let arrow = |id: &'static str, ic: &'static str, d: i64, cx: &mut Context<Self>| {
             div()
@@ -1053,9 +1575,27 @@ impl MainWindow {
                     cx.notify();
                 }))
         };
-        let zoomable = image_path.is_some();
+        let zoomable = image_path.is_some() || starting;
         let center: gpui::AnyElement = match image_path {
             Some(p) => self.zoomable_image(p, picture, size, sf, cx),
+            None if starting => div().into_any_element(),
+            None if e.kind == EntryKind::Text && e.text.is_some() => div()
+                .id("lb-text")
+                .w(px(760.0))
+                .max_w_full()
+                .max_h_full()
+                .mx(px(84.0))
+                .my_4()
+                .p_4()
+                .overflow_y_scroll()
+                .rounded(px(t.radius))
+                .bg(t.surface)
+                .text_color(t.text)
+                .text_sm()
+                .cursor_default()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(soft_wrap(&shown_text(e.text.as_deref().unwrap_or_default())))
+                .into_any_element(),
             None => div()
                 .flex()
                 .flex_col()
@@ -1076,15 +1616,23 @@ impl MainWindow {
         };
         let zoom_controls = self.zoom_controls(cx);
         let only_linked = self.only_linked(&e, source.is_some(), t, cx);
-        let f_open = file.clone();
-        let f_edit = file.clone().filter(|_| e.kind == EntryKind::Image);
+        let live_open = file.clone();
+        let stored_for_open = stored_ready.clone();
+        let stored_for_edit = stored_ready.clone().filter(|_| e.kind == EntryKind::Image);
+        let f_open = live_open.clone().or(stored_path.clone());
+        let f_edit = f_open.clone().filter(|_| e.kind == EntryKind::Image);
         let url = e.best_url().map(str::to_string);
         let url2 = url.clone();
-        let no_file = file.is_none();
+        let no_file = f_open.is_none();
+        let stored_meta = match self.stored.get(&e.id) {
+            Some(StoredPreview::Ready(_, src)) => Some(format!("{} ({})", src.stored_kind().badge(), src.label())),
+            _ => None,
+        };
         let meta = [
             Some(e.created.format("%Y-%m-%d %H:%M").to_string()),
             e.width.zip(e.height).map(|(w, h)| format!("{w} × {h}")),
             e.size.map(human_size),
+            stored_meta,
             Some(trf!("{index} of {count}", index = i + 1, count = n)),
         ]
         .into_iter()
@@ -1154,11 +1702,38 @@ impl MainWindow {
                     )
                     .when(zoomable, |d| d.child(zoom_controls))
                     .when_some(f_open, |d, f| {
-                        d.child(button("lb-open", tr("Open"), ButtonKind::Normal, t).on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::OpenPath { path: f.clone() })))
+                        let stored_opt = if live_open.is_none() { stored_for_open.clone() } else { None };
+                        d.child(button("lb-open", tr("Open"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
+                            if let Some((p, src)) = stored_opt.clone() {
+                                if !crate::history_sources::is_safe_to_open(&p) {
+                                    crate::pipeline::notify_text(tr("Blocked"), tr("This file type cannot be opened directly from an archive or backup"), cx);
+                                    return;
+                                }
+                                if let Some(direct) = src.direct_local_path() {
+                                    cx.spawn(async move |cx| {
+                                        let r = cx.background_spawn(async move { crate::history_sources::copy_for_open_blocking(&src, &direct) }).await;
+                                        cx.update(|cx| match r {
+                                            Ok(copy) => AppState::get(cx).commands.send(Command::OpenPath { path: copy }),
+                                            Err(e) => crate::pipeline::error(tr("Cannot open the file or folder"), &e, cx),
+                                        });
+                                    })
+                                    .detach();
+                                    return;
+                                }
+                            }
+                            AppState::get(cx).commands.send(Command::OpenPath { path: f.clone() });
+                        }))
                     })
                     .when_some(f_edit, |d, f| {
+                        let is_stored = live_open.is_none() && stored_for_edit.is_some();
                         d.child(
-                            button("lb-edit", tr("Annotate"), ButtonKind::Normal, t).on_click(move |_, _, cx| AppState::get(cx).commands.send(Command::EditImage { path: f.clone() })),
+                            button("lb-edit", tr("Annotate"), ButtonKind::Normal, t).on_click(move |_, _, cx| {
+                                if is_stored {
+                                    crate::ui::editor::open_copy(f.clone(), cx);
+                                } else {
+                                    AppState::get(cx).commands.send(Command::EditImage { path: f.clone() });
+                                }
+                            }),
                         )
                     })
                     .when_some(url.filter(|_| no_file), |d, u| {
@@ -1309,7 +1884,10 @@ mod tests {
         e.host = None;
         e.file_path = Some(std::path::PathBuf::from("pictures").join("shot.png"));
         assert_eq!(entry_location(&e), "pictures");
-        let u = HistoryEntry::new(EntryKind::Url, "example.com/a.b");
+        let mut u = HistoryEntry::new(EntryKind::Url, "example.com/a.b");
+        u.file_path = Some("/x/example.com.url".into());
+        assert_eq!(entry_type(&u), "URL");
+        u.file_path = None;
         assert_eq!(entry_type(&u), crate::ui::history_window::kind_label(EntryKind::Url));
         e.width = Some(640);
         e.height = Some(480);

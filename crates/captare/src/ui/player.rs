@@ -49,6 +49,17 @@ pub fn plays(file: &Path) -> bool {
     crate::headless::is_video(file) || has_ext(file, &["gif", "webp", "png", "apng"]) || only_helper(file)
 }
 
+/// Whether `file` is an image format that can carry animation frames (`gif`, `webp`, `apng`,
+/// `png`, `avif`, `jxl`). Static files stay static once decoded.
+pub fn maybe_animated(file: &Path) -> bool {
+    !crate::headless::is_video(file) && has_ext(file, &["gif", "webp", "apng", "png", "avif", "jxl"])
+}
+
+/// Whether a history/archive entry represents a video format (even if stored under another kind).
+pub fn is_video_entry(kind: captare_core::history::EntryKind, file_name: &str) -> bool {
+    kind == captare_core::history::EntryKind::Video || crate::headless::is_video(Path::new(file_name))
+}
+
 /// Image formats gpui can't draw.
 fn only_helper(file: &Path) -> bool {
     has_ext(file, &["avif", "heic", "heif", "jxl", "jp2", "j2k", "j2c"])
@@ -171,6 +182,12 @@ impl Player {
         matches!(self.media, Media::Still)
     }
 
+    /// A video whose first picture is not there yet. Its thumbnail, from the middle of the
+    /// video, would jump to the start once it is.
+    pub fn is_starting(&self) -> bool {
+        self.shown.is_none() && (matches!(self.media, Media::Video { .. }) || (matches!(self.media, Media::Loading) && crate::headless::is_video(&self.path)))
+    }
+
     pub fn error(&self) -> Option<&str> {
         match &self.media {
             Media::Failed(e) => Some(e),
@@ -253,6 +270,8 @@ impl Player {
         (self.next, self.scrub, self.hold) = (None, None, None);
         self.ended = false;
         (self.from, self.at) = (t, -1.0);
+        // While the first picture is decoded, so that it doesn't stand still afterwards.
+        self.ready_sound(t);
         self.run(cx);
         cx.notify();
     }
@@ -281,19 +300,29 @@ impl Player {
         self.start_sound();
     }
 
-    fn start_sound(&mut self) {
+    /// Get the sound from second `t` on ready, if it is to be heard.
+    fn ready_sound(&mut self, t: f64) {
         (self.sound, self.hold) = (None, None);
         let Media::Video { helper, info } = &self.media else { return };
         if !info.has_audio || !self.playing || MUTED.load(Ordering::Relaxed) {
             return;
         }
-        self.sound_from = self.from + self.at.max(0.0);
-        match Sound::start(helper, &self.path, self.sound_from) {
-            Ok(s) => {
-                self.sound = Some(s);
-                self.hold = KNOWS_HEARD.then(|| Instant::now() + SOUND_WAIT);
-            }
+        self.sound_from = t;
+        match Sound::ready(helper, &self.path, t) {
+            Ok(s) => self.sound = Some(s),
             Err(e) => crate::trail::error("a video plays without sound", &e),
+        }
+    }
+
+    fn start_sound(&mut self) {
+        let from = self.from + self.at.max(0.0);
+        // The sound made ready with the first picture; anything else is from another second.
+        if self.at > 0.0 || self.sound.is_none() || self.sound_from != from {
+            self.ready_sound(from);
+        }
+        if let Some(s) = &mut self.sound {
+            s.play();
+            self.hold = KNOWS_HEARD.then(|| Instant::now() + SOUND_WAIT);
         }
     }
 
@@ -570,6 +599,14 @@ fn decode_still(helper: &Path, path: &Path) -> anyhow::Result<image::RgbaImage> 
 pub fn play_badge(size: f32) -> gpui::Div {
     div().absolute().inset_0().flex().items_center().justify_center().child(
         div().p_3().rounded_full().bg(with_alpha(gpui::rgb(0x000000), 0.55)).child(icon("play", gpui::rgb(0xffffff), size)),
+    )
+}
+
+/// Compact translucent play watermark sized proportionally to a thumbnail card.
+pub fn video_watermark(icon_size: f32) -> gpui::Div {
+    let pad = (icon_size * 0.42).clamp(2.5, 12.0);
+    div().absolute().inset_0().flex().items_center().justify_center().child(
+        div().p(px(pad)).rounded_full().bg(with_alpha(gpui::rgb(0x000000), 0.5)).child(icon("play", with_alpha(gpui::rgb(0xffffff), 0.92), icon_size)),
     )
 }
 

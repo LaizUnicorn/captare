@@ -25,6 +25,7 @@ mod draw;
 mod filters;
 mod frames;
 mod geometry;
+mod more;
 
 pub use blur::{blur, pixelate};
 pub(crate) use blur::blur_pixmap;
@@ -63,6 +64,9 @@ pub fn apply(img: RgbaImage, effects: &[ImageEffect]) -> RgbaImage {
 }
 
 fn effect_name(e: &ImageEffect) -> String {
+    if let ImageEffect::More { .. } = e {
+        return e.name().into();
+    }
     format!("{e:?}").chars().take_while(|c| c.is_alphanumeric()).collect()
 }
 
@@ -73,6 +77,7 @@ pub fn apply_one(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
     }
     use ImageEffect::*;
     match e {
+        More { effect, values } => more::apply(img, effect, values),
         // ---- Manipulations
         Resize { width, height, keep_aspect, mode } => resize(&img, *width, *height, *keep_aspect, *mode),
         Scale { percent } => {
@@ -324,7 +329,11 @@ pub fn apply_one(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
             img
         }
         MotionBlur { distance, angle } => motion_blur(&img, *distance, finite(*angle, 0.0)),
-        WindowFrame { style, dark } => window_frame(img, *style, *dark),
+        WindowFrame { style, dark, title, corner_radius, shadow_size, padding } => window_frame(img, *style, *dark, title, *corner_radius, *shadow_size, *padding),
+        DrawLine { x1, y1, x2, y2, width, color, dash_style } => draw_line(img, *x1, *y1, *x2, *y2, *width, *color, *dash_style),
+        DrawShape { shape, x, y, width, height, stroke_width, stroke_color, fill_color, corner_radius } => {
+            draw_shape(img, *shape, *x, *y, *width, *height, *stroke_width, *stroke_color, *fill_color, *corner_radius)
+        }
         InnerShadow { size, color } => inner_shadow(img, (*size).min(5000) as f32, *color),
         EdgeFeather { size } => edge_feather(img, (*size).min(5000) as f32),
         GradientOverlay { from, to, angle } => gradient_overlay(img, *from, *to, finite(*angle, 0.0)),

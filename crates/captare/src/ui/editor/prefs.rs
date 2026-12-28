@@ -130,6 +130,14 @@ pub(super) struct Prefs {
     pub last_bounds: Option<(f32, f32, f32, f32)>,
     pub last_maximized: bool,
     pub recent_colors: Vec<CRgba>,
+    /// Drawing, moving or stretching something past the edge makes the canvas larger.
+    pub grow_canvas: bool,
+    /// The user's own tool shortcuts: the tool's usual key to the one it has now.
+    pub keys: std::collections::BTreeMap<String, String>,
+    /// Tools hidden from the left toolbar (by default key string).
+    pub hidden_tools: Vec<String>,
+    /// Custom left-toolbar ordering (by default key string); empty keeps the built-in layout.
+    pub tool_order: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -156,6 +164,10 @@ impl Default for Prefs {
             last_bounds: None,
             last_maximized: false,
             recent_colors: Vec::new(),
+            grow_canvas: true,
+            keys: Default::default(),
+            hidden_tools: Vec::new(),
+            tool_order: Vec::new(),
         }
     }
 }
@@ -165,6 +177,40 @@ fn path() -> std::path::PathBuf {
 }
 
 impl Prefs {
+    /// Tools in the user's chosen order (falling back to the built-in order when empty).
+    pub(super) fn ordered_tools(&self) -> Vec<Option<(Tool, &'static str, &'static str, &'static str)>> {
+        if self.tool_order.is_empty() {
+            return Tool::ALL.to_vec();
+        }
+        let all: Vec<(Tool, &'static str, &'static str, &'static str)> = Tool::ALL.iter().flatten().copied().collect();
+        let mut out: Vec<Option<(Tool, &'static str, &'static str, &'static str)>> = Vec::with_capacity(all.len());
+        for key in &self.tool_order {
+            if let Some(entry) = all.iter().find(|(.., k)| *k == key.as_str()).copied()
+                && !out.iter().flatten().any(|(t, ..)| *t == entry.0)
+            {
+                out.push(Some(entry));
+            }
+        }
+        for entry in all {
+            if !out.iter().flatten().any(|(t, ..)| *t == entry.0) {
+                out.push(Some(entry));
+            }
+        }
+        out
+    }
+
+    pub(super) fn ensure_tool_order(&mut self) {
+        if self.tool_order.is_empty() {
+            self.tool_order = Tool::ALL.iter().flatten().map(|(.., k)| (*k).to_string()).collect();
+        } else {
+            for (.., k) in Tool::ALL.iter().flatten() {
+                if !self.tool_order.iter().any(|s| s == k) {
+                    self.tool_order.push((*k).to_string());
+                }
+            }
+        }
+    }
+
     pub(super) fn load() -> Prefs {
         let mut p: Prefs = match std::fs::read_to_string(path()) {
             Ok(s) => serde_json::from_str(&s).inspect_err(|e| log::warn!("the editor options in {} are not valid, using the defaults: {e}", path().display())).unwrap_or_default(),
@@ -199,10 +245,17 @@ impl Prefs {
 
     /// Write in the background; failures are only logged.
     pub(super) fn save(&self) {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let Ok(json) = serde_json::to_vec_pretty(self) else {
             return;
         };
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         std::thread::spawn(move || {
+            let _lock = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            if SEQ.load(std::sync::atomic::Ordering::SeqCst) != seq {
+                return;
+            }
             let p = path();
             if let Some(dir) = p.parent() {
                 let _ = std::fs::create_dir_all(dir);

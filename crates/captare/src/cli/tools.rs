@@ -289,7 +289,7 @@ pub fn image(cmd: &ImageCmd, out: Out) -> anyhow::Result<()> {
                 Some(n) => config.effect_preset(n).ok_or_else(|| usage(format!("no effects preset named \"{n}\" (see `captare image effects --list`)")))?,
                 None => config.effect_presets.first().ok_or_else(|| anyhow!("no image effects presets: create one in the app"))?,
             };
-            let img = captare_image::effects::apply(read_image(input)?, &p.effects);
+            let img = captare_image::effects::apply(read_image(input)?, &p.active());
             save_image(&img, output, *format, None, out)
         }
     }

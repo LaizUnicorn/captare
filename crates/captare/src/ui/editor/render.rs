@@ -97,7 +97,7 @@ impl Editor {
             .child(icon_button("copy", tr("Copy Image (Ctrl+Shift+C)"), theme).on_click(cx.listener(|e, _, _, cx| e.action_copy(cx))))
             .child(icon_button("pin", tr("Pin to Screen (Ctrl+Shift+P)"), theme).on_click(cx.listener(|e, _, w, cx| e.action_pin(w, cx))))
             .child(icon_button("file", tr("Print (Ctrl+P)"), theme).on_click(cx.listener(|e, _, _, cx| e.action_print(cx))))
-            .child(icon_button("upload", tr("Upload (Ctrl+U)"), theme).when(crate::state::AppState::config(cx).upload.disabled, |b| b.opacity(0.4)).on_click(cx.listener(|e, _, w, cx| e.action_upload(w, cx))))
+            .child(icon_button("upload", tr("Upload (Ctrl+U)"), theme).when(crate::state::AppState::config(cx).upload.off(), |b| b.opacity(0.4)).on_click(cx.listener(|e, _, w, cx| e.action_upload(w, cx))))
             .child(icon_button("save", tr("Save As… (Ctrl+Shift+S)"), theme).on_click(cx.listener(|e, _, w, cx| e.action_save_as(w, cx))))
             .child(div().w(px(8.0)))
             .child(
@@ -143,7 +143,7 @@ impl Editor {
             .border_color(theme.border)
             .text_xs()
             .text_color(theme.text_muted)
-            .child(div().flex_none().font_family("monospace").child(parts.join("   ")))
+            .child(div().flex_none().font_family(crate::theme::mono_font()).child(parts.join("   ")))
             .child(div().flex_1())
             .child(div().min_w_0().truncate().child(hint))
     }
@@ -165,6 +165,11 @@ impl Render for Editor {
         let zoom = self.effective_zoom(window.scale_factor());
         self.last_zoom = zoom;
         let img_rect = self.image_rect(zoom);
+        // The picture on the screen until the grown canvas is rendered.
+        let pic_rect = match self.shown_at {
+            Some([x, y, w, h]) => Bounds::new(point(img_rect.origin.x + px(x * zoom), img_rect.origin.y + px(y * zoom)), size(px(w * zoom), px(h * zoom))),
+            None => img_rect,
+        };
         // While a shape's text is edited, the image without that shape.
         let rendered = self.text_under.clone().or_else(|| self.rendered.clone());
         let accent = theme.accent;
@@ -214,6 +219,7 @@ impl Render for Editor {
             Some(Drag::Marquee { start, end, .. }) => Some((self.to_screen(*start, zoom), self.to_screen(*end, zoom), false)),
             _ => None,
         };
+        let crop_box = self.crop_box.map(|(a, b)| Bounds::from_corners(self.to_screen(a, zoom), self.to_screen(b, zoom)));
         let single = self.sel.len() == 1;
         // Each selected shape's outline and handles (`true`: the rotation handle).
         type Handles = Vec<(gpui::Point<Pixels>, bool)>;
@@ -278,7 +284,7 @@ impl Render for Editor {
                     }
                     None => {
                         if let Some(img) = rendered.clone() {
-                            let _ = window.paint_image(bounds, img_rect, Default::default(), 0.0, img, 0, false);
+                            let _ = window.paint_image(bounds, pic_rect, Default::default(), 0.0, img, 0, false);
                         }
                     }
                 }
@@ -316,6 +322,24 @@ impl Render for Editor {
                         window.paint_quad(fill(r, with_alpha(accent, 0.12)));
                     }
                     window.paint_quad(crate::ui::widgets::outline(r, accent, gpui::BorderStyle::Dashed));
+                }
+                if let Some(r) = crop_box {
+                    // Dark where the image will be cut away.
+                    let (i, shade) = (img_rect, gpui::Rgba::new(0.0, 0.0, 0.0, 0.5));
+                    for cut in [
+                        Bounds::from_corners(i.origin, point(i.right(), r.top())),
+                        Bounds::from_corners(point(i.left(), r.bottom()), i.bottom_right()),
+                        Bounds::from_corners(point(i.left(), r.top()), point(r.left(), r.bottom())),
+                        Bounds::from_corners(point(r.right(), r.top()), point(i.right(), r.bottom())),
+                    ] {
+                        window.paint_quad(fill(cut, shade));
+                    }
+                    window.paint_quad(crate::ui::widgets::outline(r, accent, gpui::BorderStyle::Solid));
+                    let c = r.center();
+                    for at in [(r.left(), r.top()), (c.x, r.top()), (r.right(), r.top()), (r.left(), c.y), (r.right(), c.y), (r.left(), r.bottom()), (c.x, r.bottom()), (r.right(), r.bottom())] {
+                        let hb = Bounds::centered_at(point(at.0, at.1), size(px(9.0), px(9.0)));
+                        window.paint_quad(fill(hb, gpui::rgb(0xffffff)).corner_radii(px(2.0)).border_widths(px(1.5)).border_color(accent));
+                    }
                 }
                 for (b, handles) in &selection {
                     window.paint_quad(crate::ui::widgets::outline(b.dilate(px(3.0)), with_alpha(accent, 0.9), gpui::BorderStyle::Dashed));
@@ -445,8 +469,8 @@ impl Render for Editor {
                         .py_1()
                         .text_size(px(fs))
                         .text_color(from_core(shown.text_color()))
-                        // The generic "sans-serif" keeps the theme's font.
-                        .when(family != "sans-serif" && !family.is_empty(), |t| t.font_family(family))
+                        // The generic "sans-serif" keeps the theme's font; "monospace" uses the platform face.
+                        .when(family != "sans-serif" && !family.is_empty(), |t| t.font_family(if family == "monospace" { crate::theme::mono_font().to_string() } else { family }))
                         .when(st.bold, |t| t.font_weight(gpui::FontWeight::BOLD))
                         .when(st.italic, |t| t.italic())
                         .bg(with_alpha(theme.surface, 0.85))
@@ -476,6 +500,57 @@ impl Render for Editor {
             // Keep frames coming so the readout is live.
             window.request_animation_frame();
         }
+        let bg_panel = self.show_bg_panel.then(|| {
+            const GRADS: &[(u32, u32)] = &[
+                (0x6366f1, 0xec4899),
+                (0x0ea5e9, 0x22c55e),
+                (0xf97316, 0xef4444),
+                (0x1e293b, 0x475569),
+                (0x8b5cf6, 0x06b6d4),
+                (0xf59e0b, 0xd946ef),
+            ];
+            let rgb = |h: u32| CRgba([(h >> 16) as u8, (h >> 8) as u8, h as u8, 255]);
+            let (from, to) = GRADS[self.bg_preset.min(GRADS.len() - 1)];
+            let (pad, radius, shadow) = (self.bg_pad, self.bg_radius, self.bg_shadow);
+            let swatches = div().flex().flex_wrap().gap_1p5().children(GRADS.iter().enumerate().map(|(i, &(a, _))| {
+                color_swatch(gpui::ElementId::Name(format!("bg-grad-{i}").into()), gpui::rgb(a), 20.0, i == self.bg_preset, if i == self.bg_preset { theme.accent } else { theme.border })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |e, _, _, cx| {
+                        e.bg_preset = i;
+                        cx.notify();
+                    }))
+            }));
+            div()
+                .w(px(230.0))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_3()
+                .border_l_1()
+                .border_color(theme.border)
+                .bg(theme.bg_alt)
+                .child(div().flex().items_center().justify_between().child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Background"))).child(icon_button("close", tr("Close"), &theme).size(px(24.0)).on_click(cx.listener(|e, _, _, cx| {
+                    e.show_bg_panel = false;
+                    cx.notify();
+                }))))
+                .child(div().flex().flex_col().gap_1().child(div().text_xs().text_color(theme.text_muted).child(tr("Gradient"))).child(swatches))
+                .child(div().flex().items_center().justify_between().text_xs().child(tr("Padding")).child(crate::ui::widgets::stepper("bg-pad", format!("{pad} px"), 56.0, true, &theme, cx, |e: &mut Editor, d, shift, cx| {
+                    e.bg_pad = (e.bg_pad as i64 + d * if shift { 16 } else { 8 }).clamp(0, 256) as u32;
+                    cx.notify();
+                })))
+                .child(div().flex().items_center().justify_between().text_xs().child(tr("Corner Radius")).child(crate::ui::widgets::stepper("bg-rad", format!("{radius} px"), 56.0, true, &theme, cx, |e: &mut Editor, d, shift, cx| {
+                    e.bg_radius = (e.bg_radius as i64 + d * if shift { 8 } else { 2 }).clamp(0, 128) as u32;
+                    cx.notify();
+                })))
+                .child(div().flex().items_center().justify_between().text_xs().child(tr("Shadow")).child(crate::ui::widgets::stepper("bg-shd", format!("{shadow:.0} px"), 56.0, true, &theme, cx, |e: &mut Editor, d, shift, cx| {
+                    e.bg_shadow = (e.bg_shadow + d as f32 * if shift { 8.0 } else { 4.0 }).clamp(0.0, 64.0);
+                    cx.notify();
+                })))
+                .child(crate::ui::widgets::button("bg-apply", tr("Apply Background"), ButtonKind::Primary, &theme).on_click(cx.listener(move |e, _, _, cx| {
+                    e.apply_image_op(ImageOp::BgShowcase { pad, radius, shadow, from: rgb(from), to: rgb(to) }, cx);
+                })))
+        });
         let root = div()
             .id("editor")
             .relative()
@@ -489,9 +564,9 @@ impl Render for Editor {
             .text_color(theme.text)
             .map(|d| crate::ui::widgets::ThemeFont::theme_font(d, &theme))
             .child(header)
-            .child(props)
-            .child(div().flex().flex_1().min_h_0().child(self.toolbar(&theme, cx)).child(canvas_host))
-            .child(self.status_bar(zoom, &theme));
+            .when(self.show_toolbars, |d| d.child(props))
+            .child(div().flex().flex_1().min_h_0().when(self.show_toolbars, |d| d.child(self.toolbar(&theme, cx))).child(canvas_host).children(bg_panel))
+            .when(self.show_toolbars, |d| d.child(self.status_bar(zoom, &theme)));
         crate::ui::csd::bare(root.children(menu), window, cx)
     }
 }

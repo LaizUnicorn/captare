@@ -23,11 +23,15 @@ use crate::i18n::n_;
 use crate::theme::with_alpha;
 use crate::ui::widgets::*;
 
+mod anim;
 mod canvas_view;
 mod draw;
+pub(super) mod layers;
 mod panels;
 
-use draw::{Color, FillMode, History, Px};
+use anim::{MAX_DELAY_MS, MIN_DELAY_MS, Timeline};
+use draw::{Color, FillMode, Px};
+use layers::{BlendMode, LayerHistory, LayerStack};
 
 /// Largest side the editor accepts (bigger images are offered a downscale).
 const MAX_SIDE: u32 = 512;
@@ -101,7 +105,14 @@ enum SelDrag {
 }
 
 pub(super) struct PixelEditor {
+    /// Cached flattened composite of `layers` (always `Some` iff `layers` is `Some`).
     canvas: Option<RgbaImage>,
+    layers: Option<LayerStack>,
+    timeline: Option<Timeline>,
+    onion_skin: bool,
+    onion_img: Option<RgbaImage>,
+    playing: bool,
+    play_gen: u64,
     /// The canvas as it was opened, created, or last saved or copied: closing asks first
     /// when it has changed since.
     kept: Option<RgbaImage>,
@@ -121,12 +132,13 @@ pub(super) struct PixelEditor {
     mirror_y: bool,
     fill_mode: FillMode,
     tolerance: u8,
-    history: History,
+    history: LayerHistory,
     zoom: f32,
     pan: (f32, f32),
     grid: bool,
     /// Tile grid every N pixels (0 = off).
     tile: u32,
+    load_gen: u64,
     stroke: Option<Stroke>,
     /// Last pencil point, for Shift+click lines.
     last_point: Option<Px>,
@@ -196,6 +208,12 @@ impl PixelEditor {
     fn new(cx: &mut Context<Self>) -> Self {
         PixelEditor {
             canvas: None,
+            layers: None,
+            timeline: None,
+            onion_skin: false,
+            onion_img: None,
+            playing: false,
+            play_gen: 0,
             kept: None,
             asking: Rc::default(),
             path: None,
@@ -210,7 +228,8 @@ impl PixelEditor {
             mirror_y: false,
             fill_mode: FillMode::Contiguous,
             tolerance: 0,
-            history: History::default(),
+            load_gen: 0,
+            history: LayerHistory::default(),
             zoom: 16.0,
             pan: (0.0, 0.0),
             grid: true,
@@ -270,11 +289,16 @@ impl PixelEditor {
     }
 
     fn set_canvas(&mut self, img: RgbaImage, path: Option<PathBuf>) {
+        self.stop_playback();
+        let initial = LayerStack::single("Layer 1", img.clone());
         self.kept = Some(img.clone());
+        self.timeline = Some(Timeline::single(initial.clone()));
+        self.layers = Some(initial);
         self.canvas = Some(img);
+        self.onion_img = None;
         self.name = stem_of(path.as_ref(), "pixel-art");
         self.path = path;
-        self.history = History::default();
+        self.history = LayerHistory::default();
         self.stroke = None;
         self.sel_drag = None;
         self.pan = (0.0, 0.0);
@@ -285,6 +309,220 @@ impl PixelEditor {
         self.floating = None;
         self.last_point = None;
         self.invalidate();
+    }
+
+    fn active_image(&self) -> Option<&RgbaImage> {
+        self.layers.as_ref().map(LayerStack::active_image)
+    }
+
+    fn active_image_mut(&mut self) -> Option<&mut RgbaImage> {
+        self.layers.as_mut().map(LayerStack::active_image_mut)
+    }
+
+    fn recomposite(&mut self) {
+        self.canvas = self.layers.as_ref().map(LayerStack::composite);
+        self.invalidate();
+    }
+
+    fn refresh_onion(&mut self) {
+        self.onion_img = if self.onion_skin && !self.playing {
+            self.timeline.as_ref().and_then(Timeline::onion_image)
+        } else {
+            None
+        };
+    }
+
+    fn apply_switched_frame(&mut self, next: LayerStack) {
+        self.layers = Some(next);
+        self.history = LayerHistory::default();
+        self.stroke = None;
+        self.sel_drag = None;
+        self.selection = None;
+        self.floating = None;
+        self.refresh_onion();
+        self.recomposite();
+    }
+
+    fn switch_frame(&mut self, idx: usize) {
+        self.commit_floating();
+        let (Some(cur), Some(tl)) = (self.layers.clone(), self.timeline.as_mut()) else {
+            return;
+        };
+        if let Some(next) = tl.switch_to(idx, cur) {
+            self.apply_switched_frame(next);
+        }
+    }
+
+    fn add_frame_blank(&mut self) {
+        self.stop_playback();
+        self.commit_floating();
+        let (Some(cur), Some(tl)) = (self.layers.clone(), self.timeline.as_mut()) else {
+            return;
+        };
+        let next = tl.add_blank(cur);
+        self.apply_switched_frame(next);
+    }
+
+    fn duplicate_frame(&mut self) {
+        self.stop_playback();
+        self.commit_floating();
+        let (Some(cur), Some(tl)) = (self.layers.clone(), self.timeline.as_mut()) else {
+            return;
+        };
+        let next = tl.duplicate_current(cur);
+        self.apply_switched_frame(next);
+    }
+
+    fn delete_frame(&mut self) {
+        self.stop_playback();
+        self.commit_floating();
+        if let Some(next) = self.timeline.as_mut().and_then(Timeline::delete_current) {
+            self.apply_switched_frame(next);
+        }
+    }
+
+    fn move_frame(&mut self, next: bool) {
+        self.stop_playback();
+        self.commit_floating();
+        let (Some(cur), Some(tl)) = (self.layers.clone(), self.timeline.as_mut()) else {
+            return;
+        };
+        let moved = if next { tl.move_next(cur) } else { tl.move_prev(cur) };
+        if moved {
+            self.refresh_onion();
+            self.invalidate();
+        }
+    }
+
+    fn stop_playback(&mut self) {
+        if self.playing {
+            self.playing = false;
+            self.play_gen = self.play_gen.wrapping_add(1);
+            self.refresh_onion();
+        }
+    }
+
+    fn toggle_playback(&mut self, cx: &mut Context<Self>) {
+        if self.playing {
+            self.stop_playback();
+            return;
+        }
+        let len = self.timeline.as_ref().map_or(0, Timeline::len);
+        if len <= 1 {
+            return;
+        }
+        self.commit_floating();
+        self.playing = true;
+        self.refresh_onion();
+        self.play_gen = self.play_gen.wrapping_add(1);
+        let gen_id = self.play_gen;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let wait_ms = this
+                    .update(cx, |v, _| {
+                        if !v.playing || v.play_gen != gen_id {
+                            return None;
+                        }
+                        let len = v.timeline.as_ref().map_or(0, Timeline::len);
+                        if len <= 1 {
+                            v.stop_playback();
+                            return None;
+                        }
+                        Some(v.timeline.as_ref().map_or(100, Timeline::current_delay_ms))
+                    })
+                    .ok()
+                    .flatten();
+                let Some(wait_ms) = wait_ms else {
+                    break;
+                };
+                cx.background_executor().timer(std::time::Duration::from_millis(u64::from(wait_ms))).await;
+                let keep_going = this
+                    .update(cx, |v, cx| {
+                        if !v.playing || v.play_gen != gen_id {
+                            return false;
+                        }
+                        let (cur_idx, len) = v.timeline.as_ref().map_or((0, 0), |t| (t.current, t.len()));
+                        if len <= 1 {
+                            v.stop_playback();
+                            return false;
+                        }
+                        let next_idx = (cur_idx + 1) % len;
+                        v.switch_frame(next_idx);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn export_gif(&mut self, cx: &mut Context<Self>) {
+        self.stop_playback();
+        self.commit_floating();
+        let (Some(cur), Some(tl)) = (self.layers.as_ref(), self.timeline.as_ref()) else {
+            return;
+        };
+        let scale = self.export_scale;
+        let frames: Vec<(RgbaImage, u32)> = tl
+            .export_frames(cur)
+            .into_iter()
+            .map(|(img, ms)| (if scale > 1 { draw::scale(&img, scale, 1) } else { img }, ms))
+            .collect();
+        let (w, h) = self.size();
+        let actual = draw::scale_up(w, h, scale);
+        let suffix = if actual > 1 { format!("@{actual}x") } else { String::new() };
+        let name = format!("{}{suffix}.gif", self.name);
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move {
+                let bytes = anim::encode_gif(&frames)?;
+                let Some(to) = crate::ui::dialogs::save_file_dialog_as(tr("Export GIF"), &name, "GIF", "gif")? else {
+                    return Ok(None);
+                };
+                to.write(&bytes).map(Some)
+            })
+            .await;
+            let _ = this.update(cx, |v, cx| {
+                match r {
+                    Ok(Some(p)) => v.status = trf!("Saved {path}", path = p.display()),
+                    Ok(None) => {}
+                    Err(e) => {
+                        crate::trail::error("pixel editor: cannot export GIF", &e);
+                        v.status = trf!("Failed: {error}", error = format!("{e:#}"))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn edit_layers(&mut self, f: impl FnOnce(&mut LayerStack)) {
+        self.commit_floating();
+        if self.layers.is_some() {
+            self.push_undo();
+            if let Some(s) = self.layers.as_mut() {
+                f(s);
+            }
+            self.recomposite();
+        }
+    }
+
+    fn clear_active_layer(&mut self) {
+        self.commit_floating();
+        let (w, h) = self.size();
+        if w == 0 || h == 0 {
+            return;
+        }
+        self.push_undo();
+        if let Some(img) = self.active_image_mut() {
+            *img = RgbaImage::new(w, h);
+        }
+        self.selection = None;
+        self.recomposite();
     }
 
     fn invalidate(&mut self) {
@@ -311,11 +549,16 @@ impl PixelEditor {
     }
 
     fn load(&mut self, p: PathBuf, cx: &mut Context<Self>) {
+        self.load_gen = self.load_gen.wrapping_add(1);
+        let generation = self.load_gen;
         self.status = tr("Loading…").into();
         cx.spawn(async move |this, cx| {
             let p2 = p.clone();
             let r = cx.background_spawn(async move { captare_image::encode::open(&p2) }).await;
             let _ = this.update(cx, |v, cx| {
+                if v.load_gen != generation {
+                    return;
+                }
                 match r {
                     Ok(img) if img.width() <= MAX_SIDE && img.height() <= MAX_SIDE => {
                         v.status = format!("{} × {}", img.width(), img.height());
@@ -340,9 +583,14 @@ impl PixelEditor {
         let Some((p, img)) = self.large.take() else {
             return;
         };
+        self.load_gen = self.load_gen.wrapping_add(1);
+        let generation = self.load_gen;
         cx.spawn(async move |this, cx| {
             let out = cx.background_spawn(async move { captare_image::encode::thumbnail(&img, side, side) }).await;
             let _ = this.update(cx, |v, cx| {
+                if v.load_gen != generation {
+                    return;
+                }
                 v.status = trf!("Downscaled to {w} × {h}", w = out.width(), h = out.height());
                 // Not the file's picture any more: Save must not shrink the original.
                 let name = format!("{}_{}x{}", stem_of(Some(&p), "pixel-art"), out.width(), out.height());
@@ -355,45 +603,70 @@ impl PixelEditor {
     }
 
     fn push_undo(&mut self) {
-        if let Some(c) = &self.canvas {
-            self.history.push(c.clone());
+        if let Some(s) = &self.layers {
+            self.history.push(s.clone());
         }
     }
 
     fn do_undo(&mut self) {
-        self.step_history(History::undo);
+        self.step_history(LayerHistory::undo);
     }
 
     fn do_redo(&mut self) {
-        self.step_history(History::redo);
+        self.step_history(LayerHistory::redo);
     }
 
-    fn step_history(&mut self, step: fn(&mut History, &mut RgbaImage) -> bool) {
+    fn step_history(&mut self, step: fn(&mut LayerHistory, &mut LayerStack) -> bool) {
         // Not while the mouse is drawing or selecting: that stroke's undo step is still open.
         if self.stroke.is_some() || self.sel_drag.is_some() {
             return;
         }
         self.commit_floating();
-        if self.canvas.as_mut().is_some_and(|c| step(&mut self.history, c)) {
+        if self.layers.as_mut().is_some_and(|s| step(&mut self.history, s)) {
             self.selection = None;
-            self.invalidate();
+            self.recomposite();
         }
     }
 
-    /// Replace the whole canvas with an undo step (transforms, resizes).
-    fn transform(&mut self, f: impl FnOnce(&RgbaImage) -> RgbaImage) {
+    /// Replace all layers across all frames with an undo step (transforms, resizes).
+    fn transform(&mut self, f: fn(&RgbaImage) -> RgbaImage) {
         self.commit_floating();
-        let Some(c) = self.canvas.as_ref() else {
+        let Some(before) = self.layers.clone() else {
             return;
         };
-        let out = f(c);
-        if &out == c {
+        let mut after = before.clone();
+        after.transform_all(f);
+        if let Some(tl) = self.timeline.as_mut() {
+            tl.transform_inactive(f);
+        }
+        if after == before {
             return;
         }
-        self.push_undo();
-        self.canvas = Some(out);
+        self.history.push(before);
+        self.layers = Some(after);
         self.selection = None;
-        self.invalidate();
+        self.refresh_onion();
+        self.recomposite();
+    }
+
+    fn transform_with(&mut self, f: impl Fn(&RgbaImage) -> RgbaImage) {
+        self.commit_floating();
+        let Some(before) = self.layers.clone() else {
+            return;
+        };
+        let mut after = before.clone();
+        after.transform_all(&f);
+        if let Some(tl) = self.timeline.as_mut() {
+            tl.transform_inactive(&f);
+        }
+        if after == before {
+            return;
+        }
+        self.history.push(before);
+        self.layers = Some(after);
+        self.selection = None;
+        self.refresh_onion();
+        self.recomposite();
     }
 
     fn use_color(&mut self, c: Color) {
@@ -413,23 +686,25 @@ impl PixelEditor {
 
     // ---- selection ---------------------------------------------------------------------
 
-    /// Stamp the floating pixels back into the canvas.
+    /// Stamp the floating pixels back into the active layer.
     fn commit_floating(&mut self) {
         let Some(f) = self.floating.take() else {
             return;
         };
         let mut img = f.under;
         draw::stamp(&mut img, &f.img, f.at);
-        self.canvas = Some(img);
-        self.invalidate();
+        if let Some(active) = self.active_image_mut() {
+            *active = img;
+        }
+        self.recomposite();
     }
 
-    /// Lift the selected pixels into a floating layer (for moving).
+    /// Lift the selected pixels from the active layer into a floating buffer (for moving).
     fn lift_selection(&mut self) -> bool {
         if self.floating.is_some() {
             return true;
         }
-        let (Some((a, b)), Some(c)) = (self.selection, self.canvas.as_ref()) else {
+        let (Some((a, b)), Some(c)) = (self.selection, self.active_image()) else {
             return false;
         };
         let Some((at, img)) = draw::copy_rect(c, a, b) else {
@@ -442,7 +717,7 @@ impl PixelEditor {
         true
     }
 
-    /// Move the floating pixels to `at` and refresh the visible canvas.
+    /// Move the floating pixels to `at` on the active layer and refresh the composite.
     fn place_floating(&mut self, at: Px) {
         let Some(f) = self.floating.as_mut() else {
             return;
@@ -452,37 +727,40 @@ impl PixelEditor {
         draw::stamp(&mut img, &f.img, at);
         let (w, h) = (f.img.width() as i32, f.img.height() as i32);
         self.selection = Some((at, (at.0 + w - 1, at.1 + h - 1)));
-        self.canvas = Some(img);
-        self.invalidate();
+        if let Some(active) = self.active_image_mut() {
+            *active = img;
+        }
+        self.recomposite();
     }
 
     fn selection_image(&self) -> Option<RgbaImage> {
         if let Some(f) = &self.floating {
             return Some(f.img.clone());
         }
-        let c = self.canvas.as_ref()?;
         match self.selection {
-            Some((a, b)) => draw::copy_rect(c, a, b).map(|(_, i)| i),
-            None => Some(c.clone()),
+            Some((a, b)) => self.active_image().and_then(|c| draw::copy_rect(c, a, b)).map(|(_, i)| i),
+            None => self.canvas.clone(),
         }
     }
 
     fn delete_selection(&mut self) {
         if let Some(f) = self.floating.take() {
             // Drop the lifted pixels (their undo step was taken when lifting).
-            self.canvas = Some(f.under);
+            if let Some(active) = self.active_image_mut() {
+                *active = f.under;
+            }
             self.selection = None;
-            self.invalidate();
+            self.recomposite();
             return;
         }
-        let (Some((a, b)), Some(_)) = (self.selection, self.canvas.as_ref()) else {
+        let (Some((a, b)), Some(_)) = (self.selection, self.active_image()) else {
             return;
         };
         self.push_undo();
-        if let Some(c) = self.canvas.as_mut() {
+        if let Some(c) = self.active_image_mut() {
             draw::plot(c, &draw::rect_points(a, b, true), [0, 0, 0, 0]);
         }
-        self.invalidate();
+        self.recomposite();
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
@@ -503,7 +781,7 @@ impl PixelEditor {
                     Ok(img) if img.width() <= MAX_SIDE && img.height() <= MAX_SIDE => {
                         v.commit_floating();
                         v.push_undo();
-                        let under = v.canvas.clone().unwrap_or_default();
+                        let under = v.active_image().cloned().unwrap_or_default();
                         let at = v.hover.unwrap_or((0, 0));
                         v.floating = Some(Floating { img, at, under });
                         v.place_floating(at);
@@ -632,7 +910,7 @@ impl PixelEditor {
                     "up" => (0, -1),
                     _ => (0, 1),
                 };
-                self.transform(|c| draw::shift_wrap(c, dx, dy));
+                self.transform_with(|c| draw::shift_wrap(c, dx, dy));
             }
             "x" => std::mem::swap(&mut self.primary, &mut self.secondary),
             "[" => self.brush = (self.brush - 1).max(1),
@@ -661,12 +939,7 @@ impl PixelEditor {
     // ---- output ------------------------------------------------------------------------
 
     fn export_image(&self) -> Option<RgbaImage> {
-        let c = self.canvas.as_ref()?;
-        let mut img = c.clone();
-        if let Some(f) = &self.floating {
-            img = f.under.clone();
-            draw::stamp(&mut img, &f.img, f.at);
-        }
+        let img = self.canvas.clone()?;
         Some(if self.export_scale > 1 { draw::scale(&img, self.export_scale, 1) } else { img })
     }
 
@@ -816,6 +1089,7 @@ impl PixelEditor {
                     .children(side)
                     .children(overlay.map(|c| div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().bg(with_alpha(t.bg, 0.6)).child(c.shadow_lg()))),
             )
+            .children(has.then(|| self.timeline_bar(&t, cx)))
             .children(status_bar(&self.status, false, &t))
     }
 }

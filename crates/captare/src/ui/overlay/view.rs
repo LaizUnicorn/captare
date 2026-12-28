@@ -73,14 +73,14 @@ impl Render for OverlayView {
         };
         let fade = open_t * (1.0 - close_t);
         let ants_phase = since_open * ANTS_SPEED;
-        let dim = with_alpha(gpui::rgb(0x000000), s.settings.dim_opacity * fade);
+        let dim = with_alpha(gpui::rgb(0x000000), if s.selection.is_some() && !s.settings.dim_all_except_selection { 0.0 } else { s.settings.dim_opacity * fade });
         let mode = s.mode;
         let selection = s.selection;
         let hovered = s.hovered_window.and_then(|i| s.windows.get(i)).map(|w| RectF::from_rect(w.logical));
         let cursor = s.cursor;
         let on_this_monitor = self.monitor.logical.contains(cursor.0.floor() as i32, cursor.1.floor() as i32);
         let dragging = s.drag.is_some() || s.adrag.is_some();
-        let ruler = s.ruler;
+        let (ruler, edges) = (s.ruler, s.edges.filter(|_| s.ruler.is_none()));
         let annotate = s.annotate;
         let tool = s.tool;
         let drawing_tool = s.annotating() && tool != ATool::Select;
@@ -95,7 +95,7 @@ impl Render for OverlayView {
         // draws the part of them over its monitor.
         let show_cross = mode != OverlayMode::Transparent
             && !s.closing
-            && s.settings.show_crosshair
+            && (s.settings.show_crosshair || s.settings.show_screen_crosshair || s.settings.show_center_crosshair)
             && s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).is_some()
             && mode != OverlayMode::Window
             && (selection.is_none() || matches!(s.drag, Some(Drag::New { .. })));
@@ -124,7 +124,7 @@ impl Render for OverlayView {
         let center_color = s.pixel_at(cursor.0, cursor.1);
         let size_label = s.size_label();
         let ruler_text = s.ruler_text();
-        let show_toolbar = mode == OverlayMode::Region && s.settings.quick_annotate && selection.is_some() && !dragging && s.text_edit.is_none();
+        let show_toolbar = matches!(mode, OverlayMode::Region | OverlayMode::Ellipse) && s.settings.quick_annotate && selection.is_some() && !dragging && s.text_edit.is_none();
         // Only the monitor holding most of the selection shows its action bar (every
         // surface would otherwise draw one, clamped to its own edge).
         let bar_monitor = selection.and_then(|r| {
@@ -138,14 +138,14 @@ impl Render for OverlayView {
         let show_toolbar = show_toolbar && bar_monitor.is_none_or(|m| m == self.monitor.logical);
         let show_info = s.settings.show_info;
         let hint = match mode {
-            OverlayMode::Region | OverlayMode::Select | OverlayMode::Transparent if !s.settings.snap_sizes.is_empty() => {
+            OverlayMode::Region | OverlayMode::Ellipse | OverlayMode::Select | OverlayMode::Transparent if !s.settings.snap_sizes.is_empty() => {
                 tr("Drag to select · Shift: square · Alt: preset sizes · Click a window or screen · Enter to capture · Esc to cancel")
             }
-            OverlayMode::Region | OverlayMode::Select | OverlayMode::Transparent => tr("Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel"),
+            OverlayMode::Region | OverlayMode::Ellipse | OverlayMode::Select | OverlayMode::Transparent => tr("Drag to select · Shift: square · Click a window or screen · Enter to capture · Esc to cancel"),
             OverlayMode::Freehand => tr("Draw a shape around the area · Esc to cancel"),
             OverlayMode::Window => tr("Click a window to capture it · Esc to cancel"),
             OverlayMode::ColorPicker => tr("Click to pick a color · Arrows move by one pixel · Scroll to zoom · Esc to cancel"),
-            OverlayMode::Ruler => tr("Drag to measure · Shift snaps angle · Ctrl+C copies · Esc to close"),
+            OverlayMode::Ruler => tr("Point at something or drag to measure · Click holds · Ctrl+Wheel: color tolerance · Shift snaps angle · Ctrl+C copies · Esc to close"),
         };
         let first_monitor = s.shots.first().map(|m| m.monitor.name == self.monitor.name).unwrap_or(true);
         let cursor_monitor = s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).map(|m| m.name == self.monitor.name);
@@ -192,7 +192,9 @@ impl Render for OverlayView {
         let selected_shape = s.selected_shape.filter(|i| annotate && Some(*i) != editing_index).and_then(|i| s.shapes.get(i)).map(|sh| {
             let b = sh.bounds();
             let r = Bounds::from_corners(self.local(b.x as f32, b.y as f32), self.local(b.right() as f32, b.bottom() as f32));
-            let hs: Vec<_> = sh.handles().into_iter().map(|(_, p)| self.local(p.x, p.y)).collect();
+            // `true`: the rotation handle, drawn filled.
+            let rotate = s.rotation_handle_of(sh).map(|(p, _)| (p, true));
+            let hs: Vec<_> = rotate.into_iter().chain(sh.handles().into_iter().map(|(_, p)| (p, false))).map(|(p, r)| (self.local(p.x, p.y), r)).collect();
             (r, hs)
         });
         let region_handles = !annotate || tool == ATool::Region;
@@ -244,7 +246,11 @@ impl Render for OverlayView {
         let boxes = sel_local.iter().chain(extra_local.iter().filter(|_| sel_local.is_some())).chain(hov_local.iter()).copied();
         let ants = has_box && !s.closing && ants_here(boxes, Bounds::new(point(px(0.0), px(0.0)), view));
         let free_local: Vec<Point<Pixels>> = s.freehand.iter().map(|p| self.local(p.0, p.1)).collect();
+        // The shape inside the area.
+        let round: Vec<Point<Pixels>> = selection.filter(|_| mode == OverlayMode::Ellipse && !s.whole).map(session::ellipse).unwrap_or_default().into_iter().map(|p| self.local(p.0, p.1)).collect();
         let ruler_local = ruler.map(|(a, b)| (self.local(a.0, a.1), self.local(b.0, b.1)));
+        let edges_local = edges.map(|e| [(e.left, e.at.1), (e.right, e.at.1), (e.at.0, e.top), (e.at.0, e.bottom)].map(|(x, y)| self.local(x, y)));
+        let label_at = ruler_local.map(|(_, b)| b).or(edges.map(|e| self.local(e.at.0, e.at.1)));
 
         let closing = s.closing;
         let shapes_empty = s.shapes.is_empty();
@@ -292,6 +298,19 @@ impl Render for OverlayView {
                     this.refocus(window, cx);
                 }),
             )
+            .map(|d| {
+                // Those that can be given something to do.
+                let others = [MouseButton::Middle, MouseButton::Navigate(gpui::NavigationDirection::Back), MouseButton::Navigate(gpui::NavigationDirection::Forward)];
+                others.into_iter().fold(d, |d, b| {
+                    d.on_mouse_down(
+                        b,
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            let p = this.global(ev.position);
+                            this.session.update(cx, |s, cx| s.on_down(p, ev.button, ev.modifiers, ev.click_count, window, cx));
+                        }),
+                    )
+                })
+            })
             // Moves and the release reach the surface the press was on even when the
             // pointer is over another monitor (Windows keeps the mouse there during a
             // drag), so they are taken wherever the pointer is.
@@ -396,9 +415,19 @@ impl Render for OverlayView {
                             }
                             if let Some((b, hs)) = &selected_shape {
                                 window.paint_quad(crate::ui::widgets::outline(b.dilate(px(3.0)), with_alpha(accent, 0.9), gpui::BorderStyle::Dashed));
-                                for h in hs {
-                                    let hb = Bounds::centered_at(*h, size(px(9.0), px(9.0)));
-                                    window.paint_quad(fill(hb, gpui::rgb(0xffffff)).corner_radii(px(4.5)).border_widths(px(1.5)).border_color(accent));
+                                for (h, rotate) in hs {
+                                    let (d, inside, edge) = if *rotate { (11.0, accent, gpui::rgb(0xffffff)) } else { (9.0, gpui::rgb(0xffffff), accent) };
+                                    let hb = Bounds::centered_at(*h, size(px(d), px(d)));
+                                    window.paint_quad(fill(hb, inside).corner_radii(px(d / 2.0)).border_widths(px(1.5)).border_color(edge));
+                                }
+                            }
+                            if !round.is_empty() && !closing {
+                                let mut pb = PathBuilder::stroke(px(1.5));
+                                pb.move_to(round[0]);
+                                round[1..].iter().for_each(|p| pb.line_to(*p));
+                                pb.close();
+                                if let Ok(path) = pb.build() {
+                                    window.paint_path(path, accent);
                                 }
                             }
                             if free_local.len() > 1 {
@@ -422,6 +451,18 @@ impl Render for OverlayView {
                                 window.paint_quad(crate::ui::widgets::outline(r, with_alpha(accent, 0.6), gpui::BorderStyle::Dashed));
                                 for p in [a, b] {
                                     window.paint_quad(fill(Bounds::centered_at(p, size(px(7.0), px(7.0))), accent).corner_radii(px(3.5)));
+                                }
+                            }
+                            if let Some([l, r, t, b]) = edges_local {
+                                let bar = |a: gpui::Point<Pixels>, b: gpui::Point<Pixels>| fill(Bounds::from_corners(a, b), accent);
+                                let (one, cap) = (px(1.0), px(5.0));
+                                window.paint_quad(bar(l, point(r.x, r.y + one)));
+                                window.paint_quad(bar(t, point(b.x + one, b.y)));
+                                for p in [l, r] {
+                                    window.paint_quad(bar(point(p.x, p.y - cap), point(p.x + one, p.y + cap)));
+                                }
+                                for p in [t, b] {
+                                    window.paint_quad(bar(point(p.x - cap, p.y), point(p.x + cap, p.y + one)));
                                 }
                             }
                             let c = with_alpha(accent, 0.55);
@@ -450,7 +491,7 @@ impl Render for OverlayView {
                 let y = if s.origin.y > px(28.0) { s.origin.y - px(26.0) } else { s.origin.y + px(4.0) };
                 root = root.child(div().absolute().left(s.origin.x).top(y).child(label(text)));
             }
-            if let (Some(text), Some((_, b))) = (ruler_text, ruler_local) {
+            if let (Some(text), Some(b)) = (ruler_text, label_at) {
                 root = root.child(div().absolute().left(b.x + px(12.0)).top(b.y + px(12.0)).child(label(text)));
             }
             if on_this_monitor
@@ -459,8 +500,24 @@ impl Render for OverlayView {
                 && (mode == OverlayMode::ColorPicker || (selection.is_none() && !dragging))
                 && let Some(c) = center_color
             {
-                let text = format!("{}, {}  #{:02X}{:02X}{:02X}", cursor.0.floor() as i32, cursor.1.floor() as i32, c[0], c[1], c[2]);
-                let mag_size = mag_px as f32 * mag_zoom as f32;
+                let (cx_i, cy_i) = (cursor.0.floor() as i32, cursor.1.floor() as i32);
+                let text = if s.settings.use_custom_info_text && !s.settings.custom_info_text.trim().is_empty() {
+                    let hex_upper = format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
+                    let hex_lower = format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+                    s.settings
+                        .custom_info_text
+                        .replace("$x", &cx_i.to_string())
+                        .replace("$y", &cy_i.to_string())
+                        .replace("$r", &c[0].to_string())
+                        .replace("$g", &c[1].to_string())
+                        .replace("$b", &c[2].to_string())
+                        .replace("$HEX", &hex_upper)
+                        .replace("$hex", &hex_lower)
+                        .replace("$n", "\n")
+                } else {
+                    format!("{cx_i}, {cy_i}  #{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+                };
+                let mag_size = if s.settings.magnifier_size > 0 { s.settings.magnifier_size.clamp(50, 500) as f32 } else { mag_px as f32 * mag_zoom as f32 };
                 let (lx, ly) = mag_origin(cur_local, mag_size, view);
                 let swatch = div().size(px(10.0)).rounded_sm().bg(gpui::rgb(u32::from_be_bytes([0, c[0], c[1], c[2]])));
                 root = root
@@ -567,7 +624,7 @@ impl Render for OverlayView {
             let x = f32::from(p.x).min(f32::from(view.width) - w - 8.0).max(8.0);
             let y = f32::from(p.y).min(f32::from(view.height) - 330.0).max(8.0);
             let sess = sess.clone();
-            let grid = crate::ui::emoji::picker("ann-emoji", &theme, move |e, _, cx| {
+            let grid = crate::ui::emoji::picker("ann-emoji", &theme, cx, move |e, _, cx| {
                 sess.update(cx, |s, cx| s.place_emoji(e, cx));
             });
             root = root.child(

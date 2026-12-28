@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.33
+Version:        0.1.47
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -91,6 +91,48 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sat Dec 26 2026 Captare contributors - 0.1.47-1
+- Recognized text and links are saved as files, and uploads can be anonymous
+
+* Sat Dec 26 2026 Captare contributors - 0.1.46-1
+- Emoji and other shapes can be rotated in the capture overlay
+
+* Sat Dec 26 2026 Captare contributors - 0.1.45-1
+- The emoji list no longer freezes the capture overlay, and freezes are logged
+
+* Sat Dec 26 2026 Captare contributors - 0.1.44-1
+- Edited copies from archives are kept, archived files are marked, and Last Backup is right after a failure
+
+* Sat Dec 26 2026 Captare contributors - 0.1.43-1
+- Compact theme-matched icon buttons in the Home toolbar and circular arrow icon for History scanning
+
+* Sat Dec 26 2026 Captare contributors - 0.1.42-1
+- Council audit fixes across security, data integrity, backup/archive reliability, IPC hardening, and History UI
+
+* Sat Dec 26 2026 Captare contributors - 0.1.41-1
+- Load archived and backed-up files inline in History, index backups and unindexed folders, and add 60 Days and Custom Debug Log retention options
+
+* Fri Dec 25 2026 Captare contributors - 0.1.40-1
+- Hover playback for animated thumbnails, video play watermark, silent Windows MSI in-app updates, and clickable Display Diagnostics monitor boxes
+
+* Fri Dec 25 2026 Captare contributors - 0.1.39-1
+- Fix changelog heading for v0.1.38 release (unified recording bar, uniform 42 px floating bars, Dotted/Solid recording border)
+
+* Fri Dec 25 2026 Captare contributors - 0.1.38-1
+- Unified single recording bar matching capture overlay floating bars (42 px tall, 32x32 icons, fixed width across phases) and configurable Dotted/Solid recording border
+
+* Fri Dec 25 2026 Captare contributors - 0.1.37-1
+- Movable and resizable pre-recording marching-ants border, single persistent recording bar, bolded recording outline, cross-window settings sync, uniform About page font
+
+* Fri Dec 25 2026 Captare contributors - 0.1.36-1
+- ShareX parity (Waves A, B, C1-C3), pre-recording toolbar, Pixel & Photo layers/animation, audio chime & shutter lead-in fixes, Windows backslash font fix, Display Diagnostics improvements
+
+* Thu Dec 24 2026 Captare contributors - 0.1.35-1
+- Analyze Image AI providers (10 providers, local and custom), full security and stability audit fixes
+
+* Thu Dec 24 2026 Captare contributors - 0.1.34-1
+- Auto Capture settings, webcam and sound choices for recordings, portable copy, MEGA, new README
+
 * Wed Dec 23 2026 Captare contributors - 0.1.33-1
 - Recycle Bin, text search in screenshots, second folder, safer uploads and downloads
 
