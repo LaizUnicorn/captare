@@ -733,6 +733,7 @@ impl Reader {
         }
         #[cfg(test)]
         STUCK_AT.set(0);
+        { use std::io::Write; let _ = writeln!(std::io::stderr(), "HUNT REOPENED at {at} after {} reads", since.len()); }
         log::warn!("{}: Windows' reader is stuck after a seek; opening the file again", self.file.display());
         let (video, audio) = self.mf_streams();
         let new = Self::open_mf(&self.file, video, audio)?;

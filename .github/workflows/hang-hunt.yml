@@ -1,0 +1,181 @@
+# TEMPORARY: looks for the tests that sometimes hang. Never merged.
+name: Hang hunt
+on:
+  push:
+    branches: [hang-hunt]
+permissions:
+  contents: read
+concurrency:
+  group: hang-hunt
+  cancel-in-progress: true
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y gdb build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev tesseract-ocr tesseract-ocr-eng libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+      - name: Codec sources
+        shell: bash
+        run: scripts/fetch-codecs.sh
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - shell: bash
+        run: |
+          set -eu
+          cargo test -p captare-media --features worker --lib --locked --no-run 2>&1 | tee build.txt
+          exe=$(grep -o 'target.debug[^)]*' build.txt | tail -1 | tr '\\' '/')
+          mkdir out; cp "$exe" out/tests.exe; cp "$(dirname "$exe")"/*.pdb out/ 2>/dev/null || true; ls -la out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hunt-linux
+          path: out
+
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+      - name: Codec sources
+        shell: bash
+        run: scripts/fetch-codecs.sh
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: NASM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://www.nasm.us/pub/nasm/releasebuilds/3.02/win64/nasm-3.02-installer-x64.exe'
+          $sha256 = '0DDB40310861EB29F4D649FEB9466779982A2D251C0DB2B9CF0D21CF591171F3'
+          $setup = Join-Path $env:RUNNER_TEMP 'nasm-installer.exe'
+          Invoke-WebRequest $url -OutFile $setup -MaximumRetryCount 3 -RetryIntervalSec 5
+          $got = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($got -ne $sha256) { throw "wrong checksum for ${url}: $got" }
+          # NSIS wants /D= last and unquoted; where it still picks its own folder, look there.
+          $dir = Join-Path $env:RUNNER_TEMP 'nasm'
+          Start-Process -FilePath $setup -ArgumentList "/S /D=$dir" -Wait
+          $nasm = @(
+            (Join-Path $dir 'nasm.exe'),
+            (Join-Path $env:ProgramFiles 'NASM\nasm.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'NASM\nasm.exe'),
+            (Join-Path $env:LOCALAPPDATA 'bin\NASM\nasm.exe')
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $nasm) { throw "the NASM installer put nasm.exe nowhere expected" }
+          & $nasm -v
+          if ($LASTEXITCODE -ne 0) { throw "NASM doesn't run" }
+          "NASM=$nasm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - shell: bash
+        run: |
+          set -eu
+          cargo test -p captare-media --features worker --lib --locked --no-run 2>&1 | tee build.txt
+          exe=$(grep -o 'target.debug[^)]*' build.txt | tail -1 | tr '\\' '/')
+          mkdir out; cp "$exe" out/tests.exe; cp "$(dirname "$exe")"/*.pdb out/ 2>/dev/null || true; ls -la out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hunt-windows
+          path: out
+
+  linux:
+    name: Linux (${{ matrix.mode }} ${{ matrix.n }})
+    needs: [build-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: damaged, minutes: 70, n: 0 }
+          - { mode: damaged, minutes: 70, n: 1 }
+          - { mode: damaged, minutes: 70, n: 2 }
+          - { mode: damaged, minutes: 70, n: 3 }
+          - { mode: decode, minutes: 70, n: 4 }
+          - { mode: decode, minutes: 70, n: 5 }
+          - { mode: decode, minutes: 70, n: 6 }
+          - { mode: decode, minutes: 70, n: 7 }
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y gdb build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev tesseract-ocr tesseract-ocr-eng libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+      - name: Reference FFmpeg for the comparison tests (test only)
+        run: |
+          set -eu
+          file=ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz
+          sha256=1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173
+          dir="$RUNNER_TEMP/ref-ffmpeg"
+          mkdir -p "$dir"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$dir/$file" "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$file"
+          echo "$sha256  $dir/$file" | sha256sum -c -
+          tar -xJf "$dir/$file" -C "$dir" --no-same-owner --strip-components=2 "${file%.tar.xz}/bin/ffmpeg"
+          rm "$dir/$file"
+          "$dir/ffmpeg" -hide_banner -version > "$dir/version.txt"
+          head -n 1 "$dir/version.txt"
+          echo "CAPTARE_REF_FFMPEG=$dir/ffmpeg" >> "$GITHUB_ENV"
+          tesseract --version
+      - uses: ./.github/actions/test-samples
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: hunt-linux
+          path: out
+      - shell: bash
+        run: sudo sysctl -w kernel.core_pattern=/tmp/core.%p; chmod +x out/tests.exe; python3 -u hunt/hunt.py out/tests.exe ${{ matrix.mode }} ${{ matrix.minutes }}
+
+  windows:
+    name: Windows (${{ matrix.mode }} ${{ matrix.n }})
+    needs: [build-windows]
+    runs-on: windows-latest
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: group, minutes: 70, n: 0 }
+          - { mode: group, minutes: 70, n: 1 }
+          - { mode: group, minutes: 70, n: 2 }
+          - { mode: group, minutes: 70, n: 3 }
+          - { mode: group, minutes: 70, n: 4 }
+          - { mode: group, minutes: 70, n: 5 }
+          - { mode: group, minutes: 70, n: 6 }
+          - { mode: group, minutes: 70, n: 7 }
+          - { mode: decode, minutes: 70, n: 8 }
+          - { mode: decode, minutes: 70, n: 9 }
+          - { mode: decode, minutes: 70, n: 10 }
+          - { mode: decode, minutes: 70, n: 11 }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+      - name: Reference FFmpeg for the comparison tests (test only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip'
+          $sha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+          $dir = Join-Path $env:RUNNER_TEMP 'ref-ffmpeg'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $zip = Join-Path $dir 'ffmpeg.zip'
+          Invoke-WebRequest $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 5
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($got -ne $sha256) { throw "wrong checksum for ${url}: $got" }
+          Expand-Archive $zip (Join-Path $dir 'out')
+          $ff = Join-Path $dir 'ffmpeg.exe'
+          Move-Item (Join-Path $dir 'out\ffmpeg-9.1-essentials_build\bin\ffmpeg.exe') $ff
+          Remove-Item $zip, (Join-Path $dir 'out') -Recurse -Force
+          # Read to its end: Select-Object -First would stop ffmpeg early, as a failure.
+          $version = & $ff -hide_banner -version
+          if ($LASTEXITCODE -ne 0) { throw "the reference ffmpeg doesn't run" }
+          $version[0]
+          "CAPTARE_REF_FFMPEG=$ff" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: ./.github/actions/test-samples
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: hunt-windows
+          path: out
+      - shell: bash
+        run: chmod +x out/tests.exe; python -u hunt/hunt.py out/tests.exe ${{ matrix.mode }} ${{ matrix.minutes }}
