@@ -3,6 +3,7 @@
 //! that kind, a converter, an appsink), so a file without sound or pictures never stalls.
 
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 
@@ -12,6 +13,7 @@ use crate::demux::cut::Cutter;
 use crate::demux::es::{Format, Frames};
 use crate::demux::shown::Forward;
 use crate::stream_sound::StreamSound;
+use crate::stuck::within;
 use crate::fields::{FromZero, Pairs, Piece};
 use crate::decode::{AudioTrim, OwnSound, PacketSamples};
 use crate::demux::any::Demuxer;
@@ -22,6 +24,41 @@ pub use crate::decode::{AudioInfo, Picture, Pixels, UndecodableSound, Undecodabl
 /// stuck.
 const PULL_TIMEOUT: u64 = 20 * SECOND;
 
+/// How long GStreamer may take to say what a file holds, to start or seek a pipeline, and to
+/// stop one. Its own limits (15 and 10 seconds) come first, but don't cover a pipeline that
+/// has locked itself up.
+const LOOK_LIMIT: Duration = Duration::from_secs(20);
+const START_LIMIT: Duration = Duration::from_secs(20);
+const STOP_LIMIT: Duration = Duration::from_secs(10);
+
+/// A GStreamer object used from another thread.
+struct Held(Ptr);
+
+// SAFETY: GStreamer's objects may be used from any thread.
+unsafe impl Send for Held {}
+
+impl Held {
+    fn get(&self) -> Ptr {
+        self.0
+    }
+}
+
+/// Set a pipeline going (its first picture or sound isn't waited for).
+fn play(g: &'static Gst, pipeline: Ptr) -> Result<()> {
+    let held = Held(pipeline);
+    within(START_LIMIT, "starting", move || {
+        let p = held.get();
+        // SAFETY: valid pipeline; one given up on is never freed.
+        unsafe {
+            if (g.gst_element_set_state)(p, STATE_PLAYING) == STATE_CHANGE_FAILURE {
+                return Err(bus_error(g, p, 0));
+            }
+        }
+        Ok(())
+    })?
+    .map_err(|e| anyhow!("{}", e.unwrap_or_else(|| "GStreamer cannot decode this".into())))
+}
+
 struct Pipe {
     pipeline: Ptr,
     sink: Ptr,
@@ -29,7 +66,7 @@ struct Pipe {
 }
 
 impl Pipe {
-    fn new(g: &Gst, uri: &str, raw: &str, convert: &str) -> Result<Pipe> {
+    fn new(g: &'static Gst, uri: &str, raw: &str, convert: &str) -> Result<Pipe> {
         let desc = format!("uridecodebin uri=\"{uri}\" caps=\"{raw}(ANY)\" expose-all-streams=false ! {convert} ! appsink name=sink sync=false max-buffers=8");
         let p = Pipe::launch(g, &desc)?;
         p.start(g)?;
@@ -37,7 +74,7 @@ impl Pipe {
     }
 
     /// Make the pipeline (not started).
-    fn launch(g: &Gst, desc: &str) -> Result<Pipe> {
+    fn launch(g: &'static Gst, desc: &str) -> Result<Pipe> {
         let mut err = std::ptr::null_mut();
         // SAFETY: a NUL-terminated description; the error is freed by error_text.
         let pipeline = unsafe { (g.gst_parse_launch)(cstr(desc).as_ptr(), &mut err) };
@@ -60,12 +97,10 @@ impl Pipe {
         Ok(p)
     }
 
-    fn start(&self, g: &Gst) -> Result<()> {
+    fn start(&self, g: &'static Gst) -> Result<()> {
+        play(g, self.pipeline)?;
         // SAFETY: valid pipeline.
         unsafe {
-            if (g.gst_element_set_state)(self.pipeline, STATE_PLAYING) == STATE_CHANGE_FAILURE {
-                bail!("{}", bus_error(g, self.pipeline, 0).unwrap_or_else(|| "GStreamer cannot play the file".into()));
-            }
             let (mut st, mut pending) = (0, 0);
             if (g.gst_element_get_state)(self.pipeline, &mut st, &mut pending, 10 * SECOND) == STATE_CHANGE_FAILURE {
                 bail!("{}", bus_error(g, self.pipeline, 0).unwrap_or_else(|| "GStreamer cannot play the file".into()));
@@ -76,14 +111,14 @@ impl Pipe {
 
     /// The next sample's bytes, caps structure name/fields read by `caps`, and time.
     #[allow(clippy::type_complexity)]
-    fn pull<T>(&mut self, g: &Gst, caps: impl FnMut(Ptr) -> T) -> Result<Option<(Vec<u8>, Option<u64>, T)>> {
+    fn pull<T>(&mut self, g: &'static Gst, caps: impl FnMut(Ptr) -> T) -> Result<Option<(Vec<u8>, Option<u64>, T)>> {
         self.pull_within(g, PULL_TIMEOUT, caps).map(|r| r.flatten())
     }
 
     /// As [`Pipe::pull`], waiting at most `timeout` ns: `Ok(None)` when nothing came in time
     /// (and the stream has not ended), `Ok(Some(None))` at the end.
     #[allow(clippy::type_complexity)]
-    fn pull_within<T>(&mut self, g: &Gst, timeout: u64, mut caps: impl FnMut(Ptr) -> T) -> Result<Option<Option<(Vec<u8>, Option<u64>, T)>>> {
+    fn pull_within<T>(&mut self, g: &'static Gst, timeout: u64, mut caps: impl FnMut(Ptr) -> T) -> Result<Option<Option<(Vec<u8>, Option<u64>, T)>>> {
         if self.done {
             return Ok(Some(None));
         }
@@ -128,29 +163,40 @@ impl Pipe {
         }
     }
 
-    fn seek(&mut self, g: &Gst, secs: f64) -> Result<()> {
-        // SAFETY: valid pipeline.
-        unsafe {
-            if (g.gst_element_seek_simple)(self.pipeline, FORMAT_TIME, SEEK_FLAG_FLUSH | SEEK_FLAG_ACCURATE, (secs.max(0.0) * 1e9) as i64) == 0 {
-                bail!("the file cannot seek");
+    fn seek(&mut self, g: &'static Gst, secs: f64) -> Result<()> {
+        let held = Held(self.pipeline);
+        let sought = within(START_LIMIT, "seeking", move || {
+            let p = held.get();
+            // SAFETY: valid pipeline; one given up on is never freed.
+            unsafe {
+                if (g.gst_element_seek_simple)(p, FORMAT_TIME, SEEK_FLAG_FLUSH | SEEK_FLAG_ACCURATE, (secs.max(0.0) * 1e9) as i64) == 0 {
+                    return false;
+                }
+                let (mut st, mut pending) = (0, 0);
+                (g.gst_element_get_state)(p, &mut st, &mut pending, 10 * SECOND);
             }
-            let (mut st, mut pending) = (0, 0);
-            (g.gst_element_get_state)(self.pipeline, &mut st, &mut pending, 10 * SECOND);
+            true
+        })?;
+        if !sought {
+            bail!("the file cannot seek");
         }
         self.done = false;
         Ok(())
     }
 
-    fn close(&mut self, g: &Gst) {
-        // SAFETY: valid objects, released once.
-        unsafe {
-            (g.gst_element_set_state)(self.pipeline, STATE_NULL);
-            if !self.sink.is_null() {
-                (g.gst_object_unref)(self.sink);
-                self.sink = std::ptr::null_mut();
+    fn close(&mut self, g: &'static Gst) {
+        let (pipeline, sink) = (Held(self.pipeline), Held(std::mem::replace(&mut self.sink, std::ptr::null_mut())));
+        // (One that never stops is left behind: `within` says so in the log.)
+        let _ = within(STOP_LIMIT, "stopping", move || {
+            // SAFETY: valid objects, released once.
+            unsafe {
+                (g.gst_element_set_state)(pipeline.get(), STATE_NULL);
+                if !sink.get().is_null() {
+                    (g.gst_object_unref)(sink.get());
+                }
+                (g.gst_object_unref)(pipeline.get());
             }
-            (g.gst_object_unref)(self.pipeline);
-        }
+        });
     }
 }
 
@@ -251,6 +297,68 @@ unsafe fn missing(g: &Gst, info: Ptr, kind: &str) -> Option<String> {
     None
 }
 
+/// What a file holds, as GStreamer says.
+#[derive(Default)]
+struct Found {
+    has_v: bool,
+    has_a: bool,
+    duration: Option<f64>,
+    vcodec: String,
+    acodec: String,
+    /// Video and sound for which a decoder is missing: the codec.
+    missing_v: Option<String>,
+    missing_a: Option<String>,
+    error: Option<String>,
+}
+
+fn look_into(g: &Gst, uri: &str) -> Result<Found> {
+    let mut f = Found::default();
+    // SAFETY: discoverer objects are released after use; GList is { data, next, prev }.
+    unsafe {
+        let mut err = std::ptr::null_mut();
+        let disc = (g.gst_discoverer_new)(15 * SECOND, &mut err);
+        if disc.is_null() {
+            bail!("GStreamer: {}", error_text(g, err));
+        }
+        let mut err = std::ptr::null_mut();
+        let info = (g.gst_discoverer_discover_uri)(disc, cstr(uri).as_ptr(), &mut err);
+        f.error = if err.is_null() { None } else { Some(error_text(g, err)) };
+        if !info.is_null() {
+            let d = (g.gst_discoverer_info_get_duration)(info);
+            if d != CLOCK_TIME_NONE && d > 0 {
+                f.duration = Some(d as f64 / 1e9);
+            }
+            for (list, has, codec) in [((g.gst_discoverer_info_get_video_streams)(info), &mut f.has_v, &mut f.vcodec), ((g.gst_discoverer_info_get_audio_streams)(info), &mut f.has_a, &mut f.acodec)] {
+                if !list.is_null() {
+                    *has = true;
+                    let first = *(list as *const Ptr);
+                    let caps = (g.gst_discoverer_stream_info_get_caps)(first);
+                    if !caps.is_null() {
+                        let s = (g.gst_caps_get_structure)(caps, 0);
+                        let name = text((g.gst_structure_get_name)(s)).unwrap_or_default();
+                        let mut v = 0;
+                        *codec = if name == "audio/mpeg" {
+                            (g.gst_structure_get_int)(s, c"mpegversion".as_ptr(), &mut v);
+                            if v == 1 { "mp3".into() } else { "aac".into() }
+                        } else if name == "video/mpeg" {
+                            (g.gst_structure_get_int)(s, c"mpegversion".as_ptr(), &mut v);
+                            ["mpeg1video", "mpeg2video", "mpeg4"][(v - 1).clamp(0, 2) as usize].into()
+                        } else {
+                            codec_name(&name)
+                        };
+                        (g.gst_mini_object_unref)(caps);
+                    }
+                    (g.gst_discoverer_stream_info_list_free)(list);
+                }
+            }
+            (f.missing_v, f.missing_a) = (missing(g, info, "video/"), missing(g, info, "audio/"));
+            (g.g_object_unref)(info);
+        }
+        (g.g_object_unref)(disc);
+    }
+    Ok(f)
+}
+
 impl FileReader {
     pub fn open(path: &Path, video: bool, audio: bool) -> Result<FileReader> {
         let g = gst()?;
@@ -269,55 +377,15 @@ impl FileReader {
             (g.g_free)(p.cast());
             u
         };
-        // What the file holds.
-        let (mut has_v, mut has_a, mut duration, mut vcodec, mut acodec) = (false, false, None, String::new(), String::new());
-        // Video and sound for which a decoder is missing: the codec.
-        let (mut missing_v, mut missing_a) = (None, None);
-        // SAFETY: discoverer objects are released after use; GList is { data, next, prev }.
-        unsafe {
-            let mut err = std::ptr::null_mut();
-            let disc = (g.gst_discoverer_new)(15 * SECOND, &mut err);
-            if disc.is_null() {
-                bail!("GStreamer: {}", error_text(g, err));
-            }
-            let mut err = std::ptr::null_mut();
-            let info = (g.gst_discoverer_discover_uri)(disc, cstr(&uri).as_ptr(), &mut err);
-            let derr = if err.is_null() { None } else { Some(error_text(g, err)) };
-            if !info.is_null() {
-                let d = (g.gst_discoverer_info_get_duration)(info);
-                if d != CLOCK_TIME_NONE && d > 0 {
-                    duration = Some(d as f64 / 1e9);
-                }
-                for (list, has, codec) in [((g.gst_discoverer_info_get_video_streams)(info), &mut has_v, &mut vcodec), ((g.gst_discoverer_info_get_audio_streams)(info), &mut has_a, &mut acodec)] {
-                    if !list.is_null() {
-                        *has = true;
-                        let first = *(list as *const Ptr);
-                        let caps = (g.gst_discoverer_stream_info_get_caps)(first);
-                        if !caps.is_null() {
-                            let s = (g.gst_caps_get_structure)(caps, 0);
-                            let name = text((g.gst_structure_get_name)(s)).unwrap_or_default();
-                            let mut v = 0;
-                            *codec = if name == "audio/mpeg" {
-                                (g.gst_structure_get_int)(s, c"mpegversion".as_ptr(), &mut v);
-                                if v == 1 { "mp3".into() } else { "aac".into() }
-                            } else if name == "video/mpeg" {
-                                (g.gst_structure_get_int)(s, c"mpegversion".as_ptr(), &mut v);
-                                ["mpeg1video", "mpeg2video", "mpeg4"][(v - 1).clamp(0, 2) as usize].into()
-                            } else {
-                                codec_name(&name)
-                            };
-                            (g.gst_mini_object_unref)(caps);
-                        }
-                        (g.gst_discoverer_stream_info_list_free)(list);
-                    }
-                }
-                (missing_v, missing_a) = (missing(g, info, "video/"), missing(g, info, "audio/"));
-                (g.g_object_unref)(info);
-            }
-            (g.g_object_unref)(disc);
-            if !has_v && !has_a && !(video && missing_v.is_some()) && !(audio && missing_a.is_some()) {
-                bail!("{} has nothing GStreamer can decode{}", path.display(), derr.map(|e| format!(" ({e})")).unwrap_or_default());
-            }
+        // What the file holds. GStreamer locks itself up here now and then, whatever the file:
+        // then once more.
+        let look = || {
+            let uri = uri.clone();
+            within(LOOK_LIMIT, "opening the file", move || look_into(g, &uri))
+        };
+        let Found { has_v, has_a, duration, vcodec, acodec, missing_v, missing_a, error } = look().or_else(|_| look())??;
+        if !has_v && !has_a && !(video && missing_v.is_some()) && !(audio && missing_a.is_some()) {
+            bail!("{} has nothing GStreamer can decode{}", path.display(), error.map(|e| format!(" ({e})")).unwrap_or_default());
         }
         let mut r = FileReader { g, vpipe: None, apipe: None, video: None, audio: None, duration, first_picture: None, path: path.to_path_buf(), keys: Default::default(), first_sound: None, shift: 0.0 };
         if video && has_v {
@@ -982,10 +1050,8 @@ impl StreamDec {
             if self.src.is_null() {
                 bail!("GStreamer made no appsrc");
             }
-            if (g.gst_element_set_state)(p.pipeline, STATE_PLAYING) == STATE_CHANGE_FAILURE {
-                bail!("{}", bus_error(g, p.pipeline, 0).unwrap_or_else(|| "GStreamer cannot decode this".into()));
-            }
         }
+        play(g, p.pipeline)?;
         self.pipe = Some(p);
         Ok(())
     }
