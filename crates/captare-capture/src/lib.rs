@@ -68,6 +68,11 @@ pub fn cursor_logical() -> Option<(i32, i32)> {
     linux::cursor()
 }
 
+#[cfg(target_os = "macos")]
+pub fn cursor_logical() -> Option<(i32, i32)> {
+    macos::cursor()
+}
+
 /// Captare's logical unit in pixels, where it can change while the pixels stay (Windows).
 #[cfg(not(windows))]
 pub fn logical_unit() -> f64 {

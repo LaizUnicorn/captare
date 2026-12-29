@@ -2012,6 +2012,7 @@ struct Border {
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const BORDER: f32 = 3.0;
 
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn spawn_ants_timer(cx: &mut Context<Border>) {
     cx.spawn(async move |this, cx| {
         loop {
@@ -2297,7 +2298,7 @@ fn open_border(r: Rect, pre: bool, workflow: Option<&str>, editable: Option<std:
     }
     #[cfg(not(windows))]
     {
-        let _ = (r, pre, cx);
+        let _ = (r, pre, workflow, editable, cx);
         None
     }
 }

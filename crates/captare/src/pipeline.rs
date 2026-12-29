@@ -78,6 +78,7 @@ pub fn window_in(windows: &[WindowInfo], area: Rect, skip: Option<u32>) -> Optio
 }
 
 /// The focused window, if the desktop says which it is.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub async fn active_window(cx: &mut AsyncApp) -> Option<WindowInfo> {
     let t = trail::current();
     let (cap, backend) = cx.update(|cx| (AppState::get(cx).capturer.clone(), AppState::config(cx).capture.backend));

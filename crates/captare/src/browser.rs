@@ -12,6 +12,7 @@ use crate::command::Command;
 use crate::i18n::tr;
 
 /// Captare's name among the programs an extension may talk to.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const HOST: &str = "io.github.captare.captare";
 /// From the public key in the manifest.
 const CHROMIUM_ID: &str = "omnhlbgopmbippenggdcngiohmjdiikn";
@@ -152,6 +153,7 @@ fn write_extension(dir: &Path) -> anyhow::Result<()> {
 }
 
 /// What tells a browser where Captare is, for the Chromium ones or Firefox.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn host_manifest(exe: &Path, firefox: bool) -> serde_json::Value {
     let mut m = serde_json::json!({ "name": HOST, "description": "Captare", "path": exe, "type": "stdio" });
     if firefox {

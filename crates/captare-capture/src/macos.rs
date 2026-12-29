@@ -124,7 +124,7 @@ fn capture_window(id: u32, info: WindowInfo) -> Result<WindowShot> {
     Ok(WindowShot { info: Some(info), image, scale })
 }
 
-fn cursor() -> Option<(i32, i32)> {
+pub fn cursor() -> Option<(i32, i32)> {
     let src = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
     let p = CGEvent::new(src).ok()?.location();
     // Not rounded: at a display's far edge that would be on the next one.
