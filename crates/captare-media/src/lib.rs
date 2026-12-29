@@ -37,6 +37,8 @@ pub mod linux;
 #[cfg(all(any(windows, target_os = "linux"), feature = "platform"))]
 pub mod decode;
 #[cfg(all(any(windows, target_os = "linux"), feature = "platform"))]
+pub mod stuck;
+#[cfg(all(any(windows, target_os = "linux"), feature = "platform"))]
 pub mod stream_sound;
 #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
 mod mpeg12;

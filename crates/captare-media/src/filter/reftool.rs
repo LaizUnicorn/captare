@@ -17,8 +17,9 @@ pub(crate) fn ffmpeg() -> Option<RefFfmpeg> {
         Some(p) => PathBuf::from(p),
         None => PathBuf::from("ffmpeg"),
     };
-    match Command::new(&exe).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status() {
-        Ok(s) if s.success() => Some(RefFfmpeg { exe, dir: tempfile::tempdir().expect("temp dir"), before: Vec::new() }),
+    let ff = RefFfmpeg { exe, dir: tempfile::tempdir().expect("temp dir"), before: Vec::new() };
+    match ff.try_output(&["-version"]) {
+        Ok(o) if o.status.success() => Some(ff),
         _ => {
             eprintln!("reference ffmpeg not found (set CAPTARE_REF_FFMPEG or put ffmpeg on PATH); skipping");
             None
@@ -55,9 +56,13 @@ impl RefFfmpeg {
         out.stdout
     }
 
-    /// Runs ffmpeg to its end. Now and then it stops for good as it starts, all its threads waiting
-    /// for each other: then again.
     fn output(&self, args: &[&str]) -> std::process::Output {
+        self.try_output(args).expect("run ffmpeg")
+    }
+
+    /// Runs ffmpeg to its end; an error when it can't be started. Now and then it stops for good as it starts, all its threads waiting
+    /// for each other: then again.
+    fn try_output(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
         for _ in 0..3 {
             // (Reaped by try_wait, or by wait after kill.)
             #[allow(clippy::zombie_processes)]
@@ -68,8 +73,7 @@ impl RefFfmpeg {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
-                .spawn()
-                .expect("run ffmpeg");
+                .spawn()?;
             fn all(mut r: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
                 std::thread::spawn(move || {
                     let mut b = Vec::new();
@@ -92,7 +96,7 @@ impl RefFfmpeg {
             }
             let (stdout, stderr) = (stdout.join().unwrap(), stderr.join().unwrap());
             if let Some(status) = status {
-                return std::process::Output { status, stdout, stderr };
+                return Ok(std::process::Output { status, stdout, stderr });
             }
         }
         panic!("ffmpeg {args:?} never ends");

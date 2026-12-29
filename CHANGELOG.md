@@ -3,6 +3,15 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Fixed
+
+- A video preview, thumbnail or conversion no longer waits forever in the rare case that the
+  system's own video decoder gets stuck, on Windows after jumping to another place, on Linux
+  while a file opens: the file is then opened again. If that doesn't help, Captare says that
+  the decoder stopped answering
+
 ## 0.1.47 - 2026-12-26
 
 ### Added
