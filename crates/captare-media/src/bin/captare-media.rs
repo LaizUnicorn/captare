@@ -471,6 +471,8 @@ fn run() -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    captare_media::stuck::watch();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

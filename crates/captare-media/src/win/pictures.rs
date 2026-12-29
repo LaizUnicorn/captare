@@ -385,8 +385,11 @@ impl StreamPictures {
             s
         };
         loop {
+            let call = crate::stuck::call("decoding");
             // SAFETY: valid decoder and sample.
-            match unsafe { self.mft.ProcessInput(0, &s, 0) } {
+            let taken = unsafe { self.mft.ProcessInput(0, &s, 0) };
+            drop(call);
+            match taken {
                 Ok(()) => return self.collect().map(|_| ()),
                 Err(e) if e.code() == MF_E_NOTACCEPTING => {
                     if !self.collect()? {
@@ -430,7 +433,9 @@ impl StreamPictures {
                 };
                 let mut b = [MFT_OUTPUT_DATA_BUFFER { dwStreamID: 0, pSample: ManuallyDrop::new(sample), dwStatus: 0, pEvents: ManuallyDrop::new(None) }];
                 let mut status = 0;
+                let call = crate::stuck::call("decoding");
                 let r = self.mft.ProcessOutput(0, &mut b, &mut status);
+                drop(call);
                 let sample = ManuallyDrop::take(&mut b[0].pSample);
                 drop(ManuallyDrop::take(&mut b[0].pEvents));
                 match r {

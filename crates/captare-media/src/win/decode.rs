@@ -3,6 +3,8 @@
 //! FFmpeg's did) and sound as 32-bit float. In place of FFmpeg's demuxers and decoders for the
 //! thumbnails, the player and the converter's input.
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, anyhow, bail};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -13,6 +15,7 @@ use crate::types::{Codec, TrackKind};
 use crate::demux::start::Start;
 use super::pictures::StreamPictures;
 use crate::stream_sound::StreamSound;
+use crate::stuck::within;
 pub use crate::decode::{AudioInfo, Picture, Pixels, UndecodableSound, UndecodableVideo, VideoInfo};
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
@@ -47,6 +50,9 @@ pub struct Reader {
     audio_len: Option<f64>,
     /// Whether Windows has decoded a picture yet.
     pictured: bool,
+    /// Where Windows' reader was last moved to (100 ns), and the streams read since then, until
+    /// there are [`CAREFUL`] of them.
+    sought: Option<(i64, Vec<u32>)>,
     /// What Windows calls the file's video, decoded or not.
     video_codec: Option<String>,
     sound_codec: Option<String>,
@@ -95,6 +101,37 @@ struct Plan {
 
 // SAFETY: used from one thread at a time; MF objects are free-threaded (MTA).
 unsafe impl Send for Reader {}
+
+/// Windows' reader now and then never gives a picture again after it was moved: its decoder
+/// waits for data that its other half has already asked for. So this many reads after a move
+/// may take this long each; then the file is opened anew.
+const CAREFUL: usize = 8;
+const READ_LIMIT: Duration = Duration::from_secs(5);
+
+/// What one read gives: its flags, time and sample.
+struct Got(u32, i64, Option<IMFSample>);
+
+struct Held(IMFSourceReader);
+
+// SAFETY: MF objects are free-threaded (MTA).
+unsafe impl Send for Got {}
+// SAFETY: as above.
+unsafe impl Send for Held {}
+
+impl Held {
+    fn read(&self, stream: u32) -> Result<Got> {
+        let mut g = Got(0, 0, None);
+        // SAFETY: valid reader and out pointers.
+        unsafe { self.0.ReadSample(stream, 0, None, Some(&mut g.0), Some(&mut g.1), Some(&mut g.2)) }.context("decoding")?;
+        Ok(g)
+    }
+}
+
+#[cfg(test)]
+thread_local!(
+    /// Which read after a move counts as stuck (from 1), once.
+    static STUCK_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }
+);
 
 fn fourcc_name(g: &GUID) -> String {
     let d = g.data1.to_le_bytes();
@@ -258,6 +295,7 @@ impl Reader {
             audio_landed: false,
             audio_len: None,
             pictured: false,
+            sought: None,
             video_codec: None,
             sound_codec: None,
             packet_sound: None,
@@ -421,9 +459,8 @@ impl Reader {
         for earlier in crate::demux::start::EARLIER {
             let from = secs - earlier;
             let start = secs <= 0.0 || from <= 0.0;
-            let pos = PROPVARIANT::from(if start { 0 } else { ((from + self.video_shift).max(0.0) * 1e7) as i64 });
-            // SAFETY: valid reader and position.
-            if let Err(e) = unsafe { self.mf()?.SetCurrentPosition(&GUID::zeroed(), &pos) } {
+            let at = if start { 0 } else { ((from + self.video_shift).max(0.0) * 1e7) as i64 };
+            if let Err(e) = self.move_to(at) {
                 if start {
                     return Err(e).context("seeking");
                 }
@@ -467,9 +504,8 @@ impl Reader {
             let (part, i) = plan.at;
             let Some(edit) = plan.edits.get(part) else { return Ok(None) };
             if std::mem::take(&mut plan.jump) {
-                let pos = PROPVARIANT::from((edit[i].0.max(0.0) * 1e7) as i64);
-                // SAFETY: valid reader and position.
-                unsafe { self.mf()?.SetCurrentPosition(&GUID::zeroed(), &pos) }.context("seeking")?;
+                let at = (edit[i].0.max(0.0) * 1e7) as i64;
+                self.move_to(at).context("seeking")?;
             }
             let got = self.read(VIDEO)?;
             let Some(plan) = &mut self.plan else { return Ok(None) };
@@ -653,9 +689,7 @@ impl Reader {
         if let Some(Some(s)) = &mut self.stored {
             s.next = None;
         }
-        let pos = PROPVARIANT::from((media * 1e7) as i64);
-        // SAFETY: valid reader and position.
-        if let Err(e) = unsafe { self.mf()?.SetCurrentPosition(&GUID::zeroed(), &pos) } {
+        if let Err(e) = self.move_to((media * 1e7) as i64) {
             // Past the end, Windows' reader refuses (MF_E_INVALIDREQUEST); FFmpeg gives nothing.
             if self.duration.is_some_and(|d| secs >= d) {
                 self.video_done = true;
@@ -664,9 +698,7 @@ impl Reader {
             }
             // It also refuses the last pictures of a file that plays from a later place on.
             for earlier in crate::demux::start::EARLIER {
-                let pos = PROPVARIANT::from(((media - earlier).max(0.0) * 1e7) as i64);
-                // SAFETY: valid reader and position.
-                if unsafe { self.mf()?.SetCurrentPosition(&GUID::zeroed(), &pos) }.is_ok() {
+                if self.move_to(((media - earlier).max(0.0) * 1e7) as i64).is_ok() {
                     return Ok(true);
                 }
             }
@@ -675,11 +707,59 @@ impl Reader {
         Ok(true)
     }
 
+    /// Move Windows' reader to `at` (100 ns).
+    fn move_to(&mut self, at: i64) -> windows::core::Result<()> {
+        self.sought = None;
+        let Some(r) = &self.reader else { return Err(MF_E_INVALIDREQUEST.into()) };
+        let _call = crate::stuck::call("seeking");
+        // SAFETY: valid reader and position.
+        unsafe { r.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(at)) }?;
+        self.sought = Some((at, Vec::new()));
+        Ok(())
+    }
+
+    fn sample(&mut self, stream: u32) -> Result<Got> {
+        let held = Held(self.mf()?.clone());
+        let Some((at, since)) = &mut self.sought else { return held.read(stream) };
+        let at = *at;
+        since.push(stream);
+        let since = if since.len() < CAREFUL { since.clone() } else { self.sought.take().map(|s| s.1).unwrap_or_default() };
+        #[cfg(test)]
+        let stuck = STUCK_AT.get() == since.len();
+        #[cfg(not(test))]
+        let stuck = false;
+        if !stuck && let Ok(got) = within(READ_LIMIT, "reading", move || held.read(stream)) {
+            return got;
+        }
+        #[cfg(test)]
+        STUCK_AT.set(0);
+        log::warn!("{}: Windows' reader is stuck after a seek; opening the file again", self.file.display());
+        let (video, audio) = self.mf_streams();
+        let new = Self::open_mf(&self.file, video, audio)?;
+        // (Letting go of the old one would wait for the read that never ends.)
+        std::mem::forget(std::mem::replace(&mut self.reader, new.reader));
+        if audio {
+            (self.audio, self.doubled) = (new.audio, new.doubled);
+        }
+        self.move_to(at)?;
+        // The same reads again: only the last one is new.
+        self.sought = None;
+        let again = Held(self.mf()?.clone());
+        let (mut changed, mut got) = (0, Got(0, 0, None));
+        for s in since {
+            got = again.read(s)?;
+            if s == stream {
+                changed |= got.0 & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32;
+            }
+        }
+        got.0 |= changed;
+        Ok(got)
+    }
+
     fn read(&mut self, stream: u32) -> Result<Option<(Vec<u8>, f64)>> {
+        let _call = crate::stuck::call("reading");
         loop {
-            let (mut flags, mut ts, mut sample) = (0u32, 0i64, None);
-            // SAFETY: valid reader and out pointers.
-            unsafe { self.mf()?.ReadSample(stream, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample)) }.context("decoding")?;
+            let Got(flags, ts, sample) = self.sample(stream)?;
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                 return Ok(None);
             }
@@ -1731,6 +1811,35 @@ mod tests {
             n += 1;
         }
         assert_eq!(n as f64, ((6.0 - p.time) * 30.0).round());
+    }
+
+    /// A reader that gets stuck after a seek is replaced, and gives the same as any other.
+    #[test]
+    fn a_stuck_reader_is_opened_again() {
+        let Some(ff) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("stuck.mov");
+        run(&ff, &["-f", "lavfi", "-i", "testsrc2=size=160x96:rate=25:duration=3", "-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libx264", "-bf", "3", "-g", "12", "-pix_fmt", "yuv420p", "-c:a", "aac", f.to_str().unwrap()]);
+        for (video, audio) in [(true, false), (false, true)] {
+            // Sound that is read by Windows, as where our demuxers don't know the file.
+            let open = || Reader::open_mf(&f, video, audio).unwrap();
+            let from = |r: &mut Reader, at: usize| {
+                STUCK_AT.set(at);
+                r.seek(1.3).unwrap();
+                let got: Vec<(Vec<u8>, i64)> = (0..12)
+                    .map_while(|_| if video { r.next_picture().unwrap().map(|p| (match p.pixels { Pixels::Nv12(d) => d, _ => panic!("not NV12") }, p.time)) } else { r.next_sound().unwrap().map(|(s, t)| (s.iter().flat_map(|x| x.to_le_bytes()).collect(), t)) })
+                    .map(|(d, t)| (d, (t * 1e6).round() as i64))
+                    .collect();
+                assert_eq!(STUCK_AT.replace(0), 0, "never got to read {at}");
+                got
+            };
+            let right = from(&mut open(), 0);
+            assert_eq!(right.len(), 12);
+            let mut r = open();
+            for at in 1..=CAREFUL {
+                assert!(from(&mut r, at) == right, "stuck at read {at}, video {video}");
+            }
+        }
     }
 
     #[test]
