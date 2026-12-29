@@ -3,6 +3,15 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Fixed
+
+- The recording bar can be used again when the selected area reaches over it, such as a whole
+  screen: the frame around the area lay on top of the bar and took every click (Windows)
+- Around a whole screen, the frame no longer blocks the mouse before the recording starts
+  (Windows)
+
 ## 0.1.47 - 2026-12-26
 
 ### Added
