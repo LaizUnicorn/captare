@@ -7681,14 +7681,14 @@
 # crates/captare/src/ui/tools_more/gif.rs
 "Open GIF…" = "Open GIF…"
 
+# crates/captare/src/ui/tools_more/kwin_tools.rs
+"Only on Windows and KDE Plasma" = "Only on Windows and KDE Plasma"
+
 # crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Borderless Window" = "Borderless Window"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Inspect Window" = "Inspect Window"
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"Only on Windows and KDE Plasma" = "Only on Windows and KDE Plasma"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "No window is in front" = "No window is in front"
@@ -7772,15 +7772,6 @@
 "No windows found" = "No windows found"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
-"KWin Only" = "KWin Only"
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"Removing window borders and keeping windows above others uses KWin scripting, which is only available on KDE Plasma." = "Removing window borders and keeping windows above others uses KWin scripting, which is only available on KDE Plasma."
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"On other desktops use the compositor's own window rules." = "On other desktops use the compositor's own window rules."
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
 "Select a window" = "Select a window"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
@@ -7827,9 +7818,6 @@
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "{effect} off" = "{effect} off"
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"The mouse highlighter uses KWin's built-in effects and is only available on KDE Plasma." = "The mouse highlighter uses KWin's built-in effects and is only available on KDE Plasma."
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "KWin Effects" = "KWin Effects"

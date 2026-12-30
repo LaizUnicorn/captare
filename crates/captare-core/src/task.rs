@@ -326,14 +326,18 @@ impl HotkeyAction {
         }
     }
 
-    /// All actions that make sense to list in the UI (excludes parameterised ones).
-    /// Whether to offer the action in menus here. The window tools and the mouse highlighter
-    /// work on Windows and KDE Plasma only.
-    pub fn offered(&self) -> bool {
+    /// Whether to offer the action in menus here. `window_tools`: Borderless Window and the
+    /// mouse highlighter work here (Windows and KDE Plasma).
+    pub fn offered(&self, window_tools: bool) -> bool {
         use HotkeyAction as A;
-        !(cfg!(target_os = "macos") && matches!(self, A::MouseHighlighter | A::BorderlessWindow | A::InspectWindow | A::ActiveWindowBorderless | A::ActiveWindowOnTop))
+        match self {
+            A::MouseHighlighter | A::BorderlessWindow | A::ActiveWindowBorderless | A::ActiveWindowOnTop => window_tools,
+            A::InspectWindow => !cfg!(target_os = "macos"),
+            _ => true,
+        }
     }
 
+    /// All actions that make sense to list in the UI (excludes parameterised ones).
     pub fn all() -> Vec<HotkeyAction> {
         use CaptureKind as C;
         use HotkeyAction::*;

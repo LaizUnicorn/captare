@@ -10,6 +10,7 @@ use gpui::{App, AppContext as _};
 
 use crate::command::{Command, Page, Setting};
 use crate::ui::task_settings::TaskPage;
+use crate::ui::tools_more::window_tools_work;
 use crate::i18n::tr;
 use crate::state::AppState;
 use crate::ui::entry_menu::{self, Key};
@@ -386,8 +387,9 @@ pub fn tool_groups() -> [ToolGroup; 5] {
             ],
         },
     ];
+    let window_tools = window_tools_work();
     groups.map(|mut g| {
-        g.tools.retain(|(_, a)| a.offered());
+        g.tools.retain(|(_, a)| a.offered(window_tools));
         g
     })
 }
@@ -822,7 +824,7 @@ mod tests {
     #[test]
     fn every_tool_is_offered() {
         let offered: Vec<HotkeyAction> = tool_groups().into_iter().flat_map(|g| g.tools.into_iter().map(|(_, a)| a)).collect();
-        for a in HotkeyAction::all().iter().filter(|a| crate::ui::main_window::is_tool(a) && a.offered()) {
+        for a in HotkeyAction::all().iter().filter(|a| crate::ui::main_window::is_tool(a) && a.offered(window_tools_work())) {
             assert!(offered.contains(a), "{} is missing from Tools", a.id());
         }
     }

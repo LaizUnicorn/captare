@@ -18,6 +18,16 @@ fn is_kde() -> bool {
     cfg!(target_os = "linux") && captare_capture::desktop() == captare_capture::Desktop::Kde
 }
 
+/// Whether Borderless Window and the mouse highlighter work here.
+pub fn window_tools_work() -> bool {
+    WIN || is_kde()
+}
+
+/// The answer to a hotkey or command for one of them where they don't work.
+fn say_not_here(cx: &mut App) {
+    crate::pipeline::notify_text(tr("Only on Windows and KDE Plasma"), "", cx);
+}
+
 /// Extra per-window properties only KWin knows.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -251,6 +261,9 @@ pub(super) struct WindowsView {
 }
 
 pub(super) fn open_borderless(cx: &mut App) {
+    if !window_tools_work() {
+        return say_not_here(cx);
+    }
     open_windows(WinMode::Borderless, cx);
 }
 
@@ -267,9 +280,7 @@ fn open_windows(mode: WinMode, cx: &mut App) {
     let res = crate::ui::window::open(cx, opts, move |_, cx| {
         cx.new(|cx| {
             let mut v = WindowsView { mode, windows: vec![], extras: HashMap::new(), selected: None, status: String::new(), busy: false, keep_taskbar: false };
-            if mode == WinMode::Inspect || is_kde() || WIN {
-                v.refresh(cx);
-            }
+            v.refresh(cx);
             v
         })
     });
@@ -287,8 +298,8 @@ fn own_frame(id: &str) -> Option<KwinWindow> {
 /// Switch the border (`"border"`) or staying above the others (`"above"`) of the window in
 /// front, for a hotkey; says what it did.
 pub fn toggle_active_window(what: &'static str, cx: &mut App) {
-    if !WIN && !is_kde() {
-        return crate::pipeline::notify_text(tr("Only on Windows and KDE Plasma"), "", cx);
+    if !window_tools_work() {
+        return say_not_here(cx);
     }
     let cap = AppState::get(cx).capturer.clone();
     cx.spawn(async move |cx| {
@@ -531,15 +542,6 @@ impl WindowsView {
     fn render_root(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
         let t = Theme::get(cx).clone();
         let kde = is_kde();
-        if self.mode == WinMode::Borderless && !kde && !WIN {
-            return window_root(&t).child(
-                div().p_4().child(
-                    card(Some(tr("KWin Only")), &t)
-                        .child(muted(tr("Removing window borders and keeping windows above others uses KWin scripting, which is only available on KDE Plasma."), &t))
-                        .child(muted(tr("On other desktops use the compositor's own window rules."), &t)),
-                ),
-            );
-        }
         let selected = self.selected.as_ref().and_then(|id| self.windows.iter().find(|w| &w.id == id)).cloned();
         let detail: gpui::AnyElement = match &selected {
             None => div().flex_1().flex().items_center().justify_center().child(muted(tr("Select a window"), &t)).into_any_element(),
@@ -692,6 +694,9 @@ pub(super) struct MouseHighlighter {
 }
 
 pub(super) fn open_mouse_highlighter(cx: &mut App) {
+    if !window_tools_work() {
+        return say_not_here(cx);
+    }
     let opts = if WIN { window_options(tr("Mouse Highlighter"), 560.0, 640.0, (460.0, 360.0), cx) } else { window_options(tr("Mouse Highlighter"), 460.0, 340.0, (380.0, 280.0), cx) };
     let res = crate::ui::window::open(cx, opts, |_, cx| {
         cx.new(|cx| {
@@ -785,18 +790,14 @@ impl MouseHighlighter {
             let body = div().id("mouse-marks").flex_1().min_h_0().p_4().flex().flex_col().gap_3().child(self.own(&t, cx));
             return window_root(&t).child(crate::ui::scroll::scrolls("mouse-bar", body)).children(status_bar(&self.status, self.busy, &t));
         }
-        let body = if !is_kde() {
-            card(Some(tr("KWin Only")), &t).child(muted(tr("The mouse highlighter uses KWin's built-in effects and is only available on KDE Plasma."), &t))
-        } else {
-            let row_for = |fx: Fx, desc: &'static str, cx: &mut Context<Self>| {
-                let on = self.state[fx as usize].unwrap_or(false);
-                row(fx.label(), Some(desc), switch(ElementId::Name(format!("fx-{}", fx.name()).into()), on, &t).on_click(cx.listener(move |v, _, _, cx| v.toggle(fx, cx))), &t)
-            };
-            card(Some(tr("KWin Effects")), &t)
-                .child(row_for(Fx::Click, tr("Rings at the cursor on every mouse click"), cx))
-                .child(row_for(Fx::Track, tr("Highlight the pointer position (also Meta+Ctrl)"), cx))
-                .child(muted(tr("Effects are enabled for this session only; System Settings › Desktop Effects is not changed."), &t))
+        let row_for = |fx: Fx, desc: &'static str, cx: &mut Context<Self>| {
+            let on = self.state[fx as usize].unwrap_or(false);
+            row(fx.label(), Some(desc), switch(ElementId::Name(format!("fx-{}", fx.name()).into()), on, &t).on_click(cx.listener(move |v, _, _, cx| v.toggle(fx, cx))), &t)
         };
+        let body = card(Some(tr("KWin Effects")), &t)
+            .child(row_for(Fx::Click, tr("Rings at the cursor on every mouse click"), cx))
+            .child(row_for(Fx::Track, tr("Highlight the pointer position (also Meta+Ctrl)"), cx))
+            .child(muted(tr("Effects are enabled for this session only; System Settings › Desktop Effects is not changed."), &t));
         window_root(&t).child(div().flex_1().p_4().child(body)).children(status_bar(&self.status, self.busy, &t))
     }
 }

@@ -154,12 +154,13 @@ pub(crate) fn is_tool(a: &HotkeyAction) -> bool {
 /// chosen one.
 pub(crate) fn action_menu(current: Option<&HotkeyAction>, workflows: Vec<String>, pick: impl Fn(HotkeyAction, &mut App) + Clone + 'static) -> Vec<MenuItem> {
     let all = HotkeyAction::all();
+    let window_tools = crate::ui::tools_more::window_tools_work();
     let mut menu: Vec<MenuItem> = Group::ALL
         .into_iter()
         .map(|g| {
             let items = all
                 .iter()
-                .filter(|a| Group::of(a) == g && (a.offered() || current == Some(a)))
+                .filter(|a| Group::of(a) == g && (a.offered(window_tools) || current == Some(a)))
                 .map(|a| {
                     let (a2, pick) = (a.clone(), pick.clone());
                     let item = MenuItem::action(crate::i18n::action_label(a), move |_, cx| pick(a2.clone(), cx)).icon(action_icon(a));
