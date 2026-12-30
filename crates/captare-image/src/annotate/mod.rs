@@ -9,7 +9,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Context as _, Result};
 use captare_core::Rect;
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
@@ -710,21 +709,16 @@ mod tests {
         let out = d.render();
         assert_eq!(out.get_pixel(0, 0).0, [255, 255, 255, 255]);
         assert_eq!(out.get_pixel(10, 10).0, d.base.get_pixel(50, 25).0);
-        assert_eq!(d.to_image_coords(Point::new(10.0, 10.0), 1.0), Point::new(50.0, 25.0));
     }
 
     #[test]
-    fn json_round_trip() {
+    fn shapes_round_trip() {
         let mut d = doc();
         d.add(shape(ShapeKind::Image { png: Arc::new(vec![1, 2, 3]) }, (0.0, 0.0), (5.0, 5.0)));
         d.add(shape(ShapeKind::Text { text: "x\"y".into(), background: false, outline: false }, (0.0, 0.0), (0.0, 0.0)));
-        d.crop = Some(Rect::new(1, 2, 3, 4));
-        let j = d.to_json();
-        let back = Document::from_json((*d.base).clone(), &j).unwrap();
-        assert_eq!(back.shapes, d.shapes);
-        assert_eq!(back.crop, d.crop);
-        assert!(Document::from_json(RgbaImage::new(1, 1), "{nope").is_err());
-        assert_eq!(d.shape_at(Point::new(2.0, 2.0)), Some(1));
+        let back: Vec<Shape> = serde_json::from_str(&serde_json::to_string(&d.shapes).unwrap()).unwrap();
+        assert_eq!(back, d.shapes);
+        assert_eq!(d.shape_at_within(Point::new(2.0, 2.0), 4.0), Some(1));
     }
 
     #[test]
@@ -924,7 +918,7 @@ mod tests {
         let mut l = shape(ShapeKind::Line, (0.0, 50.0), (100.0, 50.0));
         l.style.width = 2.0;
         d.add(l);
-        assert_eq!(d.shape_at(Point::new(50.0, 60.0)), None);
+        assert_eq!(d.shape_at_within(Point::new(50.0, 60.0), 4.0), None);
         assert_eq!(d.shape_at_within(Point::new(50.0, 60.0), 12.0), Some(0));
         assert_eq!(d.shape_at_within(Point::new(50.0, 60.0), f32::NAN), None);
     }

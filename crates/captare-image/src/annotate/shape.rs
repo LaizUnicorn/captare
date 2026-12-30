@@ -224,14 +224,9 @@ impl Shape {
         matches!(self.kind, ShapeKind::Step { .. }).then(|| self.start.add(t.mul(self.step_radius())))
     }
 
-    /// A copy scaled by `k` around the origin: geometry, stroke widths, fonts and effect
-    /// sizes (used when the image is resized).
-    pub fn scaled(&self, k: f32) -> Shape {
-        self.scaled_xy(k, k)
-    }
-
-    /// Like [`Shape::scaled`] with separate factors across and down: positions follow the
-    /// stretched image, while stroke widths, fonts and effect sizes use the average.
+    /// A copy scaled around the origin by `kx` across and `ky` down (used when the image is
+    /// resized): positions follow the stretched image, while stroke widths, fonts and effect
+    /// sizes use the average.
     pub fn scaled_xy(&self, kx: f32, ky: f32) -> Shape {
         let ok = |k: f32| if k.is_finite() && k > 0.0 { k } else { 1.0 };
         let (kx, ky) = (ok(kx), ok(ky));
