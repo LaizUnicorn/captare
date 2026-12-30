@@ -31,15 +31,6 @@ fn uri_text(uri: &str) -> String {
     }
 }
 
-/// Log what a file dialog gave.
-fn note_dialog(what: &str, picked: &[PathBuf]) {
-    match picked {
-        [] => log::debug!("{what} dialog: cancelled"),
-        [one] => log::debug!("{what} dialog: {}", one.display()),
-        many => log::debug!("{what} dialog: {} items, the first is {}", many.len(), many[0].display()),
-    }
-}
-
 /// Whether Captare runs in a Flatpak sandbox (no host files, programs or session
 /// services beyond what the manifest grants; portals instead).
 pub fn sandboxed() -> bool {
@@ -172,10 +163,7 @@ pub fn save_file_dialog(title: &str, suggested_name: &str, filters: &[(&str, &[&
     {
         use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
         if !file_chooser_portal() {
-            return helper_dialog(&DialogSpec { title, save: true, suggested_name, multiple: false, directory: false, filters }).map(|v| {
-                note_dialog("save", &v);
-                v.into_iter().next()
-            });
+            return helper_dialog(&DialogSpec { title, save: true, suggested_name, multiple: false, directory: false, filters }).map(|v| v.into_iter().next());
         }
         let ff: Vec<FileFilter> = filters.iter().map(|(l, globs)| portal_globs(globs).iter().fold(FileFilter::new(l), |f, g| f.glob(g))).collect();
         let r = smol::block_on(async {
@@ -186,8 +174,6 @@ pub fn save_file_dialog(title: &str, suggested_name: &str, filters: &[(&str, &[&
                 let picked = sel.uris().first().and_then(|u| crate::util::path_from_file_uri(u.as_str()));
                 if picked.is_none() {
                     log::warn!("the save dialog's answer has no local file ({} given)", sel.uris().len());
-                } else {
-                    note_dialog("save", picked.as_slice());
                 }
                 Ok(picked)
             }
@@ -207,9 +193,7 @@ pub fn save_file_dialog(title: &str, suggested_name: &str, filters: &[(&str, &[&
             let exts: Vec<&str> = globs.iter().map(|g| g.trim_start_matches("*.").trim_start_matches('.')).collect();
             d = d.add_filter(*l, &exts);
         }
-        let picked = d.save_file();
-        note_dialog("save", picked.as_slice());
-        Ok(picked)
+        Ok(d.save_file())
     }
 }
 
@@ -219,7 +203,7 @@ pub fn open_file_dialog(title: &str, multiple: bool, directory: bool, filters: &
     {
         use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
         if !file_chooser_portal() {
-            return helper_dialog(&DialogSpec { title, save: false, suggested_name: "", multiple, directory, filters }).inspect(|v| note_dialog("open", v));
+            return helper_dialog(&DialogSpec { title, save: false, suggested_name: "", multiple, directory, filters });
         }
         let ff: Vec<FileFilter> = filters.iter().map(|(l, globs)| portal_globs(globs).iter().fold(FileFilter::new(l), |f, g| f.glob(g))).collect();
         let r = smol::block_on(async {
@@ -239,7 +223,6 @@ pub fn open_file_dialog(title: &str, multiple: bool, directory: bool, filters: &
                 if picked.len() < sel.uris().len() {
                     log::warn!("{} of the {} picked items are not local files: left out", sel.uris().len() - picked.len(), sel.uris().len());
                 }
-                note_dialog("open", &picked);
                 Ok(picked)
             }
             // Closed with Escape / the close button (portal-gtk: response "other"): cancelled.
@@ -257,14 +240,12 @@ pub fn open_file_dialog(title: &str, multiple: bool, directory: bool, filters: &
             let exts: Vec<&str> = globs.iter().map(|g| g.trim_start_matches("*.").trim_start_matches('.')).collect();
             d = d.add_filter(*l, &exts);
         }
-        let picked: Vec<PathBuf> = match (directory, multiple) {
+        Ok(match (directory, multiple) {
             (true, true) => d.pick_folders().unwrap_or_default(),
             (true, false) => d.pick_folder().into_iter().collect(),
             (false, true) => d.pick_files().unwrap_or_default(),
             (false, false) => d.pick_file().into_iter().collect(),
-        };
-        note_dialog("open", &picked);
-        Ok(picked)
+        })
     }
 }
 
