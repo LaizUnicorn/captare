@@ -5530,9 +5530,6 @@
 "Use Another Format for Large Images" = "Ander formaat gebruiken voor grote afbeeldingen"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Remove Private Metadata" = "Privémetadata verwijderen"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Effect Presets" = "Effectvoorinstellingen"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -6092,9 +6089,6 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Format for Large Images" = "Formaat voor grote afbeeldingen"
-
-# crates/captare/src/ui/task_settings/pages.rs
-"Save images without details such as place, camera and program" = "Afbeeldingen opslaan zonder gegevens zoals plaats, camera en programma"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Size of the small picture saved by the \"Save Thumbnail to File\" task." = "Grootte van de kleine afbeelding die de taak 'Miniatuur opslaan als bestand' opslaat."

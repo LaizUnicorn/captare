@@ -5530,9 +5530,6 @@
 "Use Another Format for Large Images" = "大图像使用其他格式"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Remove Private Metadata" = "移除隐私元数据"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Effect Presets" = "效果预设"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -6092,9 +6089,6 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Format for Large Images" = "大图像的格式"
-
-# crates/captare/src/ui/task_settings/pages.rs
-"Save images without details such as place, camera and program" = "保存图像时不包含地点、相机和程序等信息"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Size of the small picture saved by the \"Save Thumbnail to File\" task." = "“保存缩略图到文件”任务所保存小图的大小。"

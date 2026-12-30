@@ -812,13 +812,7 @@ impl TaskWindow {
                     self.choose("img-large-fmt", &[(ImageFormat::Jpeg, "JPEG"), (ImageFormat::Webp, "WebP"), (ImageFormat::Png, "PNG")], &o.large_image_format, G, |c, v| c.output.large_image_format = v, t),
                     t,
                 ))
-            })
-            .child(row(
-                tr("Remove Private Metadata"),
-                Some(tr("Save images without details such as place, camera and program")),
-                self.toggle("img-meta", o.strip_metadata, G, |c| c.output.strip_metadata = !c.output.strip_metadata, t),
-                t,
-            ))];
+            })];
         if self.defaults() {
             let width = self.step("thumb-w", size(o.thumbnail_width), 72.0, G, |c, dir, shift| c.output.thumbnail_width = thumb(c.output.thumbnail_width, c.output.thumbnail_height, dir, shift), t, cx);
             let height = self.step("thumb-h", size(o.thumbnail_height), 72.0, G, |c, dir, shift| c.output.thumbnail_height = thumb(c.output.thumbnail_height, c.output.thumbnail_width, dir, shift), t, cx);

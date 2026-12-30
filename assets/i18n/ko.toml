@@ -5515,9 +5515,6 @@
 "Use Another Format for Large Images" = "큰 이미지에 다른 형식 사용"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Remove Private Metadata" = "개인 메타데이터 제거"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Effect Presets" = "효과 프리셋"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -6077,9 +6074,6 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Format for Large Images" = "큰 이미지의 형식"
-
-# crates/captare/src/ui/task_settings/pages.rs
-"Save images without details such as place, camera and program" = "장소, 카메라, 프로그램 같은 정보 없이 이미지를 저장합니다"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Size of the small picture saved by the \"Save Thumbnail to File\" task." = "\"섬네일을 파일로 저장\" 작업이 저장하는 작은 그림의 크기입니다."

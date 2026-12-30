@@ -1286,7 +1286,6 @@ pub struct OutputSettings {
     pub name_utc_offset: Option<i32>,
     /// Keep auto-increment counter for `%i`.
     pub auto_increment: u64,
-    pub strip_metadata: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1314,7 +1313,6 @@ impl Default for OutputSettings {
             thumbnail_skip_small: false,
             name_utc_offset: None,
             auto_increment: 0,
-            strip_metadata: true,
         }
     }
 }
@@ -2402,7 +2400,6 @@ impl Config {
             o.large_image_threshold_kib = i.large_image_threshold_kib;
             o.large_image_format = i.large_image_format;
             o.png_compression = i.png_compression;
-            o.strip_metadata = i.strip_metadata;
         }
         if let Some(k) = &task.capture {
             let s = &mut c.capture;

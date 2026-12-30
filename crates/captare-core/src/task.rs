@@ -760,7 +760,6 @@ pub struct ImageOverride {
     pub large_image_threshold_kib: u32,
     pub large_image_format: crate::config::ImageFormat,
     pub png_compression: crate::config::PngCompression,
-    pub strip_metadata: bool,
 }
 
 impl Default for ImageOverride {
@@ -777,7 +776,6 @@ impl From<&crate::config::OutputSettings> for ImageOverride {
             large_image_threshold_kib: o.large_image_threshold_kib,
             large_image_format: o.large_image_format,
             png_compression: o.png_compression,
-            strip_metadata: o.strip_metadata,
         }
     }
 }
