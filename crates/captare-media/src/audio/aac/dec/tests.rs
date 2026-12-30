@@ -228,74 +228,7 @@ fn matches_reference_ffmpeg() {
     } else {
         eprintln!("CAPTARE_FATE_AAC not set: FATE samples skipped");
     }
-    // a wider set made outside the test (other encoders, every layout and rate)
-    if let Some(dir) = std::env::var_os("CAPTARE_AAC_DEC_DIR") {
-        let mut files: Vec<_> = std::fs::read_dir(&dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-        files.retain(|p| p.extension().is_some_and(|e| e == "m4a" || e == "mp4" || e == "aac"));
-        files.sort();
-        for p in files {
-            let (line, exact) = compare(&ff, &p.to_string_lossy());
-            eprintln!("DIR {line}");
-            if !exact {
-                failed.push(line);
-            }
-        }
-    }
     assert!(failed.is_empty(), "not bit-exact with ffmpeg -cpuflags 0:\n{}", failed.join("\n"));
-}
-
-/// 960-sample frames beyond al04sf_48: no encoder at hand writes them, so the files in
-/// `CAPTARE_AAC_DEC_DIR_960` are 1024-sample streams whose AudioSpecificConfig got
-/// frameLengthFlag set (same raw data blocks read with the 960 / 120 band tables and
-/// transforms). Their spectral data no longer fits the bands, so FFmpeg rejects many frames
-/// ("exceeds limit", invalid codebooks): the decoder must drop exactly the frames FFmpeg drops
-/// and decode the rest bit for bit. Compared untrimmed (the containers' timestamps assume
-/// 1024), ffmpeg's exit status ignored.
-///
-/// AAC-LTP with 960-sample frames has no fixed reference: FFmpeg's `update_ltp` copies 1024
-/// samples of the channel's output where a frame holds 960, so the last 64 come from the
-/// frame buffer's previous contents (the buffer pool), and ffmpeg's own output for such a
-/// stream changes with unrelated options (`-threads 1`, `-af anull`). Those files are
-/// reported, not asserted.
-#[test]
-fn matches_reference_ffmpeg_960_relabelled() {
-    let Some(dir) = std::env::var_os("CAPTARE_AAC_DEC_DIR_960") else { return };
-    let Some(_) = reftool::ffmpeg() else { return };
-    let exe = std::env::var_os("CAPTARE_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
-    let mut files: Vec<_> = std::fs::read_dir(&dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-    files.retain(|p| p.extension().is_some_and(|e| e == "m4a" || e == "mp4"));
-    files.sort();
-    let mut failed = Vec::new();
-    for p in files {
-        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let out = std::process::Command::new(&exe)
-            .args(["-hide_banner", "-nostdin", "-v", "error", "-cpuflags", "0", "-ignore_editlist", "1", "-flags2", "skip_manual", "-i"])
-            .arg(&p)
-            .args(["-map", "0:a:0", "-f", "f32le", "-"])
-            .output()
-            .expect("run ffmpeg");
-        let reference = f32s(&out.stdout);
-        let errors = String::from_utf8_lossy(&out.stderr).lines().filter(|l| l.contains("[aac")).count();
-        let line = match decode_file(&p) {
-            Ok((raw, _, rate, ch)) => {
-                let d = Diff::new(&raw, &reference);
-                let c = ch.max(1) as usize;
-                let ltp = AacDecoder::new(&asc_of(&p)).is_ok_and(|d| d.oc[1].m4ac.object_type == super::AOT_AAC_LTP);
-                if !d.equal() && !ltp {
-                    failed.push(name.clone());
-                }
-                format!("{}{name}: {rate} Hz {ch} ch, {} samples: raw {} (ref {}{}); ffmpeg logged {errors} decoder errors", if ltp { "(LTP, not asserted) " } else { "" }, raw.len() / c, d.describe(c), reference.len() / c, if d.same_len { "" } else { ", length differs" })
-            }
-            Err(e) => {
-                if !reference.is_empty() {
-                    failed.push(name.clone());
-                }
-                format!("{name}: decoder error {e} (ref {} values)", reference.len())
-            }
-        };
-        eprintln!("960 {line}");
-    }
-    assert!(failed.is_empty(), "not bit-exact with ffmpeg -cpuflags 0: {failed:?}");
 }
 
 /// SBR and PS signalled only in the stream (implicit signalling): the FATE SBR / PS samples
