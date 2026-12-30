@@ -7345,9 +7345,6 @@
 # crates/captare/src/ui/tools_extra/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Video Trimmer" = "Video Trimmer"
 
-# crates/captare/src/ui/tools_extra/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
-"Ruler" = "Ruler"
-
 # crates/captare/src/ui/tools_extra/mod.rs, captare-core: image effect option (Image Effects), captare-tools: monitor test color (Monitor Test)
 "Red" = "Red"
 
@@ -8733,6 +8730,9 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Pin Image File to Screen" = "Pin Image File to Screen"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Ruler" = "Ruler"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Image Editor" = "Image Editor"

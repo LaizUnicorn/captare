@@ -1470,7 +1470,7 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::PinToScreenFromClipboard => ui::tools::pin_clipboard(cx),
         A::PinToScreenFromFile => ui::tools::pick_image_then(ui::tools::ImageUse::View, cx),
         A::PinToScreenCloseAll => ui::pin::close_all(cx),
-        A::ClassicRuler => ui::tools_extra::open(ui::tools_extra::ExtraTool::ClassicRuler, cx),
+        A::ClassicRuler => ui::tools_extra::open_ruler(cx),
         A::ImageEditor => ui::tools::pick_image_then(ui::tools::ImageUse::Edit, cx),
         A::ImageEffects => ui::tools::pick_image_then(ui::tools::ImageUse::Effects, cx),
         A::ImageViewer => ui::tools::pick_image_then(ui::tools::ImageUse::View, cx),

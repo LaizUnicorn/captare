@@ -346,7 +346,6 @@ impl ExtraView {
                 .child(self.run_button("run", tr("Create GIF…"), &t, cx, |v, cx| v.make_gif(cx)))
                 .into_any_element(),
             ExtraTool::VideoTrimmer => self.trimmer_ui(&t, cx),
-            ExtraTool::ClassicRuler => div().into_any_element(),
         }
     }
 

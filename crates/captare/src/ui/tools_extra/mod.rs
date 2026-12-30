@@ -33,7 +33,7 @@ mod ruler;
 mod ui;
 
 use ops::*;
-use ruler::open_ruler;
+pub use ruler::open_ruler;
 use ui::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +48,6 @@ pub enum ExtraTool {
     StripMetadata,
     AnimatedGifMaker,
     VideoTrimmer,
-    ClassicRuler,
 }
 
 impl ExtraTool {
@@ -64,7 +63,6 @@ impl ExtraTool {
             ExtraTool::StripMetadata => tr("Strip Metadata"),
             ExtraTool::AnimatedGifMaker => tr("Animated GIF Maker"),
             ExtraTool::VideoTrimmer => tr("Video Trimmer"),
-            ExtraTool::ClassicRuler => tr("Ruler"),
         }
     }
 
@@ -87,10 +85,6 @@ pub fn open(tool: ExtraTool, cx: &mut App) {
 
 /// Open `tool` with `files` loaded.
 pub fn open_files(tool: ExtraTool, files: Vec<PathBuf>, cx: &mut App) {
-    if tool == ExtraTool::ClassicRuler {
-        open_ruler(cx);
-        return;
-    }
     let (w, h) = tool.size();
     let opts = crate::ui::window::tool_window_options(tool.title(), w, h, (480.0, 360.0), cx);
     let res = crate::ui::window::open(cx, opts, move |window, cx| {
