@@ -459,13 +459,20 @@ pub fn redraw(cx: &mut App) {
 pub(super) fn page_notice(page: Page, text: String, error: bool, cx: &mut App) {
     // Deferred, so it is safe to call while the main window is being updated.
     cx.defer(move |cx| {
-        if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
-            let _ = h.update(cx, |mw, _, cx| {
-                mw.notice = Some((page, text, error));
-                cx.notify();
-            });
-        }
+        set_page_notice(page, text, error, cx);
     });
+}
+
+/// Put the line at the top of `page`. True when it is on screen: the window is open and
+/// on that page.
+fn set_page_notice(page: Page, text: String, error: bool, cx: &mut App) -> bool {
+    let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) else { return false };
+    h.update(cx, |mw, _, cx| {
+        mw.notice = Some((page, text, error));
+        cx.notify();
+        mw.page == page
+    })
+    .unwrap_or(false)
 }
 
 /// [`page_notice`] for a failure: where its line can't be seen (the window is closed, or
@@ -473,16 +480,7 @@ pub(super) fn page_notice(page: Page, text: String, error: bool, cx: &mut App) {
 pub(super) fn page_failure(page: Page, text: String, cx: &mut App) {
     // Deferred, like `page_notice`.
     cx.defer(move |cx| {
-        let line = text.clone();
-        let seen = cx.try_global::<MainHandle>().and_then(|m| m.0).and_then(|h| {
-            h.update(cx, |mw, _, cx| {
-                mw.notice = Some((page, line, true));
-                cx.notify();
-                mw.page == page
-            })
-            .ok()
-        });
-        if seen != Some(true) {
+        if !set_page_notice(page, text.clone(), true, cx) {
             crate::pipeline::show_unseen(text, cx);
         }
     });

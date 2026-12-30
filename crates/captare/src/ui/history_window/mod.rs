@@ -1330,13 +1330,13 @@ impl HistoryWindow {
         let name2 = name.clone();
         cx.spawn(async move |this, cx| {
             let res = cx.background_spawn(async move { rename(&old2, &name2) }).await;
-            let failure = res.as_ref().err().map(|e| {
-                crate::trail::error("cannot rename the file", e);
+            let res = res.map_err(|e| {
+                crate::trail::error("cannot rename the file", &e);
                 trf!("Cannot rename the file: {error}", error = e)
             });
             // Closed meanwhile: a failure is still said.
             let Some(hw) = this.upgrade() else {
-                if let Some(line) = failure {
+                if let Err(line) = res {
                     cx.update(|cx| crate::pipeline::show_unseen(line, cx));
                 }
                 return;
@@ -1356,7 +1356,7 @@ impl HistoryWindow {
                             *img = new;
                         }
                     }
-                    Err(_) => hw.notice = failure,
+                    Err(line) => hw.notice = Some(line),
                 }
                 cx.notify();
             });
