@@ -2318,7 +2318,7 @@ fn open_border(r: Rect, pre: bool, workflow: Option<&str>, editable: Option<std:
     }
     #[cfg(not(windows))]
     {
-        let _ = (r, pre, workflow, editable, cx);
+        let _ = (r, pre, workflow, editable, above, cx);
         None
     }
 }
