@@ -538,11 +538,7 @@ impl Uploader for Plik {
         let v = r.json()?;
         let id = json_str(&v, &["id"]).ok_or_else(|| anyhow!("Plik: {}", snippet(&r.body)))?.to_string();
         let token = json_str(&v, &["uploadToken"]).unwrap_or_default().to_string();
-        let file_id = v
-            .get("files")
-            .and_then(|f| f.get(0))
-            .and_then(|f| f.get("id").and_then(|i| i.as_str()).map(str::to_string))
-            .ok_or_else(|| anyhow!("Plik returned no file id"))?;
+        let file_id = v.pointer("/files/0/id").and_then(|i| i.as_str()).ok_or_else(|| anyhow!("Plik returned no file id"))?.to_string();
         // The ids make up the link.
         hide_values([token.as_str(), id.as_str(), file_id.as_str()]);
         log::debug!("plik: upload created, kept for {ttl} s");
