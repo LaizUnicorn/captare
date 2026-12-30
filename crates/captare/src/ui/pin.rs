@@ -192,11 +192,10 @@ impl Render for Pin {
                 }),
             )
             .on_scroll_wheel(cx.listener(|p, ev: &ScrollWheelEvent, w, cx| {
-                let dy = f32::from(ev.delta.pixel_delta(px(20.0)).y);
                 // Sideways or empty scrolls change nothing.
-                if dy == 0.0 {
+                let Some(dy) = crate::ui::scroll::vertical(ev.delta.pixel_delta(px(20.0))) else {
                     return;
-                }
+                };
                 // Ctrl (Cmd on macOS), as for the keys.
                 if ev.modifiers.control || ev.modifiers.platform {
                     let step = p.opacity_delta();

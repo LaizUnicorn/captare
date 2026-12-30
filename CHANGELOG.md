@@ -28,9 +28,11 @@ About page and, when there is an update, in the update window.
 ### Fixed
 
 - A pinned image no longer shrinks, or with Ctrl gets more transparent, when you scroll
-  sideways, scroll with Shift held or end a touchpad scroll
+  sideways, turn the mouse wheel with Shift held or finish a touchpad scroll
 - The pixel art editor no longer zooms out on those scrolls with Ctrl held
-- Shift+scroll moves the image sideways in the image editor again (Windows, Linux)
+- With Ctrl held, a sideways swipe that drifts up or down a little no longer zooms the
+  image editor
+- Shift with the mouse wheel moves the image sideways in the image editor (Windows, Linux)
 
 ## 0.1.48 - 2026-12-29
 

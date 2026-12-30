@@ -394,16 +394,12 @@ impl Render for Editor {
                 if ev.modifiers.control || ev.modifiers.platform {
                     // Sideways or empty scrolls don't zoom; the point under the pointer
                     // stays put.
-                    let dy = f32::from(d.y);
-                    if dy == 0.0 {
+                    let Some(dy) = crate::ui::scroll::vertical(d) else {
                         return;
-                    }
+                    };
                     e.zoom_at(if dy > 0.0 { 1.1 } else { 0.9 }, ev.position, w);
                 } else if ev.modifiers.shift {
-                    // Shift+wheel arrives as a sideways scroll, except from a Mac
-                    // touchpad.
-                    let (dx, dy) = (f32::from(d.x), f32::from(d.y));
-                    e.pan.0 += if dx.abs() > dy.abs() { dx } else { dy };
+                    e.pan.0 += crate::ui::scroll::shift_pan(d);
                 } else {
                     e.pan.0 += f32::from(d.x);
                     e.pan.1 += f32::from(d.y);

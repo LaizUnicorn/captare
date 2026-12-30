@@ -5,6 +5,8 @@
 //!
 //! [`scrolls`] makes a scrolling area of a div; [`bar`] adds the bar to one that already
 //! has a [`ScrollHandle`] (pass a list's `base_handle`).
+//!
+//! [`vertical`] and [`shift_pan`] read a wheel or touchpad scroll for views that zoom or pan.
 
 use std::time::{Duration, Instant};
 
@@ -80,6 +82,20 @@ fn scrolled_at(view: f32, max: f32, top: f32) -> f32 {
 fn pan_speed(distance: f32) -> f32 {
     let d = (distance.abs() - DEAD_ZONE).max(0.0);
     distance.signum() * (d * 4.0 + d * d * 0.05).min(12_000.0)
+}
+
+/// The vertical movement of a scroll that is mostly vertical. Zooming goes by this: a
+/// sideways swipe drifts up and down a little, Shift+wheel arrives sideways, and the event
+/// that ends a touchpad gesture can be empty.
+pub fn vertical(delta: Point<Pixels>) -> Option<f32> {
+    let (x, y) = (f32::from(delta.x), f32::from(delta.y));
+    (y.abs() > x.abs()).then_some(y)
+}
+
+/// How far a Shift+scroll pans sideways. Shift+wheel arrives as a sideways scroll, but a
+/// touchpad on Windows or a Mac stays vertical.
+pub fn shift_pan(delta: Point<Pixels>) -> f32 {
+    vertical(delta).unwrap_or(f32::from(delta.x))
 }
 
 /// Make `area` scroll up and down with a bar. `key` must be unique among its siblings.
@@ -331,6 +347,25 @@ impl RenderOnce for ScrollBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_mostly_vertical_scroll_zooms() {
+        let scroll = |x, y| vertical(point(px(x), px(y)));
+        assert_eq!(scroll(0.0, 20.0), Some(20.0));
+        assert_eq!(scroll(3.0, -20.0), Some(-20.0));
+        // Sideways, a sideways swipe that drifts, and the end of a touchpad gesture.
+        assert_eq!(scroll(20.0, 0.0), None);
+        assert_eq!(scroll(40.0, -0.5), None);
+        assert_eq!(scroll(0.0, 0.0), None);
+    }
+
+    #[test]
+    fn shift_scroll_pans_by_either_direction() {
+        let pan = |x, y| shift_pan(point(px(x), px(y)));
+        assert_eq!(pan(-20.0, 0.0), -20.0);
+        assert_eq!(pan(0.0, 20.0), 20.0);
+        assert_eq!(pan(0.0, 0.0), 0.0);
+    }
 
     #[test]
     fn the_thumb_spans_the_track_and_follows_the_content() {
