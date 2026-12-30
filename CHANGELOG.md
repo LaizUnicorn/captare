@@ -50,6 +50,9 @@ About page and, when there is an update, in the update window.
   sound now starts with 0.12 s of silence on every device, unless another of Captare's sounds
   has just ended. With wired speakers, and while other audio plays, it can come a little later
   than before
+- **Multiple Regions**: the areas you set aside with Ctrl-drag stay on screen when nothing is
+  selected, for example after a right click dropped the last one, and so does the window or
+  screen that would be captured with them. Before, they were hidden but still captured
 
 ## 0.1.48 - 2026-12-29
 

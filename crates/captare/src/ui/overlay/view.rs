@@ -236,22 +236,23 @@ impl Render for OverlayView {
 
         // Convert selection etc. to local coordinates.
         let sel_local = selection.map(|r| self.local_rect(r));
-        let extra_local: Vec<_> = s.extra.iter().map(|r| self.local_rect(*r)).collect();
-        let hov_local = hovered.filter(|_| selection.is_none()).map(|r| self.local_rect(r));
+        let monitor_under = s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).map(|m| RectF::from_rect(m.logical));
+        // Undimmed and bordered.
+        let clear: Vec<_> = match mode {
+            OverlayMode::ColorPicker | OverlayMode::Ruler => vec![],
+            _ => shown_areas(selection, hovered, monitor_under, &s.extra).into_iter().map(|r| self.local_rect(r)).collect(),
+        };
         let cur_local = self.local(cursor.0, cursor.1);
-        let has_box = !matches!(mode, OverlayMode::ColorPicker | OverlayMode::Ruler) && (sel_local.is_some() || hov_local.is_some());
         let fading = open_t < 1.0 || (s.closed_at.is_some() && close_t < 1.0);
         // Only the surface whose monitor the box reaches has dashes to crawl: the others
         // draw once and wait for the next change.
-        let boxes = sel_local.iter().chain(extra_local.iter().filter(|_| sel_local.is_some())).chain(hov_local.iter()).copied();
-        let ants = has_box && !s.closing && ants_here(boxes, Bounds::new(point(px(0.0), px(0.0)), view));
+        let ants = !s.closing && ants_here(clear.iter().copied(), Bounds::new(point(px(0.0), px(0.0)), view));
         let free_local: Vec<Point<Pixels>> = s.freehand.iter().map(|p| self.local(p.0, p.1)).collect();
-        // The shapes inside the areas; the earlier ones show while there is a selection.
+        // The shapes inside the areas.
         let rounds: Vec<Vec<Point<Pixels>>> = s
             .extra
             .iter()
             .copied()
-            .filter(|_| selection.is_some())
             .chain(selection.filter(|_| !s.whole))
             .filter_map(|r| session::outline(mode, r))
             .map(|shape| shape.into_iter().map(|p| self.local(p.0, p.1)).collect())
@@ -380,13 +381,7 @@ impl Render for OverlayView {
                         // Everything else goes in a layer above the screenshot: within one
                         // layer gpui draws images after quads, which hid the dimming.
                         window.paint_layer(bounds, |window| {
-                            // Dim everything except the selection / hovered window.
-                            let clear: Vec<Bounds<Pixels>> = match (mode, sel_local, hov_local) {
-                                (OverlayMode::ColorPicker | OverlayMode::Ruler, _, _) => vec![],
-                                (_, Some(s), _) => std::iter::once(s).chain(extra_local.iter().copied()).collect(),
-                                (_, None, Some(h)) => vec![h],
-                                _ => vec![],
-                            };
+                            // Dim everything except what a capture takes.
                             paint_dim(window, bounds, &clear, dim, mode == OverlayMode::Ruler);
                             if flash {
                                 let a = 0.45 * (1.0 - close_t);
@@ -688,6 +683,15 @@ impl Render for OverlayView {
     }
 }
 
+/// The areas a capture takes as things are, which the screen leaves clear of the dimming:
+/// the selection, else the hovered window, then those set aside by Ctrl-drag. With neither,
+/// `monitor` (the one under the pointer) is taken along with those, so it is shown too;
+/// alone it gets no mark.
+fn shown_areas(selection: Option<RectF>, hovered: Option<RectF>, monitor: Option<RectF>, extra: &[RectF]) -> Vec<RectF> {
+    let current = selection.or(hovered).or(monitor.filter(|_| !extra.is_empty()));
+    current.into_iter().chain(extra.iter().copied()).collect()
+}
+
 /// Time between frames while only the marching ants move (28 px/s: under 1.5 px a frame).
 const ANTS_FRAME_MS: u64 = 50;
 
@@ -713,5 +717,25 @@ mod ants_tests {
         assert!(!ants_here([b(-500.0, 10.0, 400.0, 50.0)].into_iter(), area));
         assert!(!ants_here([b(1920.0, 10.0, 400.0, 50.0)].into_iter(), area));
         assert!(!ants_here(std::iter::empty(), area));
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    #[test]
+    fn every_area_that_is_captured_is_shown() {
+        let r = |x: f32| RectF { x, y: 0.0, w: 10.0, h: 10.0 };
+        let (current, window, monitor, earlier) = (r(0.0), r(20.0), r(40.0), [r(60.0)]);
+        let shown = |selection, hovered, extra: &[RectF]| shown_areas(selection, hovered, Some(monitor), extra).iter().map(|a| a.x).collect::<Vec<_>>();
+        assert_eq!(shown(Some(current), Some(window), &earlier), [0.0, 60.0]);
+        // No selection (Back dropped it): Enter takes the window, else the monitor, and the
+        // areas set aside with it.
+        assert_eq!(shown(None, Some(window), &earlier), [20.0, 60.0]);
+        assert_eq!(shown(None, None, &earlier), [40.0, 60.0]);
+        // Nothing set aside: the hovered window, and no mark for a monitor alone.
+        assert_eq!(shown(None, Some(window), &[]), [20.0]);
+        assert!(shown(None, None, &[]).is_empty());
     }
 }
