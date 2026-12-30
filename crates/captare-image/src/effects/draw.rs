@@ -25,7 +25,7 @@ pub(super) fn shadow(img: &RgbaImage, radius: f32, ox: i32, oy: i32, color: Rgba
         }
     }
     let mut out = blur(&sil, radius);
-    overlay(&mut out, img, left, top);
+    imageops::overlay(&mut out, img, left, top);
     out
 }
 
@@ -63,7 +63,7 @@ pub(super) fn background(img: &RgbaImage, fill: Fill, padding: u32, radius: f32)
         pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     }
     let mut out = from_pixmap(&pm);
-    overlay(&mut out, img, padding as i64, padding as i64);
+    imageops::overlay(&mut out, img, padding as i64, padding as i64);
     out
 }
 
@@ -209,7 +209,7 @@ pub(super) fn background_image(img: RgbaImage, path: &str, center: bool, tile: b
         while y < h {
             let mut x = 0;
             while x < w {
-                overlay(&mut o, &bg, x as i64, y as i64);
+                imageops::overlay(&mut o, &bg, x as i64, y as i64);
                 x += bg.width().max(1);
             }
             y += bg.height().max(1);
@@ -220,19 +220,19 @@ pub(super) fn background_image(img: RgbaImage, path: &str, center: bool, tile: b
         let (sw, sh) = clamp_size((bg.width() as f32 * s).ceil() as u64, (bg.height() as f32 * s).ceil() as u64);
         let scaled = crate::ops::resize(&bg, sw, sh, imageops::FilterType::CatmullRom);
         let mut o = RgbaImage::new(w, h);
-        overlay(&mut o, &scaled, (w as i64 - sw as i64) / 2, (h as i64 - sh as i64) / 2);
+        imageops::overlay(&mut o, &scaled, (w as i64 - sw as i64) / 2, (h as i64 - sh as i64) / 2);
         o
     } else {
         crate::ops::resize(&bg, w, h, imageops::FilterType::CatmullRom)
     };
-    overlay(&mut out, &img, 0, 0);
+    imageops::overlay(&mut out, &img, 0, 0);
     out
 }
 
 pub(super) fn checkerboard(img: RgbaImage, size: u32, c1: Rgba, c2: Rgba) -> RgbaImage {
     let size = size.max(1);
     let mut out = RgbaImage::from_fn(img.width(), img.height(), |x, y| if (x / size + y / size).is_multiple_of(2) { Px(c1.0) } else { Px(c2.0) });
-    overlay(&mut out, &img, 0, 0);
+    imageops::overlay(&mut out, &img, 0, 0);
     out
 }
 

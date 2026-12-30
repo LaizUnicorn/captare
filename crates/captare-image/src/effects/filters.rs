@@ -37,8 +37,8 @@ pub(super) fn glow(img: &RgbaImage, size: u32, strength: f32, color: Rgba, gradi
     let (ox, oy) = (offset.0.clamp(-4096, 4096) as i64, offset.1.clamp(-4096, 4096) as i64);
     let (w, h) = clamp_size(bw as u64 + ox.unsigned_abs(), bh as u64 + oy.unsigned_abs());
     let mut out = RgbaImage::new(w, h);
-    overlay(&mut out, &mask, ox.max(0), oy.max(0));
-    overlay(&mut out, img, (size as i64).max(-ox + size as i64), (size as i64).max(-oy + size as i64));
+    imageops::overlay(&mut out, &mask, ox.max(0), oy.max(0));
+    imageops::overlay(&mut out, img, (size as i64).max(-ox + size as i64), (size as i64).max(-oy + size as i64));
     out
 }
 
@@ -131,7 +131,7 @@ pub(super) fn outline(img: &RgbaImage, size: u32, padding: u32, color: Rgba, out
         return ring;
     }
     let mut out = img.clone();
-    overlay(&mut out, &ring, 0, 0);
+    imageops::overlay(&mut out, &ring, 0, 0);
     out
 }
 
@@ -182,7 +182,7 @@ pub(super) fn reflection(img: &RgbaImage, percent: f32, max_alpha: u8, min_alpha
             out.put_pixel(tx as u32, ty as u32, p);
         }
     }
-    overlay(&mut out, img, base_x, 0);
+    imageops::overlay(&mut out, img, base_x, 0);
     out
 }
 
@@ -219,7 +219,7 @@ pub(super) fn slice(img: &RgbaImage, min_h: u32, max_h: u32, min_shift: i32, max
         let sh = (rng.range(lo_h as i64, hi_h as i64) as u32).min(h - y);
         let shift = if rng.next_u32() & 1 == 0 { -rng.range(lo_s as i64, hi_s as i64) } else { rng.range(lo_s as i64, hi_s as i64) };
         let strip = imageops::crop_imm(img, 0, y, w, sh).to_image();
-        overlay(&mut out, &strip, shift, y as i64);
+        imageops::overlay(&mut out, &strip, shift, y as i64);
         y += sh;
     }
     out

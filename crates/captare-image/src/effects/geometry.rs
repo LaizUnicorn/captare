@@ -104,13 +104,8 @@ pub(super) fn expand(img: &RgbaImage, pad: u32, color: Rgba) -> RgbaImage {
     }
     let (w, h) = clamp_size(img.width() as u64 + 2 * pad as u64, img.height() as u64 + 2 * pad as u64);
     let mut out = RgbaImage::from_pixel(w, h, Px(color.0));
-    overlay(&mut out, img, pad as i64, pad as i64);
+    imageops::overlay(&mut out, img, pad as i64, pad as i64);
     out
-}
-
-/// Alpha-composite `top` onto `dst` at (x, y).
-pub(super) fn overlay(dst: &mut RgbaImage, top: &RgbaImage, x: i64, y: i64) {
-    imageops::overlay(dst, top, x, y);
 }
 
 pub(super) fn resize(img: &RgbaImage, width: u32, height: u32, keep_aspect: bool, mode: ResizeMode) -> RgbaImage {
@@ -147,7 +142,7 @@ pub(super) fn rotate_ex(img: &RgbaImage, degrees: f32, upsize: bool, clip: bool)
         let x = (rotated.width() as i64 - w as i64) / 2;
         let y = (rotated.height() as i64 - h as i64) / 2;
         let mut out = RgbaImage::new(w, h);
-        overlay(&mut out, &rotated, -x, -y);
+        imageops::overlay(&mut out, &rotated, -x, -y);
         out
     } else {
         // Shrink the rotated image so it fits the original canvas.
@@ -155,7 +150,7 @@ pub(super) fn rotate_ex(img: &RgbaImage, degrees: f32, upsize: bool, clip: bool)
         let (sw, sh) = clamp_size((rotated.width() as f32 * s).round() as u64, (rotated.height() as f32 * s).round() as u64);
         let small = crate::ops::resize(&rotated, sw, sh, imageops::FilterType::CatmullRom);
         let mut out = RgbaImage::new(w, h);
-        overlay(&mut out, &small, (w as i64 - sw as i64) / 2, (h as i64 - sh as i64) / 2);
+        imageops::overlay(&mut out, &small, (w as i64 - sw as i64) / 2, (h as i64 - sh as i64) / 2);
         out
     }
 }
@@ -175,7 +170,7 @@ pub(super) fn canvas(img: &RgbaImage, margins: [i32; 4], mode: CanvasMarginMode,
     }
     let (nw, nh) = clamp_size(nw as u64, nh as u64);
     let mut out = RgbaImage::from_pixel(nw, nh, Px(color.0));
-    overlay(&mut out, img, l, t);
+    imageops::overlay(&mut out, img, l, t);
     out
 }
 
@@ -192,7 +187,7 @@ pub(super) fn force_proportions(img: &RgbaImage, pw: u32, ph: u32, method: Propo
             let (nw, nh) = if current < target { ((h * target).round(), h) } else { (w, (w / target).round()) };
             let (nw, nh) = clamp_size(nw as u64, nh as u64);
             let mut out = RgbaImage::from_pixel(nw, nh, Px(fill.0));
-            overlay(&mut out, img, (nw as i64 - w as i64) / 2, (nh as i64 - h as i64) / 2);
+            imageops::overlay(&mut out, img, (nw as i64 - w as i64) / 2, (nh as i64 - h as i64) / 2);
             out
         }
         ProportionsMethod::Crop => {
