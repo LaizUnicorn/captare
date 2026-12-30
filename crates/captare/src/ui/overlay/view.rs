@@ -236,7 +236,8 @@ impl Render for OverlayView {
 
         // Convert selection etc. to local coordinates.
         let sel_local = selection.map(|r| self.local_rect(r));
-        let monitor_under = s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).map(|m| RectF::from_rect(m.logical));
+        // Not while an area is being dragged out: the whole screen would flash on every Ctrl-drag.
+        let monitor_under = s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).filter(|_| s.drag.is_none()).map(|m| RectF::from_rect(m.logical));
         // Undimmed and bordered.
         let clear: Vec<_> = match mode {
             OverlayMode::ColorPicker | OverlayMode::Ruler => vec![],
