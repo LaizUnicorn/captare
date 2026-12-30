@@ -421,13 +421,15 @@ pub(super) fn clear_history(type_to_clear: bool, cx: &mut Context<MainWindow>) {
                 anyhow::Ok(())
             })
             .await;
-        let _ = mw.update(cx, |mw, cx| {
-            if let Err(e) = r {
-                crate::pipeline::error(tr("Cannot clear the history"), &e, cx);
-                mw.notice = Some((Page::History, trf!("Cannot clear the history: {error}", error = format!("{e:#}")), true));
-            } else {
-                log::info!("history cleared ({n} entries)");
+        // Not inside `mw.update`: a failure is said also when the window was closed meanwhile.
+        cx.update(|cx| match r {
+            Ok(()) => log::info!("history cleared ({n} entries)"),
+            Err(e) => {
+                crate::trail::error("cannot clear the history", &e);
+                page_failure(Page::History, trf!("Cannot clear the history: {error}", error = format!("{e:#}")), cx);
             }
+        });
+        let _ = mw.update(cx, |mw, cx| {
             mw.close_preview();
             mw.history = Default::default();
             mw.stored.clear();

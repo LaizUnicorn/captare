@@ -455,8 +455,7 @@ pub fn redraw(cx: &mut App) {
     }
 }
 
-/// Show a result or error at the top of `page` in the main window (and as a
-/// notification when those are on).
+/// Show a result or error at the top of `page` in the main window, if the window is open.
 pub(super) fn page_notice(page: Page, text: String, error: bool, cx: &mut App) {
     // Deferred, so it is safe to call while the main window is being updated.
     cx.defer(move |cx| {
@@ -465,6 +464,26 @@ pub(super) fn page_notice(page: Page, text: String, error: bool, cx: &mut App) {
                 mw.notice = Some((page, text, error));
                 cx.notify();
             });
+        }
+    });
+}
+
+/// [`page_notice`] for a failure: where its line can't be seen (the window is closed, or
+/// on another page), a notification says it too.
+pub(super) fn page_failure(page: Page, text: String, cx: &mut App) {
+    // Deferred, like `page_notice`.
+    cx.defer(move |cx| {
+        let line = text.clone();
+        let seen = cx.try_global::<MainHandle>().and_then(|m| m.0).and_then(|h| {
+            h.update(cx, |mw, _, cx| {
+                mw.notice = Some((page, line, true));
+                cx.notify();
+                mw.page == page
+            })
+            .ok()
+        });
+        if seen != Some(true) {
+            crate::pipeline::show_unseen(text, cx);
         }
     });
 }

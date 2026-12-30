@@ -2792,9 +2792,6 @@
 "Cannot delete the file: {error}" = "Nie można usunąć pliku: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs
-"Cannot rename the file" = "Nie można zmienić nazwy pliku"
-
-# crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Nie można zmienić nazwy pliku: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -3121,9 +3118,6 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Files on disk and uploaded files are not deleted." = "Pliki na dysku i przesłane pliki nie zostaną usunięte."
-
-# crates/captare/src/ui/main_window/history.rs
-"Cannot clear the history" = "Nie można wyczyścić historii"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "Nie można wyczyścić historii: {error}"
@@ -4104,9 +4098,6 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Exported \"{name}\" to {path}." = "Wyeksportowano „{name}” do {path}."
-
-# crates/captare/src/ui/main_window/pages/effects.rs
-"Cannot export the preset" = "Nie można wyeksportować ustawienia"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Cannot export the preset: {error}" = "Nie można wyeksportować ustawienia: {error}"

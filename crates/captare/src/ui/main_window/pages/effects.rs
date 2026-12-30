@@ -236,8 +236,8 @@ fn export(p: captare_core::effects::EffectPreset, cx: &mut App) {
             Ok(Some(path)) => page_notice(Page::Effects, trf!("Exported \"{name}\" to {path}.", name = p.name, path = path.display()), false, cx),
             Ok(None) => {}
             Err(e) => {
-                crate::pipeline::error(tr("Cannot export the preset"), &e, cx);
-                page_notice(Page::Effects, trf!("Cannot export the preset: {error}", error = format!("{e:#}")), true, cx);
+                crate::trail::error("cannot export the effect preset", &e);
+                page_failure(Page::Effects, trf!("Cannot export the preset: {error}", error = format!("{e:#}")), cx);
             }
         });
     })

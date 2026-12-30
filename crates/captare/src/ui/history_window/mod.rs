@@ -1104,14 +1104,24 @@ impl HistoryWindow {
                 })
                 .await;
             log::info!("history: deleted the files of {} of {total} entries, {} failed", gone.len(), failed.len());
-            // Closed meanwhile: what is deleted still leaves History.
-            let Some(hw) = hw.upgrade() else { return cx.update(|cx| crate::ui::main_window::forget_entries(gone, cx)) };
+            let failure = (!failed.is_empty()).then(|| {
+                let e = failed.join("; ");
+                crate::trail::error("cannot delete file", &e);
+                trf!("Cannot delete the file: {error}", error = e)
+            });
+            // Closed meanwhile: what is deleted still leaves History, and a failure is still said.
+            let Some(hw) = hw.upgrade() else {
+                return cx.update(|cx| {
+                    crate::ui::main_window::forget_entries(gone, cx);
+                    if let Some(line) = failure {
+                        crate::pipeline::show_unseen(line, cx);
+                    }
+                });
+            };
             hw.update(cx, |hw, cx| {
                 hw.forget(gone, cx);
-                if !failed.is_empty() {
-                    let e = anyhow::anyhow!("{}", failed.join("; "));
-                    crate::pipeline::error(tr("Cannot delete file"), &e, cx);
-                    hw.notice = Some(trf!("Cannot delete the file: {error}", error = e));
+                if failure.is_some() {
+                    hw.notice = failure;
                 }
                 cx.notify();
             });
@@ -1320,7 +1330,18 @@ impl HistoryWindow {
         let name2 = name.clone();
         cx.spawn(async move |this, cx| {
             let res = cx.background_spawn(async move { rename(&old2, &name2) }).await;
-            let _ = this.update(cx, |hw, cx| {
+            let failure = res.as_ref().err().map(|e| {
+                crate::trail::error("cannot rename the file", e);
+                trf!("Cannot rename the file: {error}", error = e)
+            });
+            // Closed meanwhile: a failure is still said.
+            let Some(hw) = this.upgrade() else {
+                if let Some(line) = failure {
+                    cx.update(|cx| crate::pipeline::show_unseen(line, cx));
+                }
+                return;
+            };
+            hw.update(cx, |hw, cx| {
                 match res {
                     Ok(new) => {
                         log::info!("history: renamed {} to {}", old.display(), new.display());
@@ -1335,10 +1356,7 @@ impl HistoryWindow {
                             *img = new;
                         }
                     }
-                    Err(e) => {
-                        crate::pipeline::error(tr("Cannot rename the file"), &e, cx);
-                        hw.notice = Some(trf!("Cannot rename the file: {error}", error = e));
-                    }
+                    Err(_) => hw.notice = failure,
                 }
                 cx.notify();
             });

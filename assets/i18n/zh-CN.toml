@@ -2807,9 +2807,6 @@
 "Cannot delete the file: {error}" = "无法删除文件：{error}"
 
 # crates/captare/src/ui/history_window/mod.rs
-"Cannot rename the file" = "无法重命名文件"
-
-# crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "无法重命名文件：{error}"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -3136,9 +3133,6 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Files on disk and uploaded files are not deleted." = "磁盘上的文件和已上传的文件不会被删除。"
-
-# crates/captare/src/ui/main_window/history.rs
-"Cannot clear the history" = "无法清除历史记录"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "无法清除历史记录：{error}"
@@ -4119,9 +4113,6 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Exported \"{name}\" to {path}." = "已将“{name}”导出到 {path}。"
-
-# crates/captare/src/ui/main_window/pages/effects.rs
-"Cannot export the preset" = "无法导出预设"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Cannot export the preset: {error}" = "无法导出预设：{error}"

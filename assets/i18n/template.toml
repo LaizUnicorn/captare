@@ -2917,13 +2917,7 @@
 "Scanning Captare folders, archives, and backups…" = "Scanning Captare folders, archives, and backups…"
 
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
-"Cannot delete file" = "Cannot delete file"
-
-# crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Cannot delete the file: {error}" = "Cannot delete the file: {error}"
-
-# crates/captare/src/ui/history_window/mod.rs
-"Cannot rename the file" = "Cannot rename the file"
 
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Cannot rename the file: {error}"
@@ -3278,9 +3272,6 @@
 "Files on disk and uploaded files are not deleted." = "Files on disk and uploaded files are not deleted."
 
 # crates/captare/src/ui/main_window/history.rs
-"Cannot clear the history" = "Cannot clear the history"
-
-# crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "Cannot clear the history: {error}"
 
 # crates/captare/src/ui/main_window/history.rs
@@ -3372,6 +3363,9 @@
 
 # crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Other" = "Other"
+
+# crates/captare/src/ui/main_window/mod.rs
+"Cannot delete file" = "Cannot delete file"
 
 # crates/captare/src/ui/main_window/mod.rs
 "Hide" = "Hide"
@@ -4284,9 +4278,6 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Exported \"{name}\" to {path}." = "Exported \"{name}\" to {path}."
-
-# crates/captare/src/ui/main_window/pages/effects.rs
-"Cannot export the preset" = "Cannot export the preset"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Cannot export the preset: {error}" = "Cannot export the preset: {error}"

@@ -2807,9 +2807,6 @@
 "Cannot delete the file: {error}" = "Kan het bestand niet verwijderen: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs
-"Cannot rename the file" = "Kan het bestand niet hernoemen"
-
-# crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Kan het bestand niet hernoemen: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -3136,9 +3133,6 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Files on disk and uploaded files are not deleted." = "Bestanden op schijf en geüploade bestanden worden niet verwijderd."
-
-# crates/captare/src/ui/main_window/history.rs
-"Cannot clear the history" = "Kan de geschiedenis niet wissen"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "Kan de geschiedenis niet wissen: {error}"
@@ -4119,9 +4113,6 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Exported \"{name}\" to {path}." = "\"{name}\" geëxporteerd naar {path}."
-
-# crates/captare/src/ui/main_window/pages/effects.rs
-"Cannot export the preset" = "Kan de voorinstelling niet exporteren"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Cannot export the preset: {error}" = "Kan de voorinstelling niet exporteren: {error}"

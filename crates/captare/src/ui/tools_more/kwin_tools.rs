@@ -745,14 +745,19 @@ impl MouseHighlighter {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { dbus::set_effect(fx.name(), on, Some(fx.shortcut())) }).await;
-            let _ = this.update(cx, |v, cx| {
+            // Closed meanwhile: there is no status line left to say a failure in.
+            let Some(v) = this.upgrade() else {
+                if let Err(e) = r {
+                    cx.update(|cx| crate::pipeline::error(tr("Mouse Highlighter"), &e, cx));
+                }
+                return;
+            };
+            v.update(cx, |v, cx| {
                 v.busy = false;
                 match r {
                     Ok(now) => {
                         v.state[i] = Some(now);
-                        let msg = if now { trf!("{effect} on", effect = fx.label()) } else { trf!("{effect} off", effect = fx.label()) };
-                        crate::pipeline::notify_text(tr("Mouse Highlighter"), msg.clone(), cx);
-                        v.status = msg;
+                        v.status = if now { trf!("{effect} on", effect = fx.label()) } else { trf!("{effect} off", effect = fx.label()) };
                     }
                     Err(e) => {
                         crate::trail::error("cannot switch the mouse highlighter", &e);

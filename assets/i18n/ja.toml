@@ -2807,9 +2807,6 @@
 "Cannot delete the file: {error}" = "ファイルを削除できません: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs
-"Cannot rename the file" = "ファイル名を変更できません"
-
-# crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "ファイル名を変更できません: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -3136,9 +3133,6 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Files on disk and uploaded files are not deleted." = "ディスク上のファイルとアップロード済みのファイルは削除されません。"
-
-# crates/captare/src/ui/main_window/history.rs
-"Cannot clear the history" = "履歴を消去できません"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "履歴を消去できません: {error}"
@@ -4119,9 +4113,6 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Exported \"{name}\" to {path}." = "「{name}」を {path} にエクスポートしました。"
-
-# crates/captare/src/ui/main_window/pages/effects.rs
-"Cannot export the preset" = "プリセットをエクスポートできません"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Cannot export the preset: {error}" = "プリセットをエクスポートできません: {error}"

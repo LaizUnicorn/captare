@@ -2792,9 +2792,6 @@
 "Cannot delete the file: {error}" = "파일을 삭제할 수 없습니다: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs
-"Cannot rename the file" = "파일 이름을 바꿀 수 없음"
-
-# crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "파일 이름을 바꿀 수 없음: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -3121,9 +3118,6 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Files on disk and uploaded files are not deleted." = "디스크의 파일과 업로드된 파일은 삭제되지 않습니다."
-
-# crates/captare/src/ui/main_window/history.rs
-"Cannot clear the history" = "기록을 지울 수 없음"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "기록을 지울 수 없습니다: {error}"
@@ -4104,9 +4098,6 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Exported \"{name}\" to {path}." = "\"{name}\"을(를) {path}(으)로 내보냈습니다."
-
-# crates/captare/src/ui/main_window/pages/effects.rs
-"Cannot export the preset" = "프리셋을 내보낼 수 없음"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Cannot export the preset: {error}" = "프리셋을 내보낼 수 없습니다: {error}"

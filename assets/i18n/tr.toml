@@ -2792,9 +2792,6 @@
 "Cannot delete the file: {error}" = "Dosya silinemiyor: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs
-"Cannot rename the file" = "Dosya yeniden adlandırılamıyor"
-
-# crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Dosya yeniden adlandırılamıyor: {error}"
 
 # crates/captare/src/ui/history_window/mod.rs
@@ -3121,9 +3118,6 @@
 
 # crates/captare/src/ui/main_window/history.rs
 "Files on disk and uploaded files are not deleted." = "Diskteki dosyalar ve yüklenen dosyalar silinmez."
-
-# crates/captare/src/ui/main_window/history.rs
-"Cannot clear the history" = "Geçmiş temizlenemiyor"
 
 # crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "Geçmiş temizlenemiyor: {error}"
@@ -4104,9 +4098,6 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Exported \"{name}\" to {path}." = "\"{name}\" dışa aktarıldı: {path}."
-
-# crates/captare/src/ui/main_window/pages/effects.rs
-"Cannot export the preset" = "Hazır ayar dışa aktarılamıyor"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Cannot export the preset: {error}" = "Hazır ayar dışa aktarılamıyor: {error}"
