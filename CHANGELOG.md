@@ -13,8 +13,8 @@ About page and, when there is an update, in the update window.
 - AI models that their providers have retired, or are about to, are no longer in the built-in
   model lists
 - Analyze Image no longer offers Amazon Web Services (Amazon Bedrock). If your settings name it,
-  Analyze Image says so: choose another provider there. Your saved Bedrock keys stay in
-  `secrets.toml` (the `ai.aws.` entries); delete them if you no longer need them
+  Analyze Image says so: choose another provider there, then click Save Settings. Captare
+  doesn't delete the Bedrock keys you saved, so deactivate them in AWS if nothing else uses them
 
 ## 0.1.48 - 2026-12-29
 

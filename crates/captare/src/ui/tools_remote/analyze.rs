@@ -24,7 +24,7 @@ pub async fn analyze_image(png: Vec<u8>, cx: &mut gpui::AsyncApp) -> anyhow::Res
 }
 
 fn provider_removed_notice() -> &'static str {
-    tr("Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image.")
+    tr("Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image, then click Save Settings.")
 }
 
 /// Why an image can't be sent with the saved settings.
@@ -33,6 +33,21 @@ fn not_ready(settings: &AiSettings, keys: &Credentials) -> Option<&'static str> 
         return Some(provider_removed_notice());
     }
     (!keys.complete() && !ai::key_is_optional(settings)).then(|| tr("AI image analysis is not configured: set an API key in Tools → Analyze Image…"))
+}
+
+/// What the window still needs before it can send an image.
+fn missing(settings: &AiSettings, keys: &Credentials) -> Option<&'static str> {
+    if settings.provider_removed() {
+        Some(provider_removed_notice())
+    } else if !keys.complete() && !ai::key_is_optional(settings) {
+        Some(tr("Set an API key in the settings below first (nothing has been sent)"))
+    } else if settings.base_url.is_empty() && AiSettings::default_base_url(&settings.provider).is_empty() {
+        Some(tr("Set the address in the settings below first (nothing has been sent)"))
+    } else if settings.model.is_empty() && AiSettings::default_model(&settings.provider).is_empty() {
+        Some(tr("Choose a model in the settings below first (nothing has been sent)"))
+    } else {
+        None
+    }
 }
 
 /// Whether `sent` is still the image in the window: an answer about another is not shown.
@@ -308,6 +323,11 @@ impl Analyze {
     fn set_provider(&mut self, id: &str, cx: &mut Context<Self>) {
         self.open = Open::Nothing;
         if id != self.ai.provider {
+            // Don't go on saying that the provider is gone once another one is chosen.
+            if self.ai.provider_removed() {
+                self.error = false;
+                self.status = Default::default();
+            }
             self.ai = self.current_settings(cx);
             self.ai.select(id);
             self.show_settings(cx);
@@ -427,18 +447,7 @@ impl Analyze {
         };
         let settings = self.current_settings(cx);
         let keys = self.credentials(&settings, cx);
-        let missing = if settings.provider_removed() {
-            Some(provider_removed_notice())
-        } else if !keys.complete() && !ai::key_is_optional(&settings) {
-            Some(tr("Set an API key in the settings below first (nothing has been sent)"))
-        } else if settings.base_url.is_empty() && AiSettings::default_base_url(&settings.provider).is_empty() {
-            Some(tr("Set the address in the settings below first (nothing has been sent)"))
-        } else if settings.model.is_empty() && AiSettings::default_model(&settings.provider).is_empty() {
-            Some(tr("Choose a model in the settings below first (nothing has been sent)"))
-        } else {
-            None
-        };
-        if let Some(missing) = missing {
+        if let Some(missing) = missing(&settings, &keys) {
             self.error = true;
             self.status = missing.into();
             cx.notify();
@@ -892,6 +901,8 @@ mod tests {
         // With its old key still there, too.
         let why = not_ready(&saved, &Credentials { api_key: "k".into() }).unwrap();
         assert_eq!(why, not_ready(&saved, &Credentials::default()).unwrap());
+        // The window's Analyze button says the same, not that an address or model is missing.
+        assert_eq!(missing(&saved, &Credentials::default()), Some(why));
         assert!(why.contains("Amazon Bedrock was removed") && why.contains("Tools → Analyze Image"), "{why}");
         assert_eq!(provider_label(&saved, &saved.provider), "Amazon Bedrock");
         assert_eq!(not_ready(&AiSettings::default(), &Credentials { api_key: "k".into() }), None);

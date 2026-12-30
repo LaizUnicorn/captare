@@ -111,7 +111,7 @@ fn the_real_addresses_are_https_and_right() {
         let k = key("k");
         let c = Client::new(&s, &k, &UploadSettings::default()).unwrap();
         let img = Image { mime: "image/png", base64: String::new() };
-        c.question(s.format(), "m", "", &img, Limit { tokens: 1, completion: false }).unwrap().url
+        c.question(s.format(), "m", "", &img, Limit { tokens: 1, completion: false }).url
     };
     assert_eq!(url(OPENAI), "https://api.openai.com/v1/responses");
     assert_eq!(url(AiSettings::ANTHROPIC), "https://api.anthropic.com/v1/messages");

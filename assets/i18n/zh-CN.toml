@@ -7870,7 +7870,7 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "未配置 AI 图像分析：请在“工具 → 分析图像…”中设置 API 密钥"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "Amazon Bedrock 已移除。请在“工具 → 分析图像”的“提供商”中选择其他提供商。"
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image, then click Save Settings." = "Amazon Bedrock 已移除。请在“工具 → 分析图像”的“提供商”中选择其他提供商。然后点击“保存设置”。"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "正在加载图像…"

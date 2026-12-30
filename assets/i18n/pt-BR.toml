@@ -7870,7 +7870,7 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "A análise de imagens por IA não está configurada: defina uma chave de API em Ferramentas → Analisar imagem…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "O Amazon Bedrock foi removido. Escolha outro em “Provedor”, em Ferramentas → Analisar imagem."
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image, then click Save Settings." = "O Amazon Bedrock foi removido. Escolha outro em “Provedor”, em Ferramentas → Analisar imagem. Depois, clique em “Salvar configurações”."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "Carregando imagem…"

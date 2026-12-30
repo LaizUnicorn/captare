@@ -241,10 +241,10 @@ impl<'a> Client<'a> {
         self.base.strip_suffix("/v1").unwrap_or(&self.base).to_string()
     }
 
-    fn question(&self, format: Format, model: &str, prompt: &str, img: &Image, limit: Limit) -> Result<Request> {
+    fn question(&self, format: Format, model: &str, prompt: &str, img: &Image, limit: Limit) -> Request {
         let data_url = || format!("data:{};base64,{}", img.mime, img.base64);
         let max = limit.tokens;
-        Ok(match format {
+        match format {
             Format::Chat => {
                 let mut body = json!({
                     "model": model,
@@ -303,7 +303,7 @@ impl<'a> Client<'a> {
                 let model = sigv4::uri_encode(model.strip_prefix("models/").unwrap_or(model), false);
                 self.google(Request::post(format!("{}/v1beta/models/{model}:generateContent", self.base))).json(&body)
             }
-        })
+        }
     }
 
     fn google(&self, req: Request) -> Request {
@@ -412,7 +412,7 @@ pub fn describe_image(settings: &AiSettings, keys: &Credentials, http_settings: 
     let mut format = if microsoft && model.to_ascii_lowercase().contains("claude") { Format::Messages } else { settings.format() };
     let mut renamed = false;
     loop {
-        let resp = client.send(client.question(format, model, prompt, &img, limit)?)?;
+        let resp = client.send(client.question(format, model, prompt, &img, limit))?;
         if !resp.is_success() {
             let said = message(&resp.body);
             if resp.status == 400 && format == Format::Chat && !renamed && said.contains(limit.field()) {

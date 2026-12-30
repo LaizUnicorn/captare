@@ -8258,7 +8258,7 @@
 "Open in Default Player" = "Open in Default Player"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image."
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image, then click Save Settings." = "Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image, then click Save Settings."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "AI image analysis is not configured: set an API key in Tools → Analyze Image…"

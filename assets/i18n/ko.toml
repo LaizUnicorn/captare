@@ -7855,7 +7855,7 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "AI 이미지 분석이 구성되지 않았습니다: 도구 → 이미지 분석…에서 API 키를 설정하세요"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "Amazon Bedrock은 제거되었습니다. 도구 → 이미지 분석의 '공급자'에서 다른 공급자를 선택하세요."
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image, then click Save Settings." = "Amazon Bedrock은 제거되었습니다. 도구 → 이미지 분석의 '공급자'에서 다른 공급자를 선택하세요. 그런 다음 '설정 저장'을(를) 클릭하세요."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "이미지 불러오는 중…"
