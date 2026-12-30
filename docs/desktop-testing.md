@@ -134,23 +134,6 @@ split with RandR monitors: `Xephyr :2 -screen 2304x800`, then
 `xrandr --setmonitor B 1024/271x768/203+1280+0 none`. Qtile needs a short IPC socket path
 (`qtile start -b x11 -s /run/user/$UID/ctN/qtile.sock`) when `XDG_CACHE_HOME` is long.
 
-## What Was Verified on the Development Machine (KDE Plasma 6 Wayland)
-
-- Detection, backend chains, window sources and overlay choice for every desktop in the
-  matrix: unit tests (`desktop.rs`), plus IPC parsers (Hyprland, sway, niri, Wayfire),
-  EWMH helpers, frame extents, X11/gpui DPI rule, output transforms, mixed-DPI crops.
-- Real KDE session: KWin chain, KWin script window list, cursor.
-- Nested headless `kwin_wayland --virtual`, two outputs: layer-shell overlay and the
-  `CAPTARE_OVERLAY=fullscreen` fallback (one focused fullscreen window per output, capture
-  saved).
-- Rootful Xwayland inside that nested KWin, no window manager: X11 screenshot, the live
-  EWMH test, `Xft.dpi` 96 and 144, overlay geometry and focus, Escape cancels, XTEST drag
-  + Enter saves 400×300 (399×300 at 1.5×, integer logical rounding).
-- Xephyr with real window managers (i3, Openbox, bspwm, xfwm4, Marco, Muffin, Qtile, none):
-  see "Checked in nested Xephyr sessions" in [desktops.md](desktops.md#x11).
-- Not run anywhere yet: real wlroots/Hyprland/niri/COSMIC/GNOME compositors, Wayland
-  recording through a portal (it would open a dialog on the real desktop).
-
 ## Desktop Integration (Tray, Shortcuts, Notifications, Dialogs, Clipboard, Autostart)
 
 ### Extra Packages
@@ -219,23 +202,6 @@ kill $X
 | bspwm + polybar (tray) or stalonetray | XEmbed icon, menu popup flips up near the bottom edge; sxhkd lines; WM detected from `_NET_WM_NAME` without `XDG_CURRENT_DESKTOP` |
 | Openbox / LXDE (lxpanel) | XEmbed icon in lxpanel's System Tray; `rc.xml` keybind lines; Openbox `autostart` line |
 | Qtile (X11 and Wayland) | `widget.Systray()` (XEmbed) / `widget.StatusNotifier()`; `Key(...)` lines; `startup_once` hook |
-
-### Verified Here (KDE Plasma 6 Wayland)
-
-- Unit tests: desktop/WM-name detection, dark-mode source precedence, INI/GVariant
-  parsing, helper process timeouts, every shortcut format (exact output per format; the
-  GSettings list-append script run with a fake `gsettings`), zenity/kdialog arguments,
-  window-manager startup lines, workflow → command mapping, Plasma panel color.
-- Private empty bus (above): no tray → fallback path, window opens after 30 s, one-time
-  hint; no notification daemon → error shown in a window; no portal → GlobalShortcuts
-  fails at once; no hang anywhere.
-- Real session (read-only probes, isolated instance with the tray off): Settings portal
-  version 2, `color-scheme` 1, accent read, Plasma notification server capabilities
-  (`actions`, `body-markup`).
-- XEmbed docking and right-click → menu command against a private rootful Xwayland.
-- Not verifiable here (no other desktop installed): the GNOME Xwayland clipboard
-  bridge, zenity/kdialog dialogs in practice, the XEmbed popup menu on a real X11 panel,
-  pasting each helper snippet into its compositor.
 
 ## Verified Nested: niri, COSMIC, GNOME
 
