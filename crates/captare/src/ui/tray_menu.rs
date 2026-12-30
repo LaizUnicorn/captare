@@ -73,7 +73,7 @@ fn header_height(menu: Menu, cx: &App) -> f32 {
     if menu != Menu::Tray {
         return 0.0;
     }
-    let rows = AppState::config(cx).general.tray_buttons.len().div_ceil(PER_ROW) as f32;
+    let rows = menu_model::offered_here(&AppState::config(cx).general.tray_buttons).len().div_ceil(PER_ROW) as f32;
     42.0 + if rows > 0.0 { 2.0 + rows * (TILE + TILE_GAP) } else { 0.0 }
 }
 

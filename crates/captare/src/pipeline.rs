@@ -220,6 +220,12 @@ pub fn notify_text(summary: impl Into<String>, body: impl Into<String>, cx: &App
     notify(summary, body, None, vec![], cx);
 }
 
+/// The answer to something asked for that can't happen here: it shows with notifications
+/// turned off too, or nothing would answer at all.
+pub fn notify_refused(summary: impl Into<String>, cx: &App) {
+    show_notification(summary, "", None, None, vec![], true, None, cx);
+}
+
 /// Whether "Disable Uploads" is on. When it is, a notification says so: call it where
 /// the user asked for an upload, before starting one.
 pub fn uploads_off(cx: &App) -> bool {

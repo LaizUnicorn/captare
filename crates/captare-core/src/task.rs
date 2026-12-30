@@ -1011,6 +1011,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn window_tools_are_offered_only_where_they_work() {
+        use HotkeyAction as A;
+        for a in [A::MouseHighlighter, A::BorderlessWindow, A::ActiveWindowBorderless, A::ActiveWindowOnTop] {
+            assert!(a.offered(true), "{}", a.id());
+            assert!(!a.offered(false), "{}", a.id());
+        }
+        assert!(A::Ocr.offered(false));
+    }
+
+    #[test]
     fn disabled_uploads_drop_the_upload_tasks() {
         use AfterCaptureTask as T;
         // Saved and uploaded: only saved.

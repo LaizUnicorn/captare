@@ -25,7 +25,7 @@ pub fn window_tools_work() -> bool {
 
 /// The answer to a hotkey or command for one of them where they don't work.
 fn say_not_here(cx: &mut App) {
-    crate::pipeline::notify_text(tr("Only on Windows and KDE Plasma"), "", cx);
+    crate::pipeline::notify_refused(tr("Only on Windows and KDE Plasma"), cx);
 }
 
 /// Extra per-window properties only KWin knows.

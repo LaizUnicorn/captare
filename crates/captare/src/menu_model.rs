@@ -608,11 +608,17 @@ fn elevated() -> bool {
     false
 }
 
-/// The actions of a row of buttons as they are now: while a recording runs, the ones that
-/// start one stop it.
+/// The saved actions of a row of buttons that work here; the others stay saved.
+pub fn offered_here(actions: &[HotkeyAction]) -> Vec<HotkeyAction> {
+    let window_tools = window_tools_work();
+    actions.iter().filter(|a| a.offered(window_tools)).cloned().collect()
+}
+
+/// The actions of a row of buttons as they are now: those that work here, and while a
+/// recording runs, the ones that start one stop it.
 pub fn buttons(actions: &[HotkeyAction], cx: &App) -> Vec<HotkeyAction> {
     let recording = crate::ui::recording::is_recording(cx);
-    actions.iter().map(|a| if recording && starts_recording(a) { HotkeyAction::StopRecording } else { a.clone() }).collect()
+    offered_here(actions).into_iter().map(|a| if recording && starts_recording(&a) { HotkeyAction::StopRecording } else { a }).collect()
 }
 
 fn starts_recording(a: &HotkeyAction) -> bool {
@@ -826,6 +832,11 @@ mod tests {
         let offered: Vec<HotkeyAction> = tool_groups().into_iter().flat_map(|g| g.tools.into_iter().map(|(_, a)| a)).collect();
         for a in HotkeyAction::all().iter().filter(|a| crate::ui::main_window::is_tool(a) && a.offered(window_tools_work())) {
             assert!(offered.contains(a), "{} is missing from Tools", a.id());
+        }
+        // The window tools are there only where they work, in Tools and in saved rows of buttons.
+        for a in [HotkeyAction::BorderlessWindow, HotkeyAction::MouseHighlighter] {
+            assert_eq!(offered.contains(&a), window_tools_work(), "{}", a.id());
+            assert_eq!(offered_here(std::slice::from_ref(&a)).contains(&a), window_tools_work(), "{}", a.id());
         }
     }
 
