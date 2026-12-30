@@ -965,7 +965,7 @@ mod tests {
         // Second part is missing so joining fails.
         let video = d.join("v.mp4");
         std::fs::write(&video, b"video").unwrap();
-        let mut m = AudioMux { video, sources: vec![SoundSource::System], runs: Arc::new(Mutex::new(runs.clone())), on: Arc::default(), used: true };
+        let mut m = AudioMux { video, sources: vec![SoundSource::System], runs: Arc::new(Mutex::new(runs)), on: Arc::default(), used: true };
         let joined = m.joined();
         assert_eq!(joined.len(), 1);
         assert_eq!(std::fs::read(&joined[0].path).unwrap(), [7u8; 8]);
