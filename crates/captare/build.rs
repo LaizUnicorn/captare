@@ -41,12 +41,10 @@ fn main() {
     let mut out = String::from("pub static CATALOGS: &[(&str, &str)] = &[\n");
     for n in &names {
         let path = dir.join(n).canonicalize().unwrap();
-        println!("cargo:rerun-if-changed={}", path.display());
         writeln!(out, "    ({:?}, include_str!({:?})),", n.trim_end_matches(".toml"), path.display().to_string()).unwrap();
     }
     out.push_str("];\n");
     let template = dir.join("template.toml").canonicalize().expect("assets/i18n/template.toml");
-    println!("cargo:rerun-if-changed={}", template.display());
     writeln!(out, "pub static TEMPLATE: &str = include_str!({:?});", template.display().to_string()).unwrap();
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("i18n.rs"), out).unwrap();
 

@@ -132,8 +132,3 @@ assets = [
   ["target/release/shell/captare.fish", "usr/share/fish/vendor_completions.d/captare.fish", "644"],
   ["target/release/shell/man/*.1", "usr/share/man/man1/", "644"],
 ]
-
-# macOS bundle metadata (see packaging/macos/bundle.sh)
-[package.metadata.bundle]
-name = "Captare"
-identifier = "io.github.captare.Captare"
