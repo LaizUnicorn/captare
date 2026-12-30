@@ -18,7 +18,8 @@ pub fn into_render(mut buf: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
 }
 
-/// Mask an image with a polygon (image pixel coordinates): outside → transparent.
+/// Mask an image with a polygon (image pixel coordinates): outside → transparent black, so
+/// nothing of the screen stays under the transparency in a saved, copied or uploaded picture.
 pub fn mask_polygon(img: &mut RgbaImage, poly: &[(f32, f32)]) {
     if poly.len() < 3 {
         return;
@@ -49,8 +50,29 @@ pub fn mask_polygon(img: &mut RgbaImage, poly: &[(f32, f32)]) {
         }
         for (x, inside) in inside.iter().enumerate() {
             if !inside {
-                img.get_pixel_mut(x as u32, y).0[3] = 0;
+                img.get_pixel_mut(x as u32, y).0 = [0; 4];
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use captare_core::config::ImageFormat;
+    use captare_image::encode::{decode, encode, EncodeOptions};
+
+    #[test]
+    fn nothing_of_the_screen_is_saved_outside_a_shape() {
+        let screen = image::Rgba([200, 30, 90, 255]);
+        let mut img = RgbaImage::from_pixel(20, 20, screen);
+        mask_polygon(&mut img, &[(10.0, 0.0), (20.0, 10.0), (10.0, 20.0), (0.0, 10.0)]);
+        // The formats that keep transparency keep the colour under it too.
+        for format in [ImageFormat::Png, ImageFormat::Webp, ImageFormat::Tiff] {
+            let file = encode(&img, &EncodeOptions { format, ..Default::default() }).unwrap();
+            let saved = decode(&file).unwrap();
+            assert_eq!(*saved.get_pixel(10, 10), screen, "{format:?} inside");
+            assert_eq!(saved.get_pixel(0, 0).0, [0; 4], "{format:?} outside");
         }
     }
 }

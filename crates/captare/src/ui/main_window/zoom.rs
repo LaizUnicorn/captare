@@ -305,7 +305,8 @@ impl MainWindow {
             }
             let made = cx
                 .background_spawn(async move {
-                    use image::imageops::{FilterType, resize};
+                    use captare_image::ops::resize;
+                    use image::imageops::FilterType;
                     let img = image::open(&p).map_err(|e| log::debug!("no preview copy of {}: {e}", p.display())).ok()?.to_rgba8();
                     let (w, h) = img.dimensions();
                     let copy = match want {

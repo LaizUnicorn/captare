@@ -157,9 +157,10 @@ pub fn upscale(img: &RgbaImage, factor: f64, sharp: bool) -> Option<RgbaImage> {
     Some(if sharp {
         let k = f.ceil() as u32;
         let blocks = imageops::resize(img, w * k, h * k, FilterType::Nearest);
-        if (w * k, h * k) == (ow, oh) { blocks } else { imageops::resize(&blocks, ow, oh, FilterType::CatmullRom) }
+        // `ops::resize`: no dark edges beside transparent parts, such as around a freehand capture.
+        if (w * k, h * k) == (ow, oh) { blocks } else { crate::ops::resize(&blocks, ow, oh, FilterType::CatmullRom) }
     } else {
-        imageops::resize(img, ow, oh, FilterType::Lanczos3)
+        crate::ops::resize(img, ow, oh, FilterType::Lanczos3)
     })
 }
 
@@ -459,5 +460,16 @@ mod tests {
         let wide = RgbaImage::new(10_000, 2);
         assert_eq!(upscale(&wide, 4.0, true).unwrap().dimensions(), (MAX_UPSCALED_SIDE, 3));
         assert!(upscale(&RgbaImage::new(MAX_UPSCALED_SIDE, 1), 2.0, true).is_none());
+    }
+
+    #[test]
+    fn upscale_leaves_no_dark_edge_beside_transparent_parts() {
+        let img = RgbaImage::from_fn(8, 8, |x, _| if x < 4 { Px([255; 4]) } else { Px([0; 4]) });
+        for (factor, sharp) in [(1.5, true), (2.0, true), (1.5, false), (4.0, false)] {
+            let big = upscale(&img, factor, sharp).unwrap();
+            for p in big.pixels().filter(|p| p[3] > 0) {
+                assert_eq!(p.0[..3], [255; 3], "{factor}× sharp {sharp}, alpha {}", p[3]);
+            }
+        }
     }
 }
