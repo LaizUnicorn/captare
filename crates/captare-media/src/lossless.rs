@@ -22,12 +22,9 @@ const LEVEL: i32 = 1;
 
 pub struct LosslessWriter<W: Write> {
     out: W,
-    width: u32,
-    height: u32,
     prev: Vec<u8>,
     delta: Vec<u8>,
     zstd: zstd::bulk::Compressor<'static>,
-    frames: u64,
 }
 
 impl LosslessWriter<BufWriter<std::fs::File>> {
@@ -53,7 +50,7 @@ impl<W: Write> LosslessWriter<W> {
         let mut delta = Vec::new();
         delta.try_reserve_exact(n).map_err(|_| anyhow::anyhow!("not enough memory for the lossless recording"))?;
         delta.resize(n, 0);
-        Ok(LosslessWriter { out, width, height, prev, delta, zstd: zstd::bulk::Compressor::new(LEVEL)?, frames: 0 })
+        Ok(LosslessWriter { out, prev, delta, zstd: zstd::bulk::Compressor::new(LEVEL)? })
     }
 
     /// One BGRA picture (`width * height * 4` bytes, rows packed) shown at frame `pts`.
@@ -69,16 +66,7 @@ impl<W: Write> LosslessWriter<W> {
         self.out.write_all(&(packed.len() as u32).to_le_bytes())?;
         self.out.write_all(&packed)?;
         self.prev.copy_from_slice(bgra);
-        self.frames += 1;
         Ok(())
-    }
-
-    pub fn frames(&self) -> u64 {
-        self.frames
-    }
-
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
     }
 
     pub fn finish(mut self) -> Result<W> {
@@ -102,12 +90,6 @@ impl LosslessReader<BufReader<std::fs::File>> {
         let f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
         LosslessReader::new(BufReader::with_capacity(1 << 20, f))
     }
-}
-
-/// Whether `path` starts like a lossless recording.
-pub fn is_lossless(path: &Path) -> bool {
-    let mut m = [0u8; 8];
-    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut m)).is_ok() && &m == MAGIC
 }
 
 impl<R: Read> LosslessReader<R> {
