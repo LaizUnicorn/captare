@@ -12,10 +12,8 @@ use libloading::Library;
 pub type Ptr = *mut c_void;
 
 pub const STATE_NULL: c_int = 1;
-pub const STATE_PAUSED: c_int = 3;
 pub const STATE_PLAYING: c_int = 4;
 pub const STATE_CHANGE_FAILURE: c_int = 0;
-pub const STATE_CHANGE_ASYNC: c_int = 2;
 pub const FORMAT_TIME: c_int = 3;
 pub const SEEK_FLAG_FLUSH: c_int = 1;
 pub const SEEK_FLAG_ACCURATE: c_int = 2;
@@ -70,7 +68,6 @@ api! {
     gst_element_set_state: fn(Ptr, c_int) -> c_int;
     gst_element_get_state: fn(Ptr, *mut c_int, *mut c_int, u64) -> c_int;
     gst_element_seek_simple: fn(Ptr, c_int, c_int, i64) -> c_int;
-    gst_element_query_duration: fn(Ptr, c_int, *mut i64) -> c_int;
     gst_element_get_bus: fn(Ptr) -> Ptr;
     gst_bus_pop_filtered: fn(Ptr, c_uint) -> Ptr;
     gst_bus_timed_pop_filtered: fn(Ptr, u64, c_uint) -> Ptr;
@@ -94,7 +91,6 @@ api! {
     gst_buffer_map: fn(Ptr, *mut MapInfo, c_int) -> c_int;
     gst_buffer_unmap: fn(Ptr, *mut MapInfo) -> ();
     gst_caps_get_structure: fn(Ptr, c_uint) -> Ptr;
-    gst_caps_to_string: fn(Ptr) -> *mut c_char;
     gst_structure_get_name: fn(Ptr) -> *const c_char;
     gst_structure_get_int: fn(Ptr, *const c_char, *mut c_int) -> c_int;
     gst_structure_get_fraction: fn(Ptr, *const c_char, *mut c_int, *mut c_int) -> c_int;
