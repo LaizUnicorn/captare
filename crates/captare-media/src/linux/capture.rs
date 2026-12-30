@@ -489,6 +489,7 @@ impl SoundTrack {
     }
 
     /// [`SoundTrack::begin`] and [`PendingSound::ready`] in one.
+    #[cfg(test)]
     pub fn start(sound: Sound, launch: String, path: &Path, start: Arc<OnceLock<Instant>>, on: &'static AtomicBool) -> Result<SoundTrack> {
         SoundTrack::begin(sound, launch, path, start, on)?.ready(Instant::now() + SOUND_START)
     }

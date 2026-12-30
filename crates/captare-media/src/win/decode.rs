@@ -23,8 +23,6 @@ const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 const SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 
 pub struct Reader {
-    /// For messages.
-    name: String,
     file: std::path::PathBuf,
     reader: Option<IMFSourceReader>,
     pub video: Option<VideoInfo>,
@@ -226,7 +224,6 @@ impl Reader {
             };
             r.pictures = Some(p);
         }
-        r.name = path.display().to_string();
         r.file = path.to_path_buf();
         #[cfg(feature = "worker")]
         if video && r.video.is_none() {
@@ -278,7 +275,6 @@ impl Reader {
     /// Nothing selected, nothing read.
     fn empty(reader: Option<IMFSourceReader>) -> Reader {
         Reader {
-            name: String::new(),
             file: Default::default(),
             reader,
             video: None,
@@ -1004,7 +1000,7 @@ impl Reader {
             // only fails at the first picture.
             Err(e) if !self.pictured => {
                 let codec = self.video.as_ref().map(|v| v.codec.clone()).unwrap_or_default();
-                return Err(e.context(UndecodableVideo { codec }).context(self.name.clone()));
+                return Err(e.context(UndecodableVideo { codec }).context(self.file.display().to_string()));
             }
             r => r?,
         };
@@ -1221,14 +1217,13 @@ impl PacketSound {
         let Some(demux) = crate::demux::any::Demuxer::open(path)? else { return Ok(None) };
         let Some(track) = demux.tracks().iter().position(|t| matches!(t.kind, TrackKind::Audio { .. })) else { return Ok(None) };
         let t = demux.tracks()[track].clone();
-        let TrackKind::Audio { .. } = t.kind else { return Ok(None) };
         // What FFmpeg's decoder gives: for HE-AAC the SBR rate, and two channels for one
         // with parametric stereo (found in the first packet when only the stream says so).
         let info = crate::decode::audio_output_probed(path, track)?;
         let (sample_rate, channels) = (info.sample_rate, info.channels);
         let dec = match t.codec {
-            _ if crate::decode::is_mp2(&t) => SoundDec::Mf(super::audio::MfAudioDecoder::new(Codec::Other, sample_rate, channels, &[])?),
-            Codec::Mp3 => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels, &t.extradata)?),
+            _ if crate::decode::is_mp2(&t) => SoundDec::Mf(super::audio::MfAudioDecoder::new(Codec::Other, sample_rate, channels)?),
+            Codec::Mp3 => SoundDec::Mf(super::audio::MfAudioDecoder::new(t.codec, sample_rate, channels)?),
             #[cfg(feature = "worker")]
             Codec::Opus => SoundDec::Opus(captare_codecs::opus::Decoder::new(&t.extradata)?),
             Codec::PcmS16le => SoundDec::PcmS16,

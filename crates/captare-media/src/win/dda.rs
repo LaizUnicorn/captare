@@ -148,10 +148,6 @@ impl Dda {
         })
     }
 
-    pub fn area(&self) -> Area {
-        self.area
-    }
-
     /// Wait up to `timeout_ms` for a new desktop picture.
     pub fn acquire(&mut self, timeout_ms: u32) -> Result<Acquired> {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
@@ -249,12 +245,6 @@ impl Dda {
             draw_pointer(out, w, h, self.pointer.x - self.area.x, self.pointer.y - self.area.y, &self.pointer.shape, &self.pointer.info);
         }
         Ok(())
-    }
-
-    /// The current picture on the graphics card (without the pointer: [`Dda::pointer_patch`]
-    /// gives what to draw over it).
-    pub fn texture(&self) -> &ID3D11Texture2D {
-        &self.frame
     }
 }
 

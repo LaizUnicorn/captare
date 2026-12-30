@@ -55,12 +55,11 @@ pub const MP3_DELAY: usize = 528;
 unsafe impl Send for MfAudioDecoder {}
 
 impl MfAudioDecoder {
-    /// A decoder for `codec`: AAC with its AudioSpecificConfig in `extradata`, MP3, or MP2 (which has no name of its own: `Codec::Other`).
-    pub fn new(codec: Codec, rate: u32, channels: u16, extradata: &[u8]) -> Result<MfAudioDecoder> {
+    /// A decoder for `codec`: MP3, or MP2 (which has no name of its own: `Codec::Other`).
+    pub fn new(codec: Codec, rate: u32, channels: u16) -> Result<MfAudioDecoder> {
         startup()?;
         crate::decode::check_system_has(if codec == Codec::Other { "mp2" } else { codec.name() })?;
         let subtype = match codec {
-            Codec::Aac => MFAudioFormat_AAC,
             Codec::Mp3 => MFAudioFormat_MP3,
             Codec::Other => MFAudioFormat_MPEG,
             _ => bail!("Windows has no decoder used here for {}", codec.name()),
@@ -72,7 +71,7 @@ impl MfAudioDecoder {
             let mut last = anyhow!("Windows has no {} decoder", codec.name());
             for a in all {
                 match a.ActivateObject::<IMFTransform>() {
-                    Ok(mft) => match Self::configure(mft, subtype, codec, rate, channels, extradata) {
+                    Ok(mft) => match Self::configure(mft, subtype, codec, rate, channels) {
                         Ok(d) => return Ok(d),
                         Err(e) => last = e,
                     },
@@ -83,7 +82,7 @@ impl MfAudioDecoder {
         }
     }
 
-    unsafe fn configure(mft: IMFTransform, subtype: GUID, codec: Codec, rate: u32, channels: u16, extradata: &[u8]) -> Result<MfAudioDecoder> {
+    unsafe fn configure(mft: IMFTransform, subtype: GUID, codec: Codec, rate: u32, channels: u16) -> Result<MfAudioDecoder> {
         // SAFETY: media types made here and handed to the decoder.
         unsafe {
             let t = MFCreateMediaType()?;
@@ -91,14 +90,6 @@ impl MfAudioDecoder {
             t.SetGUID(&MF_MT_SUBTYPE, &subtype)?;
             t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)?;
             t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels as u32)?;
-            if codec == Codec::Aac {
-                // Raw AAC; the user data is HEAACWAVEINFO after its WAVEFORMATEX: payload
-                // type 0 (raw), profile 0xFE (unknown), then the AudioSpecificConfig.
-                t.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
-                let mut ud = vec![0u8, 0, 0xFE, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-                ud.extend_from_slice(extradata);
-                t.SetBlob(&MF_MT_USER_DATA, &ud)?;
-            }
             mft.SetInputType(0, &t, 0).with_context(|| format!("the {} decoder refused the stream", codec.name()))?;
             let (o, bits) = pick(&mft).with_context(|| format!("the {} decoder", codec.name()))?;
             let doubled = channels == 1 && o.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) == Ok(2);
