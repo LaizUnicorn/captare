@@ -35,7 +35,6 @@ flate2 = "1"
 bzip2 = "0.6"
 lz4_flex = { version = "0.13", default-features = false, features = ["std", "safe-encode", "safe-decode", "frame"] }
 brotli = "9"
-zeroize = "1"
 chrono.workspace = true
 
 [dev-dependencies]

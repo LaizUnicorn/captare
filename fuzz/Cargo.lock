@@ -408,7 +408,6 @@ dependencies = [
  "pbkdf2 0.12.2",
  "quick-xml",
  "rand 0.9.5",
- "regex",
  "russh",
  "russh-sftp",
  "rustls",

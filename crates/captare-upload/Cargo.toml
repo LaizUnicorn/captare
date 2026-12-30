@@ -18,7 +18,6 @@ base64.workspace = true
 sha2.workspace = true
 hmac.workspace = true
 hex.workspace = true
-regex.workspace = true
 fancy-regex = "0.20"
 chrono.workspace = true
 image.workspace = true
