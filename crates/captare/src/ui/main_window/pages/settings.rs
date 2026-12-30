@@ -262,7 +262,7 @@ impl MainWindow {
                             .gap_2()
                             .pb_2()
                             .child(div().text_xs().text_color(t.warning).child(tr("Restart Captare to use the new rendering setting.")))
-                            .when(crate::render::can_restart(), |d| d.child(button("render-restart", tr("Restart Now"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::render::restart(cx)))),
+                            .when(crate::render::can_restart(), |d| d.child(button("render-restart", tr("Restart Now"), ButtonKind::Normal, t).on_click(|_, _, cx| crate::app::ask_then_restart(cx)))),
                     )
                 }),
         );

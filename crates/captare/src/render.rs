@@ -83,11 +83,6 @@ pub fn can_restart() -> bool {
     !matches!(crate::updater::install_kind(), crate::updater::InstallKind::Flatpak)
 }
 
-/// Start Captare again and quit this one (asking first when edits would be lost).
-pub fn restart(cx: &mut gpui::App) {
-    crate::app::ask_then_restart(cx);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

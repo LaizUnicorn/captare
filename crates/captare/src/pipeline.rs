@@ -2368,7 +2368,7 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
         }
         if has(U::ShareUrl)
             && !cx.update(|cx| AppState::config(cx).share_service.is_empty())
-            && let Err(e) = share(url.clone(), cx).await
+            && let Err(e) = share_with(None, url.clone(), cx).await
         {
             cx.update(|cx| error(tr("Sharing the link failed"), &e, cx));
         }
@@ -2421,12 +2421,6 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
     r
 }
 
-/// Share `url` with the configured service: Pushbullet pushes it through the API with
-/// the Pushbullet destination's token; the others open a share page in the browser.
-async fn share(url: String, cx: &mut AsyncApp) -> anyhow::Result<()> {
-    share_with(None, url, cx).await
-}
-
 /// Share `url` with `service` (or the configured share service): Pushbullet pushes it,
 /// the others open their share page in the browser.
 pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp) -> anyhow::Result<()> {
@@ -2447,9 +2441,9 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
     log::info!("{}sharing the link with {svc}", trail::current());
     if svc.starts_with("custom:") {
         // A custom uploader's URL sharing service: the request is the share.
-        let (registry, options, secrets, settings) = cx.update(|cx| {
+        let (registry, options, secrets) = cx.update(|cx| {
             let st = AppState::get(cx);
-            (st.registry.clone(), st.config.uploader_options(&svc), st.secrets.clone(), st.config.upload.clone())
+            (st.registry.clone(), st.config.uploader_options(&svc), st.secrets.clone())
         });
         let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
         let name = registry.get(&svc).map(|u| u.name()).unwrap_or_else(|| svc.clone());
@@ -2515,8 +2509,6 @@ pub(crate) async fn keep_recognized_text(id: i64, text: String, cx: &mut AsyncAp
         Err(e) => log::warn!("{t}the recognized text is not in the history: {e:#}"),
     }
 }
-
-pub use crate::headless::url_entry;
 
 /// Whether a capture with these tasks is only read, and the picture itself goes nowhere.
 fn only_reads(tasks: &[AfterCaptureTask]) -> bool {
@@ -2592,7 +2584,7 @@ pub async fn record_short_link(long: &str, short: &captare_upload::ShortLink, ta
     // Named like uploads are: by the shortener's name, for display.
     let id = if short.uploader.is_empty() { task.url_shortener.clone() } else { short.uploader.clone() };
     let name = cx.update(|cx| AppState::get(cx).registry.get(&id).map(|u| u.name())).unwrap_or(id);
-    let mut entry = url_entry(long, short, &name);
+    let mut entry = headless::url_entry(long, short, &name);
     let (config, hist) = cx.update(|cx| (AppState::config(cx).with_task(task), AppState::get(cx).history.clone()));
     let (task, url) = (task.clone(), short.url.clone());
     let (entry, failed) = cx
@@ -3030,7 +3022,7 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
                         Err(e) => error(tr("Download failed"), &e, cx),
                     });
                 } else if is_url && share_links {
-                    if let Err(e) = share(trimmed, cx).await {
+                    if let Err(e) = share_with(None, trimmed, cx).await {
                         cx.update(|cx| error(tr("Sharing the link failed"), &e, cx));
                     }
                 } else if index_folders && folder_path(&trimmed) {
@@ -3269,7 +3261,7 @@ mod tests {
     #[test]
     fn a_shortened_link_is_a_urls_entry() {
         let short = captare_upload::ShortLink { url: "https://is.gd/abc".into(), uploader: "is_gd".into(), handle: Default::default() };
-        let e = url_entry("https://www.wikipedia.org/", &short, "is_gd");
+        let e = headless::url_entry("https://www.wikipedia.org/", &short, "is_gd");
         assert_eq!(e.uploader.as_deref(), Some("is_gd"));
         assert_eq!(e.kind, EntryKind::Url);
         // Found by the original link, copied and opened as the short one.
