@@ -394,6 +394,11 @@ fn lambda_imgfish_sul() {
 }
 
 #[test]
+fn sendspace_is_gone() {
+    settings_keep_loading_without("sendspace");
+}
+
+#[test]
 fn transfer_sh() {
     let (base, rx) = serve(1, |_| Reply { status: 200, headers: vec![("X-Url-Delete".into(), "https://t.example/x/shot.png/DEL".into())], body: "https://t.example/x/shot.png".into() });
     let mut env = env_with(&base, &[("url", "")], &[]);

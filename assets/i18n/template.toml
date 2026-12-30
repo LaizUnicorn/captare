@@ -11237,9 +11237,6 @@
 "Uploads leave the API key out, so they aren't tied to your account." = "Uploads leave the API key out, so they aren't tied to your account."
 
 # captare-upload: uploader setting help (Destination Settings)
-"Get one at https://www.sendspace.com/dev_apikeys.html (anonymous uploads)" = "Get one at https://www.sendspace.com/dev_apikeys.html (anonymous uploads)"
-
-# captare-upload: uploader setting help (Destination Settings)
 "Settings → Account → Create access token" = "Settings → Account → Create access token"
 
 # captare-upload: uploader setting help (Destination Settings)

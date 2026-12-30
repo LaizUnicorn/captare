@@ -150,7 +150,7 @@ own steps on its own shortcut, such as "region → blur → upload to S3 → cop
 
 | | |
 |---|---|
-| **Image and File Hosts** | Imgur, Catbox, Litterbox, 0x0.st, Uguu, ImgBB, Flickr, ImageShack, vgy.me, Chevereto, puush, s-ul.eu, img.fish, Pomf-compatible, Lambda, SendSpace, Streamable, transfer.sh, Plik, Pushbullet |
+| **Image and File Hosts** | Imgur, Catbox, Litterbox, 0x0.st, Uguu, ImgBB, Flickr, ImageShack, vgy.me, Chevereto, puush, s-ul.eu, img.fish, Pomf-compatible, Lambda, Streamable, transfer.sh, Plik, Pushbullet |
 | **Cloud Storage** | Dropbox, Google Drive, OneDrive, Box, MEGA, MediaFire, YouTube, S3-compatible (AWS, R2, B2, MinIO, Wasabi), Google Cloud Storage, Azure Blob, Backblaze B2 |
 | **Your Own Server** | FTP / FTPS / SFTP, SMB, WebDAV / Nextcloud, Seafile, Immich, a local web folder, email (SMTP) |
 | **Text** | Pastebin, GitHub Gist, Paste.ee, PrivateBin, OneTimeSecret, paste.rs, dpaste, Hastebin-compatible and more |

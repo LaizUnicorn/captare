@@ -127,7 +127,7 @@ fn is_private(u: &dyn captare_upload::Uploader) -> bool {
         return true;
     }
     let b = base(&id);
-    if ["transfersh", "mediafire", "sendspace", "pomf"].contains(&b) {
+    if ["transfersh", "mediafire", "pomf"].contains(&b) {
         return false;
     }
     ["smb", "email", "box", "mega"].contains(&b) || matches!(u.category(), Storage | SelfHosted)

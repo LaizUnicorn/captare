@@ -42,7 +42,6 @@ pub fn all() -> Vec<Arc<dyn Uploader>> {
         Arc::new(hosts_extra::Sul),
         Arc::new(hosts_extra::ImgFish),
         Arc::new(hosts_extra::Lambda),
-        Arc::new(hosts_extra::SendSpace),
         Arc::new(hosts_extra::Pushbullet),
         Arc::new(hosts_extra::TransferSh),
         // Cloud (OAuth)

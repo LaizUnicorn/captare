@@ -10732,9 +10732,6 @@
 "From https://s-ul.eu account settings" = "https://s-ul.eu のアカウント設定から取得"
 
 # captare-upload: uploader setting help (Destination Settings)
-"Get one at https://www.sendspace.com/dev_apikeys.html (anonymous uploads)" = "https://www.sendspace.com/dev_apikeys.html で取得 (匿名アップロード)"
-
-# captare-upload: uploader setting help (Destination Settings)
 "Settings → Account → Create access token" = "設定 → アカウント → アクセストークンを作成"
 
 # captare-upload: uploader setting help (Destination Settings)
