@@ -9,9 +9,8 @@
 //! Granule positions are FFmpeg's: a packet's granule is the sum of the durations of all
 //! packets up to and including it, which counts the encoder's pre-skip (the first packets
 //! carry the encoder's initial padding). For players to trim the padding at the end, the last
-//! packet's duration must count only the real samples left, as FFmpeg's encoders report it;
-//! or call [`OggOpusWriter::finish_with_samples`] with the input length. The serial number
-//! is always FFmpeg's deterministic (bitexact) one unless given, so the same input gives the
+//! packet's duration must count only the real samples left, as FFmpeg's encoders report it.
+//! The serial number is FFmpeg's deterministic (bitexact) one, so the same input gives the
 //! same file.
 
 use std::collections::VecDeque;
@@ -22,6 +21,8 @@ use anyhow::{Result, bail};
 use crate::types::{Rational, rescale_q};
 
 const MAX_PAGE_SIZE: usize = 65025;
+/// Preferred page duration in microseconds (FFmpeg's `-page_duration` default).
+const PAGE_DURATION_US: i64 = 1_000_000;
 
 /// The Ogg page checksum: CRC-32 with polynomial 0x04C11DB7, MSB first, initial value 0 and
 /// no final xor (not zlib's CRC-32).
@@ -68,16 +69,11 @@ pub struct OggOpusOptions {
     pub vendor: String,
     /// OpusTags comments, `KEY=value`, in order.
     pub comments: Vec<(String, String)>,
-    /// The stream serial number; `None` derives FFmpeg's bitexact one from the headers.
-    pub serial: Option<u32>,
-    /// Preferred page duration in microseconds (FFmpeg's `-page_duration`, default 1 s);
-    /// 0 fills pages up to 255 segments.
-    pub page_duration_us: i64,
 }
 
 impl Default for OggOpusOptions {
     fn default() -> OggOpusOptions {
-        OggOpusOptions { vendor: "Captare".into(), comments: Vec::new(), serial: None, page_duration_us: 1_000_000 }
+        OggOpusOptions { vendor: "Captare".into(), comments: Vec::new() }
     }
 }
 
@@ -102,15 +98,11 @@ pub struct OggOpusWriter<W: Write> {
     serial: u32,
     page_counter: u32,
     pre_skip: i64,
-    pref_duration: i64,
     page: Page,
     /// FFmpeg's `page.start_granule`; `None` is AV_NOPTS_VALUE.
     start_granule: Option<i64>,
     /// Pages built but not written yet.
     pending: VecDeque<Page>,
-    /// Granule after the last packet (the running sum of durations).
-    granule: i64,
-    packets: u64,
 }
 
 impl<W: Write> OggOpusWriter<W> {
@@ -128,18 +120,15 @@ impl<W: Write> OggOpusWriter<W> {
         let tags = opus_tags(&opts.vendor, &opts.comments);
         // ogg_bitexact_serial: av_crc over the header packets, which with FFmpeg's table
         // layout is the byte-swapped Ogg CRC.
-        let serial = opts.serial.unwrap_or_else(|| ogg_crc(ogg_crc(0, opus_head), &tags).swap_bytes());
+        let serial = ogg_crc(ogg_crc(0, opus_head), &tags).swap_bytes();
         let mut me = OggOpusWriter {
             w,
             serial,
             page_counter: 0,
             pre_skip,
-            pref_duration: opts.page_duration_us,
             page: Page::new(),
             start_granule: Some(0),
             pending: VecDeque::new(),
-            granule: 0,
-            packets: 0,
         };
         // ogg_write_header
         me.buffer_data(opus_head, 0, true);
@@ -152,26 +141,10 @@ impl<W: Write> OggOpusWriter<W> {
         Ok(me)
     }
 
-    /// The pre-skip from the OpusHead, in 48 kHz samples.
-    pub fn pre_skip(&self) -> u32 {
-        self.pre_skip as u32
-    }
-
-    /// The stream's serial number.
-    pub fn serial(&self) -> u32 {
-        self.serial
-    }
-
     /// Appends one packet lasting `duration` samples at 48 kHz (see the module notes about the
-    /// first and last packets; [`opus_packet_samples`] gives a packet's coded length).
-    pub fn write_packet(&mut self, data: &[u8], duration: u32) -> Result<()> {
-        if data.is_empty() {
-            return Ok(());
-        }
-        self.write_packet_at(self.granule - self.pre_skip, data, duration)
-    }
-
-    /// The same, at a time of its own (the sound may start late).
+    /// first and last packets; [`opus_packet_samples`] gives a packet's coded length), at
+    /// `pts`: the sum of the durations before it less the pre-skip, or later when the sound
+    /// starts late.
     pub fn write_packet_at(&mut self, pts: i64, data: &[u8], duration: u32) -> Result<()> {
         let granule = pts + self.pre_skip + duration as i64;
         if self.start_granule.is_none() {
@@ -179,8 +152,6 @@ impl<W: Write> OggOpusWriter<W> {
         }
         self.buffer_data(data, granule, false);
         self.write_pages(0)?;
-        self.granule = granule;
-        self.packets += 1;
         Ok(())
     }
 
@@ -193,22 +164,6 @@ impl<W: Write> OggOpusWriter<W> {
         self.write_pages(1)?;
         self.w.flush()?;
         Ok(self.w)
-    }
-
-    /// [`OggOpusWriter::finish`], first clamping the final granule position to pre-skip +
-    /// `samples` (the input length at 48 kHz), so players drop the encoder's padding at the end
-    /// even when every packet was given its full coded duration.
-    pub fn finish_with_samples(mut self, samples: u64) -> Result<W> {
-        let end = self.pre_skip + samples as i64;
-        if self.page.granule > end {
-            self.page.granule = end;
-        } else if self.page.granule == -1
-            && let Some(p) = self.pending.back_mut()
-            && p.granule > end
-        {
-            p.granule = end;
-        }
-        self.finish()
     }
 
     fn to_us(t: i64) -> i64 {
@@ -249,10 +204,10 @@ impl<W: Write> OggOpusWriter<W> {
             }
             if self.page.segments.len() == 255 {
                 self.buffer_page();
-            } else if !header && self.pref_duration > 0 {
+            } else if !header {
                 let start = Self::to_us(self.start_granule.unwrap_or(0));
                 let next = Self::to_us(self.page.granule);
-                if next - start >= self.pref_duration {
+                if next - start >= PAGE_DURATION_US {
                     self.buffer_page();
                 }
             }
@@ -403,15 +358,16 @@ mod tests {
             comments.push((k.to_string(), v.to_string()));
             o += 4 + l;
         }
-        let opts = OggOpusOptions { vendor, comments, ..Default::default() };
+        let opts = OggOpusOptions { vendor, comments };
         let mut w = OggOpusWriter::with_options(Vec::new(), head, opts.clone()).unwrap();
         let audio = &ref_packets[2..];
         let final_granule = audio.last().unwrap().1;
+        let pre = u16::from_le_bytes([head[10], head[11]]) as i64;
         let mut sum = 0i64;
         for (k, (p, _)) in audio.iter().enumerate() {
             let d = if k + 1 == audio.len() { (final_granule - sum) as u32 } else { opus_packet_samples(p).unwrap() };
+            w.write_packet_at(sum - pre, p, d).unwrap();
             sum += d as i64;
-            w.write_packet(p, d).unwrap();
         }
         let got = w.finish().unwrap();
         let (our_pages, _) = read_ogg(&got);
@@ -421,24 +377,12 @@ mod tests {
         }
         assert!(got == want, "{name}: bytes differ from ffmpeg's");
 
-        // The same, with full-length packets and the length given at the end.
-        let mut w = OggOpusWriter::with_options(Vec::new(), head, opts).unwrap();
-        for (p, _) in audio {
-            w.write_packet(p, opus_packet_samples(p).unwrap()).unwrap();
-        }
-        let pre = w.pre_skip() as i64;
-        let got2 = w.finish_with_samples((final_granule - pre) as u64).unwrap();
-        assert_eq!(read_ogg(&got2).0.last().unwrap().granule, final_granule, "{name}: end trimming");
-
         // ffmpeg decodes ours to exactly its own file's samples, with no complaints.
         let ours = dir.join(format!("{name}-ours.opus"));
         std::fs::write(&ours, &got).unwrap();
-        let ours2 = dir.join(format!("{name}-ours2.opus"));
-        std::fs::write(&ours2, &got2).unwrap();
         let a = tf::decode(ff, &refp, "f32le");
         assert!(!a.is_empty());
         assert!(tf::decode(ff, &ours, "f32le") == a, "{name}: decoded samples differ");
-        assert!(tf::decode(ff, &ours2, "f32le") == a, "{name}: decoded samples differ (finish_with_samples)");
         let err = tf::run(ff, &["-i", &ours.to_string_lossy(), "-f", "null", "-"]);
         assert!(err.trim().is_empty(), "{name}: ffmpeg -f null printed {err}");
         // And with our own strings, ffmpeg still reads it cleanly.
@@ -446,12 +390,12 @@ mod tests {
         let mut sum = 0i64;
         for (k, (p, _)) in audio.iter().enumerate() {
             let d = if k + 1 == audio.len() { (final_granule - sum) as u32 } else { opus_packet_samples(p).unwrap() };
+            w.write_packet_at(sum - pre, p, d).unwrap();
             sum += d as i64;
-            w.write_packet(p, d).unwrap();
         }
-        let ours3 = dir.join(format!("{name}-ours3.opus"));
-        std::fs::write(&ours3, w.finish().unwrap()).unwrap();
-        assert!(tf::decode(ff, &ours3, "f32le") == a, "{name}: decoded samples differ (Captare tags)");
+        let ours2 = dir.join(format!("{name}-ours2.opus"));
+        std::fs::write(&ours2, w.finish().unwrap()).unwrap();
+        assert!(tf::decode(ff, &ours2, "f32le") == a, "{name}: decoded samples differ (Captare tags)");
     }
 
     #[test]

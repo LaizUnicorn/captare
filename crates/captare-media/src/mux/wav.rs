@@ -91,15 +91,10 @@ pub struct WavWriter<W: Write + Seek> {
     /// Samples (all channels) written, to catch a partial last frame.
     samples: u64,
     buf: Vec<u8>,
-    finished: bool,
 }
 
 impl<W: Write + Seek> WavWriter<W> {
-    /// A writer with [`WavOptions::new`]; writes the header right away.
-    pub fn new(w: W, sample_rate: u32, channels: u16) -> Result<WavWriter<W>> {
-        WavWriter::with_options(w, sample_rate, channels, WavOptions::new(channels))
-    }
-
+    /// Writes the header right away.
     pub fn with_options(mut w: W, sample_rate: u32, channels: u16, opts: WavOptions) -> Result<WavWriter<W>> {
         if channels == 0 || sample_rate == 0 {
             bail!("WAV: {channels} channels at {sample_rate} Hz");
@@ -116,7 +111,6 @@ impl<W: Write + Seek> WavWriter<W> {
             data: 0,
             samples: 0,
             buf: Vec::new(),
-            finished: false,
         };
         me.write_header()?;
         Ok(me)
@@ -223,21 +217,6 @@ impl<W: Write + Seek> WavWriter<W> {
         Ok(())
     }
 
-    /// Appends interleaved samples.
-    pub fn write_samples(&mut self, samples: &[i16]) -> Result<()> {
-        let mut buf = std::mem::take(&mut self.buf);
-        for chunk in samples.chunks(16384) {
-            buf.clear();
-            for s in chunk {
-                buf.extend_from_slice(&s.to_le_bytes());
-            }
-            self.put(&buf)?;
-        }
-        self.buf = buf;
-        self.samples += samples.len() as u64;
-        Ok(())
-    }
-
     /// Appends interleaved float samples, converted as FFmpeg does ([`f32_to_s16`]).
     pub fn write_samples_f32(&mut self, samples: &[f32]) -> Result<()> {
         let mut buf = std::mem::take(&mut self.buf);
@@ -263,16 +242,10 @@ impl<W: Write + Seek> WavWriter<W> {
     pub fn finish(mut self) -> Result<W> {
         self.finalize()?;
         self.w.flush()?;
-        // Moving `w` out of a value whose other fields drop normally.
-        let WavWriter { w, .. } = self;
-        Ok(w)
+        Ok(self.w)
     }
 
     fn finalize(&mut self) -> Result<()> {
-        if self.finished {
-            return Ok(());
-        }
-        self.finished = true;
         if !self.samples.is_multiple_of(self.channels as u64) {
             log::warn!("WAV: {} samples is not a whole number of {}-channel frames", self.samples, self.channels);
         }
@@ -388,12 +361,14 @@ mod tests {
 
     fn ours(rate: u32, ch: u16, samples: &[i16], opts: WavOptions) -> Vec<u8> {
         let mut w = WavWriter::with_options(Cursor::new(Vec::new()), rate, ch, opts).unwrap();
-        // In uneven pieces, as an encoder loop would.
-        let mut rest = samples;
+        // In uneven pieces, as an encoder loop would. (Floats of s16 values come back as
+        // exactly those values.)
+        let floats: Vec<f32> = samples.iter().map(|&s| s as f32 / 32768.0).collect();
+        let mut rest = &floats[..];
         let mut k = 1;
         while !rest.is_empty() {
             let n = (k * 333 * ch as usize).min(rest.len());
-            w.write_samples(&rest[..n]).unwrap();
+            w.write_samples_f32(&rest[..n]).unwrap();
             rest = &rest[n..];
             k += 1;
         }

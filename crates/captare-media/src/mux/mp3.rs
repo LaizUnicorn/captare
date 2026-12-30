@@ -143,8 +143,8 @@ impl Default for Mp3Options {
     }
 }
 
-/// Writes an MP3 file from encoded frames. Call [`Mp3Writer::finish_with_samples`] (or
-/// [`Mp3Writer::finish`]) at the end: it fills in the Xing/LAME frame.
+/// Writes an MP3 file from encoded frames. Call [`Mp3Writer::finish_with_samples`] at the
+/// end: it fills in the Xing/LAME frame.
 pub struct Mp3Writer<W: Write + Seek> {
     w: W,
     encoder_delay: u32,
@@ -346,27 +346,10 @@ impl<W: Write + Seek> Mp3Writer<W> {
         Ok(())
     }
 
-    /// Frames written so far.
-    pub fn frames(&self) -> u32 {
-        self.frames
-    }
-
-    /// Finishes with the input's length (samples per channel) known: the LAME tag gets the
+    /// `mp3_update_xing`, with the input's length (samples per channel): the LAME tag gets the
     /// end padding (frames x samples per frame - delay - `samples`), so players play exactly
-    /// the input.
-    pub fn finish_with_samples(self, samples: u64) -> Result<W> {
-        let total = self.frames as u64 * self.samples_per_frame as u64;
-        let padding = total.saturating_sub(self.encoder_delay as u64 + samples);
-        self.finish_inner(Some(padding))
-    }
-
-    /// Finishes without an end padding (players then play the encoder's padding at the end).
-    pub fn finish(self) -> Result<W> {
-        self.finish_inner(None)
-    }
-
-    /// `mp3_update_xing`. Returns the writer at the end of the file.
-    fn finish_inner(mut self, padding: Option<u64>) -> Result<W> {
+    /// the input. Returns the writer at the end of the file.
+    pub fn finish_with_samples(mut self, samples: u64) -> Result<W> {
         if self.xing_offset == 0 {
             self.w.flush()?;
             return Ok(self.w);
@@ -396,7 +379,8 @@ impl<W: Write + Seek> Mp3Writer<W> {
             f[xo + 16 + i] = seek_point.min(255) as u8;
         }
         let mut delay = self.encoder_delay as u64;
-        let mut padding = padding.unwrap_or(0);
+        let total = self.frames as u64 * self.samples_per_frame as u64;
+        let mut padding = total.saturating_sub(self.encoder_delay as u64 + samples);
         if delay >= 1 << 12 {
             delay = (1 << 12) - 1;
             log::warn!("MP3: too many samples of initial padding");
