@@ -1549,7 +1549,6 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::ToggleHotkeys => {
             let on = !AppState::config(cx).general.hotkeys_enabled;
             set_hotkeys_enabled(on, cx);
-            cx.refresh_windows();
             pipeline::notify_text(if on { tr("Hotkeys enabled") } else { tr("Hotkeys disabled") }, "", cx);
         }
         A::RunWorkflow(name) => {

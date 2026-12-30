@@ -367,7 +367,6 @@ impl MainWindow {
                         switch("hk-enabled", general.hotkeys_enabled, t).on_click(|_, _, cx| {
                             let on = !AppState::config(cx).general.hotkeys_enabled;
                             crate::app::set_hotkeys_enabled(on, cx);
-                            cx.refresh_windows();
                         }),
                         t,
                     )),
