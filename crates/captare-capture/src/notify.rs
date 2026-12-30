@@ -131,6 +131,16 @@ pub fn show(n: Notification, on_action: impl FnOnce(String) + Send + 'static) ->
     }
     #[cfg(any(windows, target_os = "macos"))]
     {
+        // Without it macOS may ask which application sends them.
+        #[cfg(target_os = "macos")]
+        {
+            static APP: std::sync::Once = std::sync::Once::new();
+            APP.call_once(|| {
+                if let Err(e) = notify_rust::set_application(captare_core::APP_ID) {
+                    log::warn!("cannot send notifications as Captare: {e}");
+                }
+            });
+        }
         let mut nr = notify_rust::Notification::new();
         nr.appname(captare_core::APP_NAME).summary(&n.summary).body(&n.body);
         #[cfg(windows)]

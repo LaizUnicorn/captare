@@ -851,6 +851,9 @@ impl TaskWindow {
         use TaskGroup::Capture as G;
         let k = &c.capture;
         let delay = c.task.capture_delay.round() as u32;
+        // macOS captures neither the pointer nor a window's shadow or title bar by choice, and
+        // has no capture animation yet.
+        let mac = cfg!(target_os = "macos");
         let mut cards = vec![card(Some(tr("Screenshot")), t)
             .child(row(
                 tr("Capture Delay"),
@@ -858,8 +861,10 @@ impl TaskWindow {
                 self.choose("delay", &[(0u32, tr("None")), (1, tr("1 s")), (3, tr("3 s")), (5, tr("5 s")), (10, tr("10 s"))], &delay, G, |c, v| c.task.capture_delay = v as f32, t),
                 t,
             ))
-            .child(row(tr("Show Mouse Cursor"), None, self.toggle("cursor", k.show_cursor, G, |c| c.capture.show_cursor = !c.capture.show_cursor, t), t))
-            .child(row(tr("Window Decorations"), Some(tr("Include the title bar when capturing windows")), self.toggle("deco", k.window_decorations, G, |c| c.capture.window_decorations = !c.capture.window_decorations, t), t))
+            .when(!mac, |d| {
+                d.child(row(tr("Show Mouse Cursor"), None, self.toggle("cursor", k.show_cursor, G, |c| c.capture.show_cursor = !c.capture.show_cursor, t), t))
+                    .child(row(tr("Window Decorations"), Some(tr("Include the title bar when capturing windows")), self.toggle("deco", k.window_decorations, G, |c| c.capture.window_decorations = !c.capture.window_decorations, t), t))
+            })
             .when(cfg!(windows), |d| {
                 d.child(row(
                     tr("Transparent Windows"),
@@ -868,24 +873,28 @@ impl TaskWindow {
                     t,
                 ))
             })
-            .child(row(
-                tr("Window Shadow"),
-                Some(if cfg!(windows) { tr("Include the window's drop shadow, when Transparent Windows is on") } else { tr("Include the window's drop shadow in window captures (KDE Plasma)") }),
-                self.toggle("shadow", k.window_shadow, G, |c| c.capture.window_shadow = !c.capture.window_shadow, t),
-                t,
-            ))
+            .when(!mac, |d| {
+                d.child(row(
+                    tr("Window Shadow"),
+                    Some(if cfg!(windows) { tr("Include the window's drop shadow, when Transparent Windows is on") } else { tr("Include the window's drop shadow in window captures (KDE Plasma)") }),
+                    self.toggle("shadow", k.window_shadow, G, |c| c.capture.window_shadow = !c.capture.window_shadow, t),
+                    t,
+                ))
+            })
             .child(row(
                 tr("Shutter Sound"),
                 Some(tr("Play a camera sound after each capture (when Sounds is on)")),
                 self.toggle("shutter", k.play_shutter_sound, G, |c| c.capture.play_shutter_sound = !c.capture.play_shutter_sound, t),
                 t,
             ))
-            .child(row(
-                tr("Capture Animation"),
-                Some(tr("Briefly flash what was captured (full screen, monitor and window captures)")),
-                self.toggle("capture-anim", k.capture_animation, G, |c| c.capture.capture_animation = !c.capture.capture_animation, t),
-                t,
-            ))
+            .when(!mac, |d| {
+                d.child(row(
+                    tr("Capture Animation"),
+                    Some(tr("Briefly flash what was captured (full screen, monitor and window captures)")),
+                    self.toggle("capture-anim", k.capture_animation, G, |c| c.capture.capture_animation = !c.capture.capture_animation, t),
+                    t,
+                ))
+            })
             .child(row(
                 tr("Resolution"),
                 Some(tr("Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files")),
@@ -1035,7 +1044,7 @@ impl TaskWindow {
                 ))
                 .child(row(tr("Annotation Toolbar"), Some(tr("Show drawing tools while selecting a region")), self.toggle("annot", r.annotation_toolbar, G, |c| c.region.annotation_toolbar = !c.region.annotation_toolbar, t), t))
                 .child(row(tr("Quick Action Toolbar"), Some(tr("Show copy / save / upload / annotate buttons under the selection")), self.toggle("quick", r.quick_annotate, G, |c| c.region.quick_annotate = !c.region.quick_annotate, t), t))
-                .child(row(tr("Multiple Regions"), Some(tr("Hold Ctrl to add regions; they are combined")), self.toggle("multi", r.multi_region, G, |c| c.region.multi_region = !c.region.multi_region, t), t))
+                .child(row(tr("Multiple Regions"), Some(if cfg!(target_os = "macos") { tr("Hold Cmd to add regions; they are combined") } else { tr("Hold Ctrl to add regions; they are combined") }), self.toggle("multi", r.multi_region, G, |c| c.region.multi_region = !c.region.multi_region, t), t))
                 .child(row(tr("Preset Sizes"), Some(tr("Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)")), chips, t))
                 .child(row(tr("Dim the Screen"), Some(tr("How dark the area outside the selection gets")), self.step("dim", format!("{dim} %"), 52.0, G, dimmer, t, cx), t))
                 .child(row(tr("Dim Outside Selection Only"), Some(tr("Turn off to clear dimming once a selection box is active")), self.toggle("dimsel", r.dim_all_except_selection, G, |c| c.region.dim_all_except_selection = !c.region.dim_all_except_selection, t), t))

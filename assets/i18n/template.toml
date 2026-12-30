@@ -530,11 +530,11 @@
 # crates/captare/src/menu_model.rs
 "Text Capture (OCR)…" = "Text Capture (OCR)…"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Show Cursor" = "Show Cursor"
-
 # crates/captare/src/menu_model.rs
 "Screenshot Delay: {delay} s" = "Screenshot Delay: {delay} s"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Show Cursor" = "Show Cursor"
 
 # crates/captare/src/menu_model.rs
 "Upload File…" = "Upload File…"
@@ -5789,9 +5789,6 @@
 "Effect Presets" = "Effect Presets"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Capture Delay" = "Capture Delay"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Show Mouse Cursor" = "Show Mouse Cursor"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
@@ -5801,10 +5798,13 @@
 "Window Shadow" = "Window Shadow"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Shutter Sound" = "Shutter Sound"
+"Capture Animation" = "Capture Animation"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Capture Animation" = "Capture Animation"
+"Capture Delay" = "Capture Delay"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Shutter Sound" = "Shutter Sound"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Resolution" = "Resolution"
@@ -6486,6 +6486,9 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Show copy / save / upload / annotate buttons under the selection" = "Show copy / save / upload / annotate buttons under the selection"
+
+# crates/captare/src/ui/task_settings/pages.rs
+"Hold Cmd to add regions; they are combined" = "Hold Cmd to add regions; they are combined"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Hold Ctrl to add regions; they are combined" = "Hold Ctrl to add regions; they are combined"

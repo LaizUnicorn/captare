@@ -2080,6 +2080,7 @@
 "Only when the annotation toolbar and the quick action toolbar are off" = "Alleen als de annotatiewerkbalk en de werkbalk voor snelle acties uit staan"
 "Show drawing tools while selecting a region" = "Tekengereedschap tonen tijdens het selecteren van een gebied"
 "Show copy / save / upload / annotate buttons under the selection" = "Knoppen kopiëren / opslaan / uploaden / annoteren onder de selectie tonen"
+"Hold Cmd to add regions; they are combined" = "Houd Cmd ingedrukt om gebieden toe te voegen; ze worden gecombineerd"
 "Hold Ctrl to add regions; they are combined" = "Houd Ctrl ingedrukt om gebieden toe te voegen; ze worden gecombineerd"
 "Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)" = "Houd Alt ingedrukt bij het selecteren van een gebied om uit te lijnen op het dichtstbijzijnde van deze formaten (in pixels)"
 "How dark the area outside the selection gets" = "Hoe donker het gebied buiten de selectie wordt"

@@ -2080,6 +2080,7 @@
 "Only when the annotation toolbar and the quick action toolbar are off" = "注釈ツールバーとクイックアクションツールバーが両方オフの場合のみ"
 "Show drawing tools while selecting a region" = "領域の選択中に描画ツールを表示します"
 "Show copy / save / upload / annotate buttons under the selection" = "選択範囲の下にコピー / 保存 / アップロード / 注釈ボタンを表示"
+"Hold Cmd to add regions; they are combined" = "Cmd を押しながら領域を追加します。領域は結合されます"
 "Hold Ctrl to add regions; they are combined" = "Ctrl を押しながら領域を追加します。領域は結合されます"
 "Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)" = "領域の選択中に Alt を押すと、これらのサイズのうち最も近いものにスナップします (ピクセル単位)"
 "How dark the area outside the selection gets" = "選択範囲の外側の暗さ"

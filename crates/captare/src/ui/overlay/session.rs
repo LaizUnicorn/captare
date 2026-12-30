@@ -312,9 +312,10 @@ impl Session {
                     self.drag = Some(Drag::Move { grab: p, orig: s });
                 } else {
                     // A `Select` overlay's callers take one area: none is set aside there.
+                    // Ctrl+click is a right click on a Mac, so Cmd adds a region there.
                     if self.settings.multi_region
                         && self.mode != OverlayMode::Select
-                        && modifiers.control
+                        && (modifiers.control || cfg!(target_os = "macos") && modifiers.platform)
                         && let Some(s) = self.selection.take()
                     {
                         self.extra.push(s);

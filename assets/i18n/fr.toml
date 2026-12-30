@@ -2079,6 +2079,7 @@
 "Only when the annotation toolbar and the quick action toolbar are off" = "Uniquement si la barre d'annotation et la barre d'actions rapides sont désactivées"
 "Show drawing tools while selecting a region" = "Afficher les outils de dessin pendant la sélection d'une région"
 "Show copy / save / upload / annotate buttons under the selection" = "Afficher les boutons copier / enregistrer / envoyer / annoter sous la sélection"
+"Hold Cmd to add regions; they are combined" = "Maintenez Cmd pour ajouter des régions ; elles sont combinées"
 "Hold Ctrl to add regions; they are combined" = "Maintenez Ctrl pour ajouter des régions ; elles sont combinées"
 "Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)" = "Maintenez Alt pendant la sélection d'une région pour aimanter à la plus proche de ces tailles (en pixels)"
 "How dark the area outside the selection gets" = "Degré d'assombrissement hors de la sélection"

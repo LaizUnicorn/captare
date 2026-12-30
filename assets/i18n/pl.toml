@@ -2065,6 +2065,7 @@
 "Only when the annotation toolbar and the quick action toolbar are off" = "Tylko gdy pasek narzędzi adnotacji i pasek szybkich akcji są wyłączone"
 "Show drawing tools while selecting a region" = "Pokaż narzędzia rysowania podczas zaznaczania obszaru"
 "Show copy / save / upload / annotate buttons under the selection" = "Pokaż przyciski kopiowania / zapisu / przesyłania / adnotacji pod zaznaczeniem"
+"Hold Cmd to add regions; they are combined" = "Przytrzymaj Cmd, aby dodać obszary; zostaną połączone"
 "Hold Ctrl to add regions; they are combined" = "Przytrzymaj Ctrl, aby dodać obszary; zostaną połączone"
 "Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)" = "Przytrzymaj Alt podczas zaznaczania obszaru, aby przyciągnąć do najbliższego z tych rozmiarów (w pikselach)"
 "How dark the area outside the selection gets" = "Jak ciemny staje się obszar poza zaznaczeniem"

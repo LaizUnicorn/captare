@@ -129,12 +129,14 @@ impl MainWindow {
                         t,
                     ))
                 })
-                .child(row(
-                    tr("Progress on the Taskbar"),
-                    Some(tr("Show how far uploads are on Captare's taskbar button")),
-                    self.toggle("bar-progress", general.taskbar_progress, |c| c.general.taskbar_progress = !c.general.taskbar_progress, t),
-                    t,
-                ))
+                .when(!cfg!(target_os = "macos"), |d| {
+                    d.child(row(
+                        tr("Progress on the Taskbar"),
+                        Some(tr("Show how far uploads are on Captare's taskbar button")),
+                        self.toggle("bar-progress", general.taskbar_progress, |c| c.general.taskbar_progress = !c.general.taskbar_progress, t),
+                        t,
+                    ))
+                })
                 .child(row(tr("Icons"), Some(tr("Use Captare's own icons, your desktop's icon theme, or any installed theme")), self.icon_theme_picker(t, cx), t))
                 .child(row(
                     tr("Tray Icon"),

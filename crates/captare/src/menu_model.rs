@@ -257,9 +257,12 @@ pub fn capture(cx: &App) -> Vec<Entry> {
         run(tr("Auto Capture…"), A::AutoCapture, cx),
         run(tr("Text Capture (OCR)…"), A::Ocr, cx),
         Entry::Separator,
-        Item::new(tr("Show Cursor"), "cursor").set(Setting::ShowCursor).checked(c.capture.show_cursor).into(),
         Item::new(trf!("Screenshot Delay: {delay} s", delay), "timer").sub(delays).into(),
     ]);
+    // A screenshot on a Mac never has the pointer in it.
+    if !cfg!(target_os = "macos") {
+        items.insert(items.len() - 1, Item::new(tr("Show Cursor"), "cursor").set(Setting::ShowCursor).checked(c.capture.show_cursor).into());
+    }
     items
 }
 
@@ -306,7 +309,7 @@ pub struct ToolGroup {
 
 pub fn tool_groups() -> [ToolGroup; 5] {
     use HotkeyAction as A;
-    [
+    let groups = [
         ToolGroup {
             name: tr("Screen & Color"),
             icon: "color",
@@ -382,7 +385,11 @@ pub fn tool_groups() -> [ToolGroup; 5] {
                 (tr("Remote Storage Browser…"), A::RemoteStorageBrowser),
             ],
         },
-    ]
+    ];
+    groups.map(|mut g| {
+        g.tools.retain(|(_, a)| a.offered());
+        g
+    })
 }
 
 /// A group's tools as menu entries.
@@ -815,7 +822,7 @@ mod tests {
     #[test]
     fn every_tool_is_offered() {
         let offered: Vec<HotkeyAction> = tool_groups().into_iter().flat_map(|g| g.tools.into_iter().map(|(_, a)| a)).collect();
-        for a in HotkeyAction::all().iter().filter(|a| crate::ui::main_window::is_tool(a)) {
+        for a in HotkeyAction::all().iter().filter(|a| crate::ui::main_window::is_tool(a) && a.offered()) {
             assert!(offered.contains(a), "{} is missing from Tools", a.id());
         }
     }

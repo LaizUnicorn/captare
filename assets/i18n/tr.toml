@@ -2065,6 +2065,7 @@
 "Only when the annotation toolbar and the quick action toolbar are off" = "Yalnızca açıklama araç çubuğu ve hızlı eylem çubuğu kapalıyken"
 "Show drawing tools while selecting a region" = "Bölge seçerken çizim araçlarını göster"
 "Show copy / save / upload / annotate buttons under the selection" = "Seçimin altında kopyala / kaydet / yükle / açıklama ekle düğmelerini göster"
+"Hold Cmd to add regions; they are combined" = "Bölge eklemek için Cmd tuşunu basılı tutun; bölgeler birleştirilir"
 "Hold Ctrl to add regions; they are combined" = "Bölge eklemek için Ctrl tuşunu basılı tutun; bölgeler birleştirilir"
 "Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)" = "Bölge seçerken bu boyutlardan en yakınına yaslamak için Alt tuşunu basılı tutun (piksel cinsinden)"
 "How dark the area outside the selection gets" = "Seçimin dışındaki alanın ne kadar karartılacağı"

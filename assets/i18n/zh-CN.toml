@@ -2080,6 +2080,7 @@
 "Only when the annotation toolbar and the quick action toolbar are off" = "仅在标注工具栏和快捷操作工具栏都关闭时"
 "Show drawing tools while selecting a region" = "选择区域时显示绘图工具"
 "Show copy / save / upload / annotate buttons under the selection" = "在选区下方显示复制 / 保存 / 上传 / 标注按钮"
+"Hold Cmd to add regions; they are combined" = "按住 Cmd 添加区域；它们会被合并"
 "Hold Ctrl to add regions; they are combined" = "按住 Ctrl 添加区域；它们会被合并"
 "Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)" = "选择区域时按住 Alt 可吸附到这些尺寸中最接近的一个（单位：像素）"
 "How dark the area outside the selection gets" = "选区外部变暗的程度"

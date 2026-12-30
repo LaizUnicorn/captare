@@ -2079,6 +2079,7 @@
 "Only when the annotation toolbar and the quick action toolbar are off" = "Лише якщо панель анотацій і панель швидких дій вимкнено"
 "Show drawing tools while selecting a region" = "Показувати інструменти малювання під час вибору ділянки"
 "Show copy / save / upload / annotate buttons under the selection" = "Показувати кнопки копіювання / збереження / вивантаження / анотування під виділенням"
+"Hold Cmd to add regions; they are combined" = "Утримуйте Cmd, щоб додати ділянки; їх буде об'єднано"
 "Hold Ctrl to add regions; they are combined" = "Утримуйте Ctrl, щоб додати ділянки; їх буде об'єднано"
 "Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)" = "Утримуйте Alt під час вибору ділянки, щоб прив'язатися до найближчого з цих розмірів (у пікселях)"
 "How dark the area outside the selection gets" = "Наскільки темнішає область поза виділенням"

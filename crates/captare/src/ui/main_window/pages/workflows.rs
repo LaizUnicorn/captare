@@ -159,7 +159,7 @@ pub(crate) fn action_menu(current: Option<&HotkeyAction>, workflows: Vec<String>
         .map(|g| {
             let items = all
                 .iter()
-                .filter(|a| Group::of(a) == g)
+                .filter(|a| Group::of(a) == g && (a.offered() || current == Some(a)))
                 .map(|a| {
                     let (a2, pick) = (a.clone(), pick.clone());
                     let item = MenuItem::action(crate::i18n::action_label(a), move |_, cx| pick(a2.clone(), cx)).icon(action_icon(a));

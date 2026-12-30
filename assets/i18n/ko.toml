@@ -2065,6 +2065,7 @@
 "Only when the annotation toolbar and the quick action toolbar are off" = "주석 도구 모음과 빠른 작업 도구 모음이 꺼져 있을 때만"
 "Show drawing tools while selecting a region" = "영역 선택 중 그리기 도구 표시"
 "Show copy / save / upload / annotate buttons under the selection" = "선택 영역 아래에 복사 / 저장 / 업로드 / 주석 버튼 표시"
+"Hold Cmd to add regions; they are combined" = "Cmd을 누른 채 영역을 추가하면 합쳐집니다"
 "Hold Ctrl to add regions; they are combined" = "Ctrl을 누른 채 영역을 추가하면 합쳐집니다"
 "Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)" = "영역을 선택할 때 Alt를 누르고 있으면 가장 가까운 크기(픽셀)에 맞춥니다"
 "How dark the area outside the selection gets" = "선택 영역 바깥이 어두워지는 정도"

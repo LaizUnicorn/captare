@@ -155,7 +155,12 @@ impl TaskPage {
             TaskPage::Notifications => vec![tr("Style"), tr("Position"), tr("Screen"), tr("Shown For"), tr("Fade Out"), tr("Width"), tr("Left Click"), tr("Right Click"), tr("Middle Click"), tr("Buttons"), tr("Sounds"), tr("Finished"), tr("Action"), tr("Error")],
             TaskPage::Image => vec![tr("Format"), tr("PNG Compression"), tr("JPEG Quality"), tr("Use Another Format for Large Images"), tr("Thumbnails")],
             TaskPage::Effects => vec![tr("Add Image Effects"), tr("Beautify Image"), tr("Effect Presets")],
-            TaskPage::Capture => vec![tr("Capture Delay"), tr("Show Mouse Cursor"), tr("Window Decorations"), tr("Window Shadow"), tr("Shutter Sound"), tr("Capture Animation"), tr("Resolution"), tr("Enlarge With"), tr("Custom Region"), tr("Window by Title"), tr("Transparent Windows"), tr("Auto Capture"), tr("What to Capture"), tr("Time Between Captures"), tr("Stop After"), tr("Wait for Uploads")],
+            // The first four have no effect on macOS.
+            TaskPage::Capture => [tr("Show Mouse Cursor"), tr("Window Decorations"), tr("Window Shadow"), tr("Capture Animation")]
+                .into_iter()
+                .filter(|_| !cfg!(target_os = "macos"))
+                .chain([tr("Capture Delay"), tr("Shutter Sound"), tr("Resolution"), tr("Enlarge With"), tr("Custom Region"), tr("Window by Title"), tr("Transparent Windows"), tr("Auto Capture"), tr("What to Capture"), tr("Time Between Captures"), tr("Stop After"), tr("Wait for Uploads")])
+                .collect(),
             TaskPage::Region => vec![
                 tr("Snap Selection to Windows"),
                 tr("Snap Inside Windows"),
