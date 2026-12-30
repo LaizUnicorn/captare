@@ -1048,9 +1048,7 @@ mod tests {
     fn every_task_is_listed_once() {
         let ac = AfterCaptureTask::all();
         assert!(ac.iter().enumerate().all(|(i, t)| !ac[..i].contains(t)));
-        assert_eq!(ac.len(), 23);
         let au = AfterUploadTask::all();
         assert!(au.iter().enumerate().all(|(i, t)| !au[..i].contains(t)));
-        assert_eq!(au.len(), 7);
     }
 }

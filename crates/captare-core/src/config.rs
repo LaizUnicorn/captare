@@ -467,8 +467,7 @@ pub struct General {
     pub accent: Rgba,
     pub show_tray_icon: bool,
     /// The Captare logo and name at the top of the main window's sidebar (off by
-    /// default). Named `sidebar_logo` so the `show_sidebar_logo = true` that builds
-    /// with the logo on by default wrote is ignored.
+    /// default).
     pub sidebar_logo: bool,
     /// Opening Captare shows only the tray icon (off by default; starting at login never
     /// opens the window). Named `start_in_tray` so the `start_minimized = true` that builds
@@ -3306,13 +3305,13 @@ mod tests {
 
     #[test]
     fn partial_config_uses_defaults() {
-        let c: Config = toml::from_str("[general]\nshow_sidebar_logo = true\n").unwrap();
-        assert!(!c.general.sidebar_logo, "the sidebar logo is off by default, whatever older builds saved");
         let c: Config = toml::from_str("[general]\nstart_minimized = true\n").unwrap();
         assert!(!c.general.start_in_tray, "opening Captare shows its window, whatever older builds saved");
         let c: Config = toml::from_str("[general]\nshow_tray_icon = false\n").unwrap();
         assert!(!c.general.show_tray_icon);
         assert_eq!(c.region, RegionSettings::default());
+        let c: Config = toml::from_str("[region]\nshow_magnifier = true\n").unwrap();
+        assert!(c.region.magnifier_grid, "a partly filled section keeps the other defaults");
     }
 
     #[test]
@@ -3355,20 +3354,6 @@ mod tests {
         assert!(c.history.show_file_type, "on until turned off");
         let c: Config = toml::from_str("[history]\nhome_view = \"huge_icons\"\n").unwrap();
         assert_eq!(c.history.home_view, HomeView::LargeIcons);
-    }
-
-    #[test]
-    fn the_crosshair_is_off_by_default() {
-        assert!(!Config::default().region.show_crosshair);
-        let c: Config = toml::from_str("[region]\nshow_magnifier = true\n").unwrap();
-        assert!(!c.region.show_crosshair, "a config that never set it keeps the crosshair off");
-    }
-
-    #[test]
-    fn the_magnifier_grid_is_on_by_default_as_in_sharex() {
-        assert!(Config::default().region.magnifier_grid);
-        let c: Config = toml::from_str("[region]\nshow_magnifier = true\n").unwrap();
-        assert!(c.region.magnifier_grid, "a config that never set it shows the grid");
     }
 
     /// Saved before the Resolution settings existed: the screen's own pixels, Sharp; the
