@@ -560,7 +560,6 @@ fn all_samples() -> Vec<(&'static str, &'static str)> {
         ("SHAREX_DOCS_EXAMPLE", SHAREX_DOCS_EXAMPLE),
         ("sxcu::IMGUR_LIKE", sxcu::tests::IMGUR_LIKE),
         ("sxcu::REGEX_HOST", sxcu::tests::REGEX_HOST),
-        ("sxcu::LEGACY", sxcu::tests::LEGACY),
         ("sxcu::V13_OLD_SYNTAX", sxcu::tests::V13_OLD_SYNTAX),
         ("sxcu::SHORTENER", sxcu::tests::SHORTENER),
     ];

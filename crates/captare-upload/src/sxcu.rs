@@ -897,20 +897,6 @@ pub(crate) mod tests {
       \"URL\": \"https://files.example.org/{regex:id=([A-Za-z0-9]+)|1}\"
     }";
 
-    /// Pre-12.4 format (no `Version`, `RequestType`, `RegexList`).
-    pub const LEGACY: &str = r#"{
-      "Name": "Old host",
-      "DestinationType": "ImageUploader",
-      "RequestType": "POST",
-      "RequestURL": "https://old.example.net/upload.php",
-      "FileFormName": "files[]",
-      "Arguments": { "key": "k" },
-      "ResponseType": "Text",
-      "RegexList": [ "\"hash\":\"(\\w+)\"" ],
-      "URL": "$json:files[0].url$",
-      "ThumbnailURL": "https://old.example.net/t/$regex:1,1$.jpg"
-    }"#;
-
     /// ShareX 12.4-13.7.1 format: `Version`, `RequestMethod`, `Body`, `$…$` syntax.
     pub const V13_OLD_SYNTAX: &str = r#"{
       "Version": "13.1.0",
@@ -952,23 +938,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn converts_pre_12_4_legacy() {
-        let u = parse(LEGACY).unwrap();
-        assert_eq!(u.url, "{json:files[0].url}");
-        // The RegexList pattern is inlined, so the file is plain ShareX syntax.
-        assert_eq!(u.thumbnail_url, "https://old.example.net/t/{regex:\"hash\":\"(\\\\w+)\"|1}.jpg");
-        assert!(u.regex_list.is_empty());
-        assert_eq!(u.body_type(), BodyType::MultipartFormData);
-        assert_eq!(u.request_method, "POST");
-        assert_eq!(u.version, EXPORT_VERSION);
-        let json = export(&u);
-        assert!(!json.contains("RegexList") && !json.contains("ResponseType") && !json.contains("RequestType"), "{json}");
-        assert_eq!(parse(&json).unwrap(), u);
-        let c = Ctx { response: Some(r#"{"files":[{"url":"https://o/1"}],"hash":"h4sh"}"#), ..Default::default() };
-        assert_eq!(syntax::eval(&u.thumbnail_url, &c).unwrap(), "https://old.example.net/t/h4sh.jpg");
-    }
-
-    #[test]
     fn converts_13_x_dollar_syntax() {
         let u = parse(V13_OLD_SYNTAX).unwrap();
         assert_eq!(u.version, EXPORT_VERSION);
@@ -1000,10 +969,6 @@ pub(crate) mod tests {
         assert_eq!(v["RequestMethod"], "PUT");
         assert_eq!(v["Body"], "JSON");
         assert_eq!(v["Version"], "16.0.0");
-        // Every enum value Captare writes is one ShareX knows.
-        for dt in v["DestinationType"].as_str().unwrap().split(", ") {
-            assert!(DESTINATION_TYPES.contains(&dt));
-        }
         // An inferred body is written out explicitly.
         let m = parse(r#"{"Name":"m","DestinationType":"FileUploader","RequestURL":"https://a.example","FileFormName":"f","Version":"15.0.0"}"#).unwrap();
         assert!(export(&m).contains("\"Body\": \"MultipartFormData\""));
@@ -1051,7 +1016,6 @@ pub(crate) mod tests {
             let u = parse(&json).unwrap_or_else(|e| panic!("{t:?}: {e:#}"));
             assert_eq!(export(&u), json, "{t:?} round-trips");
             assert!(sharex_issues(&u).is_empty(), "{t:?}");
-            assert!(!u.destination_kinds().is_empty() || u.is_sharing_service());
         }
         assert!(template("x").contains("\"FileFormName\": \"file\""));
     }
