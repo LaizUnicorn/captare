@@ -158,18 +158,10 @@ pub struct HotkeyManager {
 }
 
 impl HotkeyManager {
-    pub fn start(
-        backend: HotkeyBackend,
-        bindings: Vec<Binding>,
-        on_trigger: impl Fn(String) + Send + Sync + 'static,
-    ) -> Result<HotkeyManager> {
-        Self::start_with_changes(backend, bindings, on_trigger, |_| {})
-    }
-
-    /// [`start`](Self::start), plus `on_change` for keys changed in the desktop's own
-    /// shortcut settings (KDE Plasma), so Captare's settings can follow. Called from a
-    /// background thread, possibly before this returns (keys changed while Captare was
-    /// not running).
+    /// Register `bindings` and call `on_trigger` for each press. `on_change` reports keys
+    /// changed in the desktop's own shortcut settings (KDE Plasma), so Captare's settings
+    /// can follow. It is called from a background thread, possibly before this returns
+    /// (keys changed while Captare was not running).
     pub fn start_with_changes(
         backend: HotkeyBackend,
         bindings: Vec<Binding>,
@@ -248,10 +240,6 @@ impl HotkeyManager {
         if self.enabled.swap(enabled, Ordering::Relaxed) != enabled {
             log::info!("hotkeys switched {}", if enabled { "on" } else { "off" });
         }
-    }
-
-    pub fn is_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
     }
 
     pub fn backend_name(&self) -> &'static str {

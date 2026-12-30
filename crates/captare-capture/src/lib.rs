@@ -677,12 +677,6 @@ impl Capturer {
         }
         found.map(|(rect, image)| CursorLayer { monitor, rect, image })
     }
-
-    /// Convenience: capture a logical region (multi-monitor aware).
-    pub fn capture_region(&self, region: Rect, show_cursor: bool) -> Result<RgbaImage> {
-        let shots = self.capture_monitors(show_cursor)?;
-        Ok(stitch(&shots, region))
-    }
 }
 
 #[cfg(test)]

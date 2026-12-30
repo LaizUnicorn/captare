@@ -357,11 +357,7 @@ pub fn prepare(opts: &RecordingOptions) -> Result<Prepared> {
 }
 
 impl Recorder {
-    pub fn start(opts: RecordingOptions) -> Result<Recorder> {
-        Recorder::start_prepared(opts, Prepared::none())
-    }
-
-    /// [`Recorder::start`] with what [`prepare`] got from the desktop.
+    /// Start recording, with what [`prepare`] got from the desktop.
     pub fn start_prepared(mut opts: RecordingOptions, prepared: Prepared) -> Result<Recorder> {
         if opts.audio_only {
             // The pictures are black, small and thrown away: only their number counts, which
@@ -605,10 +601,6 @@ impl Recorder {
         self.paused_at = None;
         log::info!("recording resumed after a pause of {:.1} s (part {})", at.elapsed().as_secs_f64(), self.segments.len());
         Ok(())
-    }
-
-    pub fn options(&self) -> &RecordingOptions {
-        &self.opts
     }
 
     /// `false` once the pipeline has exited (error, source closed, or max duration
