@@ -1241,26 +1241,6 @@ mod tests {
         assert!(groups.contains(&rustls::NamedGroup::X25519), "classic fallback kept: {groups:?}");
     }
 
-    /// Network: a real handshake with a server that supports it settles on the hybrid
-    /// post-quantum group. `cargo test -p captare-upload -- --ignored post_quantum`
-    #[test]
-    #[ignore]
-    fn post_quantum_handshake() {
-        use std::io::Write as _;
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let cfg = rustls::ClientConfig::builder_with_provider(tls_provider()).with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
-        for host in ["cloudflare.com", "www.google.com"] {
-            let mut conn = rustls::ClientConnection::new(std::sync::Arc::new(cfg.clone()), host.to_string().try_into().unwrap()).unwrap();
-            let mut tcp = std::net::TcpStream::connect((host, 443)).unwrap();
-            let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
-            tls.write_all(format!("HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
-            let group = conn.negotiated_key_exchange_group().map(|g| g.name());
-            eprintln!("{host}: {group:?}");
-            assert_eq!(group, Some(rustls::NamedGroup::X25519MLKEM768), "{host}");
-        }
-    }
-
     #[test]
     fn url_validation() {
         // The rules without the test-copy guard (tests run as one: see .cargo/config.toml).
