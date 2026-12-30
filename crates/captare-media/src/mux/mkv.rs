@@ -120,9 +120,8 @@ pub struct MkvTrackOptions {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MkvOptions {
     /// WebM: DocType `webm`, only VP8 / VP9 / AV1 / Vorbis / Opus, no CRC-32, no SegmentUID.
+    /// Matroska has CRC-32 elements in its level 1 elements.
     pub webm: bool,
-    /// CRC-32 elements in the level 1 elements (`-write_crc32`, on for Matroska; WebM never).
-    pub write_crc: bool,
     /// MuxingApp and WritingApp.
     pub app: String,
     /// Segment title.
@@ -139,7 +138,6 @@ impl Default for MkvOptions {
     fn default() -> MkvOptions {
         MkvOptions {
             webm: false,
-            write_crc: true,
             app: "Captare".into(),
             title: None,
             metadata: vec![("encoder".into(), "Captare".into())],
@@ -260,15 +258,12 @@ impl<W: Write + Seek> MkvWriter<W> {
     }
 
     /// Writes the header (FFmpeg's `mkv_init` + `mkv_write_header`).
-    pub fn with_options(out: W, tracks: &[Track], mut opts: MkvOptions) -> Result<MkvWriter<W>> {
+    pub fn with_options(out: W, tracks: &[Track], opts: MkvOptions) -> Result<MkvWriter<W>> {
         if tracks.is_empty() {
             bail!("Matroska: no tracks");
         }
         if !opts.tracks.is_empty() && opts.tracks.len() != tracks.len() {
             bail!("Matroska: {} track options for {} tracks", opts.tracks.len(), tracks.len());
-        }
-        if opts.webm {
-            opts.write_crc = false;
         }
         let mut rng = Rng::new();
         let segment_uid: [u8; 16] = {
@@ -350,7 +345,7 @@ impl<W: Write + Seek> MkvWriter<W> {
     }
 
     fn crc_placeholder(&self, b: &mut EbmlBuf) {
-        if self.opts.write_crc {
+        if !self.opts.webm {
             b.put_void(6);
         }
     }
@@ -360,7 +355,7 @@ impl<W: Write + Seek> MkvWriter<W> {
     fn master_crc32(&self, out: &mut EbmlBuf, id: u32, buf: &[u8], length_size: usize) {
         out.put_id(id);
         out.put_length(buf.len() as u64, length_size);
-        if self.opts.write_crc {
+        if !self.opts.webm {
             let body = &buf[6..];
             let crc = crc32fast::hash(body);
             out.put_binary(EBML_ID_CRC32, &crc.to_le_bytes());

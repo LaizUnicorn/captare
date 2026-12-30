@@ -125,8 +125,6 @@ impl MpaHeader {
 /// Options of [`Mp3Writer::with_options`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mp3Options {
-    /// Write the ID3v2.4 header (FFmpeg's default; `-id3v2_version 0` turns it off).
-    pub id3v2: bool,
     /// The ID3v2 `TSSE` (encoding software) text; `None` writes the tag without frames (what
     /// ffmpeg does with `-fflags +bitexact`). ffmpeg wrote "Lavf...".
     pub software: Option<String>,
@@ -137,13 +135,11 @@ pub struct Mp3Options {
     /// The stream's nominal bitrate in bit/s (0 for VBR, what `-q:a` gives); picks the Xing
     /// frame's size as FFmpeg does.
     pub bit_rate: u32,
-    /// Write the Xing/Info + LAME tag frame (FFmpeg's `-write_xing`, on by default).
-    pub write_xing: bool,
 }
 
 impl Default for Mp3Options {
     fn default() -> Mp3Options {
-        Mp3Options { id3v2: true, software: Some("Captare".into()), encoder_tag: "LAME".into(), bit_rate: 0, write_xing: true }
+        Mp3Options { software: Some("Captare".into()), encoder_tag: "LAME".into(), bit_rate: 0 }
     }
 }
 
@@ -152,7 +148,7 @@ impl Default for Mp3Options {
 pub struct Mp3Writer<W: Write + Seek> {
     w: W,
     encoder_delay: u32,
-    // The Xing/LAME frame, when written.
+    // The Xing/LAME frame; empty for a sample rate or channel count it has no form for.
     xing_frame: Vec<u8>,
     xing_frame_offset: u64,
     xing_offset: usize,
@@ -183,9 +179,7 @@ impl<W: Write + Seek> Mp3Writer<W> {
         if opts.encoder_tag.len() > 9 {
             bail!("MP3: the LAME tag encoder string {:?} is longer than 9 bytes", opts.encoder_tag);
         }
-        if opts.id3v2 {
-            w.write_all(&id3v2_tag(opts.software.as_deref()))?;
-        }
+        w.write_all(&id3v2_tag(opts.software.as_deref()))?;
         let mut me = Mp3Writer {
             xing_frame_offset: 0,
             w,
@@ -206,9 +200,7 @@ impl<W: Write + Seek> Mp3Writer<W> {
             has_variable_bitrate: false,
             samples_per_frame: if sample_rate > 24000 { 1152 } else { 576 },
         };
-        if opts.write_xing {
-            me.write_xing(sample_rate, channels, &opts)?;
-        }
+        me.write_xing(sample_rate, channels, &opts)?;
         Ok(me)
     }
 
@@ -552,7 +544,7 @@ mod tests {
         let first = MpaHeader::parse(u32::from_be_bytes(r.frames[0][..4].try_into().unwrap())).unwrap();
         let spf = first.samples() as u64;
         let samples = r.frames.len() as u64 * spf - r.delay as u64 - r.padding as u64;
-        let opts = Mp3Options { software: r.software.clone(), encoder_tag: r.encoder_tag.clone(), bit_rate, ..Default::default() };
+        let opts = Mp3Options { software: r.software.clone(), encoder_tag: r.encoder_tag.clone(), bit_rate };
         let mut w = Mp3Writer::with_options(Cursor::new(Vec::new()), first.sample_rate, first.channels, r.delay, opts).unwrap();
         for f in &r.frames {
             w.write_frame(f).unwrap();

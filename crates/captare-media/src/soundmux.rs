@@ -2127,9 +2127,6 @@ fn run(video: &Path, tracks: &[RawTrack], output: &Path, kind: OutKind, sound: S
                 }
                 None => MkvOptions { webm, tracks: vec![MkvTrackOptions::default(); nv], ..MkvOptions::default() },
             };
-            if webm {
-                opts.write_crc = false;
-            }
             let app = if o.bitexact { "Lavf".to_string() } else { MkvOptions::default().app };
             if o.bitexact {
                 opts.bitexact = true;

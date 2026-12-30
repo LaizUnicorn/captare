@@ -1245,9 +1245,6 @@ fn run_copy(
                 }
                 None => MkvOptions { webm, tracks: vec![MkvTrackOptions::default(); mapped.len()], ..MkvOptions::default() },
             };
-            if webm {
-                opts.write_crc = false;
-            }
             if o.bitexact {
                 opts.bitexact = true;
                 opts.app = "Lavf".into();

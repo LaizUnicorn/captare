@@ -297,7 +297,6 @@ impl<R: Read + Seek> Mp4Reader<R> {
             field_order: s.fiel,
             compressor_name: s.compressor.clone(),
             bit_rate: t.bit_rate,
-            cpb: None,
             language: t.language.clone(),
             handler_name: t.handler_name.clone(),
             vpcc: s.vpcc,
