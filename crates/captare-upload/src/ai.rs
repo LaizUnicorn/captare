@@ -84,12 +84,12 @@ pub struct Credentials {
 }
 
 impl Credentials {
-    /// The saved ones of the provider in use.
+    /// The saved key of the provider in use.
     pub fn saved(settings: &AiSettings, secrets: &Secrets) -> Credentials {
         Credentials { api_key: settings.api_key(secrets, &settings.provider).unwrap_or_default().to_string() }
     }
 
-    /// Whether they are all there is to sign in to the provider.
+    /// Whether there is a key to sign in with.
     pub fn complete(&self) -> bool {
         !self.api_key.trim().is_empty()
     }
@@ -172,7 +172,7 @@ impl<'a> Client<'a> {
         if !keys.complete() && !key_is_optional(settings) {
             bail!("no API key configured for image analysis");
         }
-        captare_core::logs::hide_values([keys.api_key.trim()].into_iter().filter(|k| !k.is_empty()));
+        captare_core::logs::hide_values([keys.api_key.as_str()]);
         let base = if settings.base_url.trim().is_empty() { AiSettings::default_base_url(&settings.provider) } else { settings.base_url.trim() };
         if base.is_empty() {
             bail!("no address configured for {name}");
@@ -376,7 +376,7 @@ fn thinks(settings: &AiSettings, model: &str) -> bool {
     match settings.provider.as_str() {
         providers::OPENAI | AiSettings::ANTHROPIC | providers::GOOGLE | providers::META | providers::XAI | providers::DEEPSEEK => true,
         // Some of their models refuse a limit that is higher than their own.
-        providers::MICROSOFT => ["claude-", "gpt-5", "gpt-6", "grok", "kimi", "muse", "nova-2"].iter().any(|t| m.contains(t)),
+        providers::MICROSOFT => ["claude-", "gpt-5", "gpt-6", "grok", "kimi", "muse"].iter().any(|t| m.contains(t)),
         _ => false,
     }
 }
