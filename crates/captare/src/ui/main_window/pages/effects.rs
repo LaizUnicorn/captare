@@ -122,7 +122,6 @@ impl MainWindow {
                                 // The list may have shrunk since it was drawn (Reload Config).
                                 if i > 0 && i < AppState::config(cx).effect_presets.len() {
                                     AppState::update_config(cx, |c| c.effect_presets.swap(i, i - 1));
-                                    cx.refresh_windows();
                                 }
                             }),
                         )
@@ -130,7 +129,6 @@ impl MainWindow {
                             small(format!("fx-down-{i}"), "chevron-down", tr("Move Down")).when(i + 1 == n, |d| d.opacity(0.35)).on_click(move |_, _, cx| {
                                 if i + 1 < AppState::config(cx).effect_presets.len() {
                                     AppState::update_config(cx, |c| c.effect_presets.swap(i, i + 1));
-                                    cx.refresh_windows();
                                 }
                             }),
                         )
@@ -146,7 +144,6 @@ impl MainWindow {
                                     c.effect_presets.insert(at, captare_core::effects::EffectPreset { name, effects: p.effects });
                                 }
                             });
-                            cx.refresh_windows();
                         }))
                         .child(small(format!("fx-exp-{i}"), "save", tr("Export…")).on_click(move |_, _, cx| export(n_exp.clone(), cx)))
                         .child(small(format!("fx-del-{i}"), "trash", tr("Delete…")).on_click(move |_, _, cx| delete(n_del.clone(), cx)))
@@ -177,7 +174,6 @@ impl MainWindow {
                             name = unique_preset_name(c, tr("New Preset"));
                             c.effect_presets.push(captare_core::effects::EffectPreset { name: name.clone(), effects: vec![] });
                         });
-                        cx.refresh_windows();
                         crate::ui::effects::open_preset(name, cx);
                     }))
                     .child(icon_text_button("import-preset", "open", tr("Import…"), ButtonKind::Normal, t).on_click(|_, _, cx| import(cx))),
@@ -209,7 +205,6 @@ fn delete(name: String, cx: &mut App) {
             cx.update(|cx| {
                 AppState::update_config(cx, |c| delete_preset(c, &name));
                 crate::ui::effects::preset_deleted(&name, cx);
-                cx.refresh_windows();
             });
         }
     })

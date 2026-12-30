@@ -535,7 +535,6 @@ pub fn capture_with(kind: CaptureKind, workflow: Option<String>, ov: CaptureOver
                     let own = c.workflows.iter().position(|w| Some(&w.name) == workflow.as_ref()).is_some_and(|i| c.workflow_has_own(i, captare_core::task::TaskGroup::Capture));
                     if c.capture.delay_once && !own {
                         AppState::update_config(cx, |c| c.task.capture_delay = 0.0);
-                        cx.refresh_windows();
                     }
                 });
             }

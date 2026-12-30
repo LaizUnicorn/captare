@@ -230,7 +230,6 @@ impl TaskWindow {
 pub(super) fn watch_edit(cx: &mut App, f: impl FnOnce(&mut Config)) {
     AppState::update_config(cx, f);
     crate::app::restart_watchers(cx);
-    cx.refresh_windows();
 }
 
 /// File types typed as a list: `png, .jpg *.gif`.

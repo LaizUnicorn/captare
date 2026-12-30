@@ -256,7 +256,6 @@ impl Target {
             // Another encoder or codec: find out which hardware encoder works with it.
             crate::ui::recording::warm_up(cx);
         }
-        cx.refresh_windows();
     }
 }
 
@@ -562,7 +561,6 @@ impl TaskWindow {
                         c.set_workflow_own(i, group, !own);
                     }
                 });
-                cx.refresh_windows();
             }),
             t,
         )))

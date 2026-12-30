@@ -820,10 +820,7 @@ impl MainWindow {
             .child(icon("info", t.accent, 16.0))
             .child(div().flex_1().min_w_0().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("How to Add a Custom Uploader")))
             .child(motion::fold_arrow("chevron-down", 1.0, fold.progress, t.text_muted, 16.0))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                AppState::update_config(cx, |c| c.upload.custom_uploader_guide = Some(!open));
-                cx.notify();
-            }));
+            .on_click(move |_, _, cx| AppState::update_config(cx, |c| c.upload.custom_uploader_guide = Some(!open)));
         let outer = card(None, t).child(header);
         if !fold.visible() {
             return outer;

@@ -53,15 +53,6 @@ impl MainWindow {
         let unsent = crate::unsent::count();
         let update_time_ok = crate::updater::parse_check_time(&general.update_check_time).is_some();
         let update_time = self.bound_text("update-time", general.update_check_time.clone(), "00:00", |c, v| c.general.update_check_time = v.trim().to_string(), window, cx);
-        let ent = cx.entity();
-        let refresh = move |cx: &mut App| ent.update(cx, |_, cx| cx.notify());
-        let r1 = refresh.clone();
-        let r2 = refresh.clone();
-        let r7 = refresh.clone();
-        let r8 = refresh.clone();
-        let r9 = refresh.clone();
-        let r10 = refresh.clone();
-        let r11 = refresh.clone();
         let proxy = self.bound_text(
             "proxy",
             upload.proxy.clone().unwrap_or_default(),
@@ -134,7 +125,6 @@ impl MainWindow {
                             AppState::update_config(cx, |c| c.general.main_window_on_top = !c.general.main_window_on_top);
                             #[cfg(windows)]
                             crate::ui::main_window::apply_on_top(cx);
-                            cx.refresh_windows();
                         }),
                         t,
                     ))
@@ -153,7 +143,6 @@ impl MainWindow {
                         let on = !AppState::config(cx).general.show_tray_icon;
                         AppState::update_config(cx, |c| c.general.show_tray_icon = on);
                         crate::app::set_tray_visible(on, cx);
-                        cx.refresh_windows();
                     }),
                     t,
                 ))
@@ -204,7 +193,6 @@ impl MainWindow {
                             } else {
                                 crate::app::start_hotkeys(cx);
                             }
-                            r1(cx);
                         },
                         t,
                     ),
@@ -229,7 +217,6 @@ impl MainWindow {
                         |v, cx| {
                             AppState::update_config(cx, |c| c.general.hotkey_repeat_ms = v);
                             crate::app::REPEAT_MS.store(v, std::sync::atomic::Ordering::Relaxed);
-                            cx.refresh_windows();
                         },
                         t,
                     ),
@@ -242,10 +229,7 @@ impl MainWindow {
                         "render",
                         &[(RenderMode::Automatic, tr("Automatic")), (RenderMode::Cpu, tr("CPU Only"))],
                         &general.render,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.general.render = v);
-                            cx.refresh_windows();
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.general.render = v),
                         t,
                     ),
                     t,
@@ -285,7 +269,6 @@ impl MainWindow {
                     switch("update-badge", general.update_badge, t).on_click(|_, _, cx| {
                         AppState::update_config(cx, |c| c.general.update_badge = !c.general.update_badge);
                         crate::updater::apply_badge(cx);
-                        cx.refresh_windows();
                     }),
                     t,
                 ))
@@ -329,10 +312,7 @@ impl MainWindow {
                             "integrity-hash",
                             &H::ALL.map(|a| (a, a.label())),
                             &integrity.algorithm,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.integrity.algorithm = v);
-                                cx.refresh_windows();
-                            },
+                            |v, cx| AppState::update_config(cx, |c| c.integrity.algorithm = v),
                             t,
                         ),
                         t,
@@ -344,10 +324,7 @@ impl MainWindow {
                             "integrity-days",
                             &[(7u32, tr("Every Week")), (30, tr("Every Month")), (0, tr("Only When Asked"))],
                             &integrity.recheck_days,
-                            |v, cx| {
-                                AppState::update_config(cx, |c| c.integrity.recheck_days = v);
-                                cx.refresh_windows();
-                            },
+                            |v, cx| AppState::update_config(cx, |c| c.integrity.recheck_days = v),
                             t,
                         ),
                         t,
@@ -430,7 +407,6 @@ impl MainWindow {
                                 let next = (AppState::config(cx).logging.keep_days as i64 + delta * if shift { 10 } else { 1 }).clamp(1, 3650) as u32;
                                 mw.log_days_draft = next.to_string();
                                 AppState::update_config(cx, |c| c.logging.keep_days = next);
-                                cx.notify();
                             })),
                         t,
                     ))
@@ -442,10 +418,7 @@ impl MainWindow {
                         "log-detail",
                         &[(captare_core::logs::Detail::Normal, tr("Normal")), (captare_core::logs::Detail::Detailed, tr("Detailed")), (captare_core::logs::Detail::Everything, tr("Everything"))],
                         &logging.detail,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.logging.detail = v);
-                            cx.refresh_windows();
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.logging.detail = v),
                         t,
                     ),
                     t,
@@ -467,7 +440,6 @@ impl MainWindow {
                             // Recreate the capturer with the new backend. Dropping it waits for
                             // any capture in progress, so never on the UI thread.
                             let cap = AppState::get(cx).capturer.clone();
-                            let r2b = r2.clone();
                             cx.spawn(async move |cx| {
                                 let made = cx
                                     .background_spawn(async move {
@@ -481,11 +453,10 @@ impl MainWindow {
                                     if let Err(e) = made {
                                         crate::pipeline::error(tr("Capture backend unavailable"), &e, cx);
                                     }
-                                    r2b(cx);
+                                    cx.refresh_windows();
                                 });
                             })
                             .detach();
-                            r2(cx);
                         },
                         t,
                     ) },
@@ -520,10 +491,7 @@ impl MainWindow {
                         "import-meta",
                         &ImportMetadata::ALL.map(|m| (m, tr(m.label()))),
                         &general.import_metadata,
-                        move |v, cx| {
-                            AppState::update_config(cx, |c| c.general.import_metadata = v);
-                            r7(cx);
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.general.import_metadata = v),
                         t,
                     ),
                     t,
@@ -535,10 +503,7 @@ impl MainWindow {
                         "max-parallel",
                         &[(1u32, "1"), (2, "2"), (3, "3"), (5, "5"), (10, "10")],
                         &upload.max_parallel,
-                        move |v, cx| {
-                            AppState::update_config(cx, |c| c.upload.max_parallel = v);
-                            r8(cx);
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.upload.max_parallel = v),
                         t,
                     ),
                     t,
@@ -550,10 +515,7 @@ impl MainWindow {
                         "timeout",
                         &[(30u64, tr("30 s")), (60, tr("1 min")), (120, tr("2 min")), (300, tr("5 min")), (900, tr("15 min"))],
                         &upload.timeout_secs,
-                        move |v, cx| {
-                            AppState::update_config(cx, |c| c.upload.timeout_secs = v);
-                            r9(cx);
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.upload.timeout_secs = v),
                         t,
                     ),
                     t,
@@ -565,10 +527,7 @@ impl MainWindow {
                         "retries",
                         &[(0u32, tr("Off")), (1, "1×"), (2, "2×"), (3, "3×")],
                         &upload.retries,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.upload.retries = v);
-                            cx.refresh_windows();
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.upload.retries = v),
                         t,
                     ),
                     t,
@@ -579,7 +538,6 @@ impl MainWindow {
                     switch("send-later", upload.send_later, t).on_click(|_, _, cx| {
                         AppState::update_config(cx, |c| c.upload.send_later = !c.upload.send_later);
                         crate::unsent::plan(cx);
-                        cx.refresh_windows();
                     }),
                     t,
                 ))
@@ -607,10 +565,7 @@ impl MainWindow {
                         "confirm-count",
                         &[(0u32, tr("Never")), (5, "5"), (10, "10"), (20, "20"), (50, "50")],
                         &upload.confirm_file_count,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.upload.confirm_file_count = v);
-                            cx.refresh_windows();
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.upload.confirm_file_count = v),
                         t,
                     ),
                     t,
@@ -622,10 +577,7 @@ impl MainWindow {
                         "confirm-size",
                         &[(0u32, tr("Never")), (10, "10 MB"), (50, "50 MB"), (100, "100 MB"), (500, "500 MB")],
                         &upload.confirm_file_size_mb,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.upload.confirm_file_size_mb = v);
-                            cx.refresh_windows();
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.upload.confirm_file_size_mb = v),
                         t,
                     ),
                     t,
@@ -673,7 +625,6 @@ impl MainWindow {
                             })
                             .detach();
                         }
-                        cx.refresh_windows();
                     }),
                     t,
                 ))
@@ -724,7 +675,6 @@ impl MainWindow {
                             if v == 0 && was != 0 {
                                 crate::found_files::look_at_everything(cx);
                             }
-                            r10(cx);
                         },
                         t,
                     ),
@@ -737,10 +687,7 @@ impl MainWindow {
                         "home-click",
                         &[(HomeClick::Preview, tr("Preview")), (HomeClick::OpenFile, tr("File")), (HomeClick::OpenFolder, tr("Folder")), (HomeClick::OpenLink, tr("Link")), (HomeClick::Edit, tr("Edit"))],
                         &history.home_click,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.history.home_click = v);
-                            cx.refresh_windows();
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.history.home_click = v),
                         t,
                     ),
                     t,
@@ -752,10 +699,7 @@ impl MainWindow {
                         "home-names",
                         &[(HomeNames::Below, tr("Below")), (HomeNames::Above, tr("Above")), (HomeNames::Hidden, tr("Hidden"))],
                         &history.home_names,
-                        |v, cx| {
-                            AppState::update_config(cx, |c| c.history.home_names = v);
-                            cx.refresh_windows();
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.history.home_names = v),
                         t,
                     ),
                     t,
@@ -767,10 +711,7 @@ impl MainWindow {
                         "preview-mode",
                         &[(captare_core::config::PreviewMode::Fullscreen, tr("Full Screen")), (captare_core::config::PreviewMode::InWindow, tr("Inside the Window"))],
                         &history.preview_mode,
-                        move |v, cx| {
-                            AppState::update_config(cx, |c| c.history.preview_mode = v);
-                            r11(cx);
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.history.preview_mode = v),
                         t,
                     ),
                     t,
@@ -782,10 +723,7 @@ impl MainWindow {
                         "preview-background",
                         &[(true, tr("See-Through")), (false, tr("Solid"))],
                         &history.preview_see_through,
-                        move |v, cx| {
-                            AppState::update_config(cx, |c| c.history.preview_see_through = v);
-                            cx.refresh_windows();
-                        },
+                        move |v, cx| AppState::update_config(cx, |c| c.history.preview_see_through = v),
                         t,
                     ),
                     t,
@@ -797,10 +735,7 @@ impl MainWindow {
                         "preview-quality",
                         &[(captare_core::config::PreviewQuality::High, tr("High")), (captare_core::config::PreviewQuality::Fast, tr("Fast"))],
                         &history.preview_quality,
-                        move |v, cx| {
-                            AppState::update_config(cx, |c| c.history.preview_quality = v);
-                            cx.refresh_windows();
-                        },
+                        move |v, cx| AppState::update_config(cx, |c| c.history.preview_quality = v),
                         t,
                     ),
                     t,
@@ -812,10 +747,7 @@ impl MainWindow {
                         "preview-zoom-pixels",
                         &[(captare_core::config::ResolutionFilter::Sharp, tr("Sharp")), (captare_core::config::ResolutionFilter::Smooth, tr("Smooth"))],
                         &history.preview_zoom_pixels,
-                        move |v, cx| {
-                            AppState::update_config(cx, |c| c.history.preview_zoom_pixels = v);
-                            cx.refresh_windows();
-                        },
+                        move |v, cx| AppState::update_config(cx, |c| c.history.preview_zoom_pixels = v),
                         t,
                     ),
                     t,
@@ -984,10 +916,7 @@ impl MainWindow {
         match which {
             ChoiceMenu::ArchiveFormat => self.archive_format_menu(cx),
             ChoiceMenu::BackupPlace => self.backup_place_menu(cx),
-            ChoiceMenu::TrayClick(n) => super::workflows::action_menu(Some(tray_click(&mut AppState::config(cx).general.clone(), n)), workflow_names(cx), move |a, cx| {
-                AppState::update_config(cx, |c| *tray_click(&mut c.general, n) = a);
-                cx.refresh_windows();
-            }),
+            ChoiceMenu::TrayClick(n) => super::workflows::action_menu(Some(tray_click(&mut AppState::config(cx).general.clone(), n)), workflow_names(cx), move |a, cx| AppState::update_config(cx, |c| *tray_click(&mut c.general, n) = a)),
             ChoiceMenu::AddAction(list) => super::workflows::action_menu(None, workflow_names(cx), move |a, cx| list.edit(cx, |l| l.push(a))),
         }
     }
@@ -1048,7 +977,6 @@ impl MainWindow {
                 crate::app::set_file_manager(&id);
                 let v = id.clone();
                 AppState::update_config(cx, move |c| c.general.file_manager = v);
-                cx.refresh_windows();
             })
             .checked(checked)
         };
@@ -1101,7 +1029,6 @@ impl MainWindow {
                         let v = id.clone();
                         crate::icon_theme::set(&v);
                         AppState::update_config(cx, |c| c.general.icon_theme = v);
-                        cx.refresh_windows();
                     }),
             );
         }
@@ -1191,7 +1118,6 @@ impl MainWindow {
                         |v, cx| {
                             AppState::update_config(cx, |c| c.general.recent_items = v);
                             crate::menu_model::refresh(cx);
-                            cx.refresh_windows();
                         },
                         t,
                     ),
@@ -1204,7 +1130,6 @@ impl MainWindow {
                         switch("recent-order", general.recent_oldest_first, t).on_click(|_, _, cx| {
                             AppState::update_config(cx, |c| c.general.recent_oldest_first = !c.general.recent_oldest_first);
                             crate::menu_model::refresh(cx);
-                            cx.refresh_windows();
                         }),
                         t,
                     ))
@@ -1423,7 +1348,6 @@ fn browser_settings(on: bool, t: &Theme) -> Rows {
                     cx.update(|cx| match r {
                         Ok(()) => {
                             AppState::update_config(cx, |c| c.general.browser_extension = !on);
-                            cx.refresh_windows();
                         }
                         Err(e) => crate::pipeline::error(tr("Cannot set up the browser extension"), &e, cx),
                     });
@@ -1565,7 +1489,6 @@ impl ActionList {
                 ActionList::Toolbar => &mut c.actions_toolbar.actions,
             })
         });
-        cx.refresh_windows();
     }
 }
 

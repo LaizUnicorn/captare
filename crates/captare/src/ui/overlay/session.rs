@@ -88,7 +88,6 @@ impl Session {
             if self.cursor_layer.is_some() { "" } else { " (from the next capture: this one was grabbed as set)" }
         );
         crate::state::AppState::update_config(cx, |c| c.capture.show_cursor = on);
-        cx.refresh_windows();
     }
 
     /// Whether the cursor can be shown and hidden in this capture (it has its own layer).

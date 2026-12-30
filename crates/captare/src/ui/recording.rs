@@ -1339,7 +1339,6 @@ impl Bar {
                 self.switch_live(source, now[source as usize], cx);
             }
         }
-        cx.refresh_windows();
     }
 
     fn open_frame_rates(&self, (x, y): (f32, f32), cx: &mut Context<Self>) {
@@ -1370,7 +1369,6 @@ impl Bar {
             (Phase::PreRecord, BarKey::Cursor) => {
                 let wf = self.workflow.clone();
                 AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.show_cursor = !r.show_cursor));
-                cx.notify();
             }
             // Before the recording it is the system sound's button.
             (Phase::PreRecord, BarKey::Sound) if !self.gif => {
@@ -1580,7 +1578,6 @@ impl Render for Bar {
                             d.on_click(move |_, _, cx| {
                                 let wf = wf_cam.clone();
                                 AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.show = !r.webcam.show));
-                                cx.refresh_windows();
                             })
                         }),
                     )
@@ -1641,7 +1638,6 @@ impl Render for Bar {
                 .on_click(move |_, _, cx| {
                     let wf = wf_cur.clone();
                     AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.show_cursor = !r.show_cursor));
-                    cx.refresh_windows();
                 }),
             );
             #[cfg(windows)]
@@ -1660,10 +1656,7 @@ impl Render for Bar {
                                 true,
                                 if mark_on { tr("Turn Mouse Highlighter Off") } else { tr("Turn Mouse Highlighter On") },
                             )
-                            .on_click(|_, _, cx| {
-                                AppState::update_config(cx, |c| c.mouse_highlighter.while_recording = !c.mouse_highlighter.while_recording);
-                                cx.refresh_windows();
-                            }),
+                            .on_click(|_, _, cx| AppState::update_config(cx, |c| c.mouse_highlighter.while_recording = !c.mouse_highlighter.while_recording)),
                         )
                         .child(chev("bar-mark-menu", tr("Mouse Highlighter Options"), OptionKind::Highlighter)),
                 );
@@ -2554,14 +2547,12 @@ impl Render for OptionMenu {
                         list = list.child(row("opt-cam-default".into(), tr("Default Camera").into(), r.webcam.device.id.is_empty()).on_click(move |_, _, cx| {
                             let wf = wf0.clone();
                             AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.device = Device::default()));
-                            cx.refresh_windows();
                         }));
                         for (i, (id, name)) in devs.iter().enumerate() {
                             let (id_c, name_c, wf_c) = (id.clone(), name.clone(), wf.clone());
                             list = list.child(row(format!("opt-cam-{i}"), name.clone(), r.webcam.device.id == *id).on_click(move |_, _, cx| {
                                 let (wf, id, name) = (wf_c.clone(), id_c.clone(), name_c.clone());
                                 AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.device = Device { id, name }));
-                                cx.refresh_windows();
                             }));
                         }
                     }
@@ -2572,7 +2563,6 @@ impl Render for OptionMenu {
                     list = list.child(row(format!("opt-corner-{corner:?}"), label.into(), r.webcam.corner == corner).on_click(move |_, _, cx| {
                         let wf = wf_c.clone();
                         AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.corner = corner));
-                        cx.refresh_windows();
                     }));
                 }
                 list = list.child(sep()).child(header(tr("Shape")));
@@ -2581,7 +2571,6 @@ impl Render for OptionMenu {
                     list = list.child(row(format!("opt-shape-{round}"), label.into(), r.webcam.round == round).on_click(move |_, _, cx| {
                         let wf = wf_c.clone();
                         AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.round = round));
-                        cx.refresh_windows();
                     }));
                 }
             }
@@ -2603,7 +2592,6 @@ impl Render for OptionMenu {
                             AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
                                 if is_mic { r.microphone_device = Device::default(); } else { r.speaker_device = Device::default(); }
                             }));
-                            cx.refresh_windows();
                         }));
                         for (i, (id, name)) in devs.iter().enumerate() {
                             let (id_c, name_c, wf_c) = (id.clone(), name.clone(), wf.clone());
@@ -2613,7 +2601,6 @@ impl Render for OptionMenu {
                                     let d = Device { id, name };
                                     if is_mic { r.microphone_device = d; } else { r.speaker_device = d; }
                                 }));
-                                cx.refresh_windows();
                             }));
                         }
                     }
@@ -2626,7 +2613,6 @@ impl Render for OptionMenu {
                         AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
                             if is_mic { r.microphone_volume = vol; } else { r.system_volume = vol; }
                         }));
-                        cx.refresh_windows();
                     }));
                 }
             }
@@ -2634,15 +2620,9 @@ impl Render for OptionMenu {
                 let m = AppState::config(cx).mouse_highlighter.clone();
                 list = list.child(header(tr("Mouse Highlighter")));
                 for (i, label) in [(0, tr("Left Click")), (1, tr("Right Click")), (2, tr("Middle Click"))] {
-                    list = list.child(row(format!("opt-mark-{i}"), label.into(), m.buttons[i]).on_click(move |_, _, cx| {
-                        AppState::update_config(cx, |c| c.mouse_highlighter.buttons[i] = !c.mouse_highlighter.buttons[i]);
-                        cx.refresh_windows();
-                    }));
+                    list = list.child(row(format!("opt-mark-{i}"), label.into(), m.buttons[i]).on_click(move |_, _, cx| AppState::update_config(cx, |c| c.mouse_highlighter.buttons[i] = !c.mouse_highlighter.buttons[i])));
                 }
-                list = list.child(row("opt-mark-spot".into(), tr("Cursor Spotlight").into(), m.spot).on_click(|_, _, cx| {
-                    AppState::update_config(cx, |c| c.mouse_highlighter.spot = !c.mouse_highlighter.spot);
-                    cx.refresh_windows();
-                }));
+                list = list.child(row("opt-mark-spot".into(), tr("Cursor Spotlight").into(), m.spot).on_click(|_, _, cx| AppState::update_config(cx, |c| c.mouse_highlighter.spot = !c.mouse_highlighter.spot)));
             }
         }
         crate::ui::widgets::window_root(&t)

@@ -1042,10 +1042,7 @@ impl MainWindow {
     }
 
     fn toggle(&self, id: &str, on: bool, f: impl Fn(&mut Config) + 'static, t: &Theme) -> gpui::Stateful<gpui::Div> {
-        switch(ElementId::Name(id.to_string().into()), on, t).on_click(move |_, _, cx| {
-            AppState::update_config(cx, |c| f(c));
-            cx.refresh_windows();
-        })
+        switch(ElementId::Name(id.to_string().into()), on, t).on_click(move |_, _, cx| AppState::update_config(cx, |c| f(c)))
     }
 }
 

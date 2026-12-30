@@ -225,10 +225,7 @@ pub fn choose_custom_region(cx: &mut App) {
             anyhow::Ok(pipeline::run_overlay(crate::ui::overlay::OverlayMode::Select, shots, windows, cx).await)
         };
         match r.await {
-            Ok(Some(sel)) => cx.update(|cx| {
-                AppState::update_config(cx, |c| c.capture.custom_region = Some(sel.region.as_array()));
-                cx.refresh_windows();
-            }),
+            Ok(Some(sel)) => cx.update(|cx| AppState::update_config(cx, |c| c.capture.custom_region = Some(sel.region.as_array()))),
             Ok(None) => {}
             Err(e) => cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx)),
         }

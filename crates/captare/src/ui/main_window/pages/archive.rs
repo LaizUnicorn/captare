@@ -13,9 +13,6 @@ fn format_label(f: ArchiveFormat) -> &'static str {
 impl MainWindow {
     pub(in crate::ui::main_window) fn archive_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
         let a = AppState::config(cx).archive.clone();
-        let ent = cx.entity();
-        let refresh = move |cx: &mut App| ent.update(cx, |_, cx| cx.notify());
-        let (r1, r3, r4) = (refresh.clone(), refresh.clone(), refresh.clone());
         let locked = crate::ui::motion::fold("set-encrypt", a.encrypt, window, cx);
         card(Some(tr("Archive")), t)
             .child(row(
@@ -31,10 +28,7 @@ impl MainWindow {
                     "arch-age",
                     &[(30u32, tr("30 Days")), (60, tr("60 Days")), (90, tr("90 Days")), (180, tr("180 Days")), (365, tr("1 Year"))],
                     &a.older_than_days,
-                    move |v, cx| {
-                        AppState::update_config(cx, |c| c.archive.older_than_days = v);
-                        r1(cx);
-                    },
+                    |v, cx| AppState::update_config(cx, |c| c.archive.older_than_days = v),
                     t,
                 ),
                 t,
@@ -52,10 +46,7 @@ impl MainWindow {
                     "arch-level",
                     &[(ArchiveLevel::Fast, tr("Fast")), (ArchiveLevel::Normal, tr("Normal")), (ArchiveLevel::Best, tr("Best"))],
                     &a.level,
-                    move |v, cx| {
-                        AppState::update_config(cx, |c| c.archive.level = v);
-                        r3(cx);
-                    },
+                    |v, cx| AppState::update_config(cx, |c| c.archive.level = v),
                     t,
                 ),
                 t,
@@ -102,10 +93,7 @@ impl MainWindow {
                     "arch-lock",
                     &[(ArchiveEncryption::PostQuantum, tr("Post-Quantum Key")), (ArchiveEncryption::Classic, tr("Classic Key")), (ArchiveEncryption::Password, tr("Password"))],
                     &a.encryption,
-                    move |v, cx| {
-                        AppState::update_config(cx, |c| c.archive.encryption = v);
-                        r4(cx);
-                    },
+                    |v, cx| AppState::update_config(cx, |c| c.archive.encryption = v),
                     t,
                 ),
                 t,
@@ -152,10 +140,7 @@ impl MainWindow {
         ArchiveFormat::ALL
             .into_iter()
             .map(|f| {
-                let item = MenuItem::action(format_label(f), move |_, cx| {
-                    AppState::update_config(cx, |c| c.archive.format = f);
-                    cx.refresh_windows();
-                })
+                let item = MenuItem::action(format_label(f), move |_, cx| AppState::update_config(cx, |c| c.archive.format = f))
                 .checked(f == now);
                 if f == ArchiveFormat::default() { item.detail(tr("Default")) } else { item }
             })
@@ -192,7 +177,6 @@ impl MainWindow {
                                 c.archive.public_keys.remove(i);
                             }
                         });
-                        cx.refresh_windows();
                     })),
             );
         }
@@ -261,19 +245,13 @@ impl MainWindow {
                             cx.update(|cx| crate::pipeline::error(tr("File dialog failed"), e, cx));
                         }
                         if let Ok(Some(f)) = r.map(|v| v.into_iter().next()) {
-                            cx.update(|cx| {
-                                AppState::update_config(cx, |c| c.archive.key_file = Some(f));
-                                cx.refresh_windows();
-                            });
+                            cx.update(|cx| AppState::update_config(cx, |c| c.archive.key_file = Some(f)));
                         }
                     })
                     .detach();
                 })))
                 .when(key_file.is_some(), |d| {
-                    d.child(icon_button("close", tr("Clear"), t).size(px(24.0)).on_click(|_, _, cx| {
-                        AppState::update_config(cx, |c| c.archive.key_file = None);
-                        cx.refresh_windows();
-                    }))
+                    d.child(icon_button("close", tr("Clear"), t).size(px(24.0)).on_click(|_, _, cx| AppState::update_config(cx, |c| c.archive.key_file = None)))
                 }),
             t,
         ))

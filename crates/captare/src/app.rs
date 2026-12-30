@@ -1019,11 +1019,9 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             if let Some(t) = &cx.global::<TrayGlobal>().0 {
                 t.set_mono((style == captare_core::config::TrayIconStyle::Monochrome).then(crate::tray::mono_color));
             }
-            cx.refresh_windows();
         }
         Command::Set { setting } => {
             AppState::update_config(cx, |c| setting.apply(c));
-            cx.refresh_windows();
         }
         Command::Entry { id, key } => {
             let entry = AppState::get(cx).history.lock().ok().and_then(|h| h.get(id).ok().flatten());
