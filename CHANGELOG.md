@@ -35,9 +35,9 @@ About page and, when there is an update, in the update window.
 - With Ctrl held, a sideways swipe that drifts up or down a little no longer zooms the
   image editor
 - Shift with the mouse wheel moves the image sideways in the image editor (Windows, Linux)
-- Ellipse capture with **Multiple Regions** on: every area you draw is now cut to its ellipse,
-  on screen and in the picture. Before, only the last one was, and the earlier ones were
-  captured as whole rectangles
+- Ellipse capture with **Multiple Regions** on: every area you draw is now outlined as an
+  ellipse on screen and cut to it in the picture. Before, only the last one was, and the earlier
+  ones were captured as whole rectangles
 
 ## 0.1.48 - 2026-12-29
 
