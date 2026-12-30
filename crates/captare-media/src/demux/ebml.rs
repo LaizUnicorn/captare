@@ -5,8 +5,6 @@
 //! libavformat/matroskaenc.c and the `ebml_read_*` functions of libavformat/matroskadec.c.
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
-#![allow(dead_code)]
-
 // EBML header.
 pub const EBML_ID_HEADER: u32 = 0x1A45DFA3;
 pub const EBML_ID_EBMLVERSION: u32 = 0x4286;
@@ -36,7 +34,6 @@ pub const ID_DURATION: u32 = 0x4489;
 pub const ID_TITLE: u32 = 0x7BA9;
 pub const ID_WRITINGAPP: u32 = 0x5741;
 pub const ID_MUXINGAPP: u32 = 0x4D80;
-pub const ID_DATEUTC: u32 = 0x4461;
 pub const ID_SEGMENTUID: u32 = 0x73A4;
 
 // Tracks.
@@ -48,12 +45,10 @@ pub const ID_TRACKVIDEO: u32 = 0xE0;
 pub const ID_TRACKAUDIO: u32 = 0xE1;
 pub const ID_CODECID: u32 = 0x86;
 pub const ID_CODECPRIVATE: u32 = 0x63A2;
-pub const ID_CODECNAME: u32 = 0x258688;
 pub const ID_CODECDELAY: u32 = 0x56AA;
 pub const ID_SEEKPREROLL: u32 = 0x56BB;
 pub const ID_TRACKNAME: u32 = 0x536E;
 pub const ID_TRACKLANGUAGE: u32 = 0x22B59C;
-pub const ID_TRACKFLAGENABLED: u32 = 0xB9;
 pub const ID_TRACKFLAGDEFAULT: u32 = 0x88;
 pub const ID_TRACKFLAGFORCED: u32 = 0x55AA;
 pub const ID_TRACKFLAGLACING: u32 = 0x9C;
@@ -62,7 +57,6 @@ pub const ID_TRACKCONTENTENCODINGS: u32 = 0x6D80;
 pub const ID_TRACKCONTENTENCODING: u32 = 0x6240;
 pub const ID_TRACKTIMECODESCALE: u32 = 0x23314F;
 pub const ID_TRACKMAXBLKADDID: u32 = 0x55EE;
-pub const ID_TRACKBLKADDMAPPING: u32 = 0x41E4;
 
 // Video.
 pub const ID_VIDEOFRAMERATE: u32 = 0x2383E3;
@@ -77,12 +71,8 @@ pub const ID_VIDEOPIXELCROPR: u32 = 0x54DD;
 pub const ID_VIDEODISPLAYUNIT: u32 = 0x54B2;
 pub const ID_VIDEOFLAGINTERLACED: u32 = 0x9A;
 pub const ID_VIDEOFIELDORDER: u32 = 0x9D;
-pub const ID_VIDEOSTEREOMODE: u32 = 0x53B8;
-pub const ID_VIDEOALPHAMODE: u32 = 0x53C0;
-pub const ID_VIDEOCOLORSPACE: u32 = 0x2EB524;
 pub const ID_VIDEOCOLOR: u32 = 0x55B0;
 pub const ID_VIDEOCOLORMATRIXCOEFF: u32 = 0x55B1;
-pub const ID_VIDEOCOLORBITSPERCHANNEL: u32 = 0x55B2;
 pub const ID_VIDEOCOLORCHROMASITINGHORZ: u32 = 0x55B7;
 pub const ID_VIDEOCOLORCHROMASITINGVERT: u32 = 0x55B8;
 pub const ID_VIDEOCOLORRANGE: u32 = 0x55B9;
@@ -98,13 +88,11 @@ pub const ID_AUDIOBITDEPTH: u32 = 0x6264;
 pub const ID_AUDIOCHANNELS: u32 = 0x9F;
 
 // ContentEncoding.
-pub const ID_ENCODINGORDER: u32 = 0x5031;
 pub const ID_ENCODINGSCOPE: u32 = 0x5032;
 pub const ID_ENCODINGTYPE: u32 = 0x5033;
 pub const ID_ENCODINGCOMPRESSION: u32 = 0x5034;
 pub const ID_ENCODINGCOMPALGO: u32 = 0x4254;
 pub const ID_ENCODINGCOMPSETTINGS: u32 = 0x4255;
-pub const ID_ENCODINGENCRYPTION: u32 = 0x5035;
 
 // Cues.
 pub const ID_POINTENTRY: u32 = 0xBB;
@@ -113,7 +101,6 @@ pub const ID_CUETRACKPOSITION: u32 = 0xB7;
 pub const ID_CUETRACK: u32 = 0xF7;
 pub const ID_CUECLUSTERPOSITION: u32 = 0xF1;
 pub const ID_CUERELATIVEPOSITION: u32 = 0xF0;
-pub const ID_CUEDURATION: u32 = 0xB2;
 
 // Tags.
 pub const ID_TAG: u32 = 0x7373;
@@ -131,10 +118,7 @@ pub const ID_SEEKPOSITION: u32 = 0x53AC;
 
 // Cluster.
 pub const ID_CLUSTERTIMECODE: u32 = 0xE7;
-pub const ID_CLUSTERPOSITION: u32 = 0xA7;
-pub const ID_CLUSTERPREVSIZE: u32 = 0xAB;
 pub const ID_BLOCKGROUP: u32 = 0xA0;
-pub const ID_BLOCKADDITIONS: u32 = 0x75A1;
 pub const ID_SIMPLEBLOCK: u32 = 0xA3;
 pub const ID_BLOCK: u32 = 0xA1;
 pub const ID_BLOCKDURATION: u32 = 0x9B;
