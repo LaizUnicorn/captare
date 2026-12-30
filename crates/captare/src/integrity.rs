@@ -19,6 +19,8 @@ use std::time::Duration;
 pub static STOP: AtomicBool = AtomicBool::new(false);
 /// A run is going (another isn't started beside it).
 static RUNNING: AtomicBool = AtomicBool::new(false);
+/// A run came due while another was going: it follows that one.
+static MISSED: AtomicBool = AtomicBool::new(false);
 /// Bumped by Check All Files Now and setting changes: a planned run that sees another
 /// number was replaced.
 static PLAN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -27,24 +29,71 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-fn record(hist: &Mutex<History>, path: &Path, hash: String) -> anyhow::Result<()> {
-    let meta = std::fs::metadata(path)?;
-    let (size, modified) = integrity::stamp(&meta);
-    let r = Record { hash, size, modified, verified: now(), corrupt: false };
-    hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.record_hash(path, &r)?;
-    Ok(())
+/// The size and date of a file, see [`integrity::stamp`].
+type Stamp = (u64, i64);
+
+pub fn stamp_of(path: &Path) -> std::io::Result<Stamp> {
+    Ok(integrity::stamp(&std::fs::metadata(path)?))
+}
+
+/// Held while a file is looked at and its hash recorded, so of two records the later is right.
+/// Not the database's lock: the UI waits for that one, and a network share can be slow to answer.
+static RECORDING: Mutex<()> = Mutex::new(());
+
+/// Record `hash` for the file at `path`, which must still have the size and date (`stamp`) it had
+/// when it was read or written (`false`: it was written again, and `hash` is the older
+/// contents').
+fn record(hist: &Mutex<History>, path: &Path, hash: String, stamp: Stamp) -> anyhow::Result<bool> {
+    let _one = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (size, modified) = stamp_of(path)?;
+    if stamp != (size, modified) {
+        return Ok(false);
+    }
+    let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+    h.record_hash(path, &Record { hash, size, modified, verified: now(), corrupt: false })?;
+    Ok(true)
+}
+
+/// Read the file at `path` and record its hash; again when it is written meanwhile.
+/// `hash` reads it.
+fn record_read(hist: &Mutex<History>, path: &Path, mut hash: impl FnMut() -> std::io::Result<String>) -> anyhow::Result<()> {
+    for _ in 0..5 {
+        let stamp = stamp_of(path)?;
+        if record(hist, path, hash()?, stamp)? {
+            return Ok(());
+        }
+        log::debug!("{} was written while its hash was taken: once more", path.display());
+    }
+    anyhow::bail!("the file keeps changing")
+}
+
+/// Compare the file at `path` with its record. Whether it matches (`None`: a hash of an unknown
+/// kind), and its size and date when they aren't the recorded ones. `before`: those it had when
+/// `matches` began to read it. A file written during that counts as changed, not as damaged,
+/// also when its size and date are the recorded ones again afterwards.
+fn compare(rec: &Record, path: &Path, before: Stamp, matches: impl FnOnce() -> std::io::Result<Option<bool>>) -> std::io::Result<(Option<bool>, Option<Stamp>)> {
+    let mut ok = matches()?;
+    let after = stamp_of(path)?;
+    if before != after && ok == Some(true) {
+        // What matched isn't what is there now.
+        ok = Some(false);
+    }
+    Ok((ok, (before != after || after != (rec.size, rec.modified)).then_some(after)))
 }
 
 /// Record the hash of a file Captare just wrote, from the `bytes` it wrote (the file isn't
-/// read back). Logs and goes on when it can't: a missing hash only means no check.
-pub fn record_bytes(hist: &Mutex<History>, settings: &Integrity, path: &Path, bytes: &[u8]) {
+/// read back). `written`: its size and date right after that; when they are others by now, the
+/// file is someone else's version and gets no hash. Logs and goes on when it can't: a missing
+/// hash only means no check.
+pub fn record_bytes(hist: &Mutex<History>, settings: &Integrity, path: &Path, bytes: &[u8], written: std::io::Result<Stamp>) {
     if !settings.enabled {
         return;
     }
     let started = std::time::Instant::now();
     let hash = integrity::hash_bytes(settings.algorithm, bytes);
-    match record(hist, path, hash) {
-        Ok(()) => log::debug!("{} hashed with {} in {} ms", path.display(), settings.algorithm.label(), started.elapsed().as_millis()),
+    match written.map_err(anyhow::Error::from).and_then(|w| record(hist, path, hash, w)) {
+        Ok(false) => log::info!("{} was written again already: no hash is recorded", path.display()),
+        Ok(true) => log::debug!("{} hashed with {} in {} ms", path.display(), settings.algorithm.label(), started.elapsed().as_millis()),
         Err(e) => log::warn!("cannot record the hash of {}: {e:#}", path.display()),
     }
 }
@@ -56,7 +105,7 @@ pub fn record_file(hist: &Mutex<History>, settings: &Integrity, path: &Path) {
         return;
     }
     let started = std::time::Instant::now();
-    match integrity::hash_file(settings.algorithm, path, &STOP).map_err(anyhow::Error::from).and_then(|h| record(hist, path, h)) {
+    match record_read(hist, path, || integrity::hash_file(settings.algorithm, path, &STOP)) {
         Ok(()) => log::debug!("{} hashed with {} in {} ms", path.display(), settings.algorithm.label(), started.elapsed().as_millis()),
         Err(e) => log::warn!("cannot record the hash of {}: {e:#}", path.display()),
     }
@@ -100,20 +149,23 @@ pub fn check_one(path: std::path::PathBuf, cx: &mut App) {
             .background_spawn(async move {
                 let rec = hist.lock().ok().and_then(|h| h.hash_record(&p).ok().flatten());
                 let Some(rec) = rec else { return Ok(None) };
-                let meta = std::fs::metadata(&p)?;
-                let changed = rec.verdict(&meta) == integrity::Verdict::Changed;
-                let ok = integrity::matches(&rec.hash, &p, &STOP)?;
+                let (ok, moved) = compare(&rec, &p, stamp_of(&p)?, || integrity::matches(&rec.hash, &p, &STOP))?;
                 // A matching file whose date alone moved (copied back, touched) is whole:
                 // its record follows it.
-                if ok == Some(true) && changed {
-                    let (size, modified) = integrity::stamp(&meta);
-                    if let Ok(h) = hist.lock() {
-                        let _ = h.record_hash(&p, &Record { size, modified, verified: now(), corrupt: false, ..rec.clone() });
+                let new = match (ok, moved) {
+                    (Some(true), _) => {
+                        let (size, modified) = moved.unwrap_or((rec.size, rec.modified));
+                        Some(Record { size, modified, verified: now(), corrupt: false, ..rec.clone() })
                     }
-                } else if let (Some(ok), false, Ok(h)) = (ok, changed, hist.lock()) {
-                    let _ = h.set_hash_checked(&p, !ok, now());
+                    (Some(false), None) => Some(Record { verified: now(), corrupt: true, ..rec.clone() }),
+                    _ => None,
+                };
+                if let (Some(new), Ok(h)) = (new, hist.lock())
+                    && let Err(e) = h.update_hash(&p, &rec, &new)
+                {
+                    log::warn!("integrity: what the check of {} found can't be kept: {e:#}", p.display());
                 }
-                anyhow::Ok(Some((ok, changed, rec.hash.split(':').next().unwrap_or_default().to_string())))
+                anyhow::Ok(Some((ok, moved.is_some(), rec.hash.split(':').next().unwrap_or_default().to_string())))
             })
             .await;
         cx.update(|cx| {
@@ -176,8 +228,11 @@ fn plan(after: Duration, cx: &mut App) {
             return;
         }
         let (settings, hist) = cx.update(|cx| (AppState::config(cx).integrity.clone(), AppState::get(cx).history.clone()));
-        if !settings.enabled || RUNNING.swap(true, Ordering::Relaxed) {
+        if !settings.enabled {
             return;
+        }
+        if RUNNING.swap(true, Ordering::Relaxed) {
+            return MISSED.store(true, Ordering::Relaxed);
         }
         let (changed, next) = cx.background_spawn(async move { run(&hist, &settings) }).await;
         RUNNING.store(false, Ordering::Relaxed);
@@ -185,12 +240,24 @@ fn plan(after: Duration, cx: &mut App) {
             if changed {
                 crate::ui::main_window::refresh_history(cx);
             }
-            if let Some(next) = next {
+            let replaced = PLAN.load(Ordering::Relaxed) != id;
+            if let Some(next) = after_run(MISSED.swap(false, Ordering::Relaxed), replaced, next) {
                 plan(next, cx);
             }
         });
     })
     .detach();
+}
+
+/// When to run again after a run that wants to at `next`. The run had the settings it began
+/// with: one that came due meanwhile (`missed`) follows at once with those of now, and one that
+/// is planned since (`replaced`) keeps its own time.
+fn after_run(missed: bool, replaced: bool, next: Option<Duration>) -> Option<Duration> {
+    match (missed, replaced) {
+        (true, _) => Some(Duration::ZERO),
+        (false, true) => None,
+        (false, false) => next,
+    }
 }
 
 /// One run: checks every file that is due. Returns whether any verdict changed, and when
@@ -199,7 +266,7 @@ fn run(hist: &Mutex<History>, settings: &Integrity) -> (bool, Option<Duration>) 
     let started = std::time::Instant::now();
     let due_before = if settings.recheck_days == 0 { 1 } else { now() - i64::from(settings.recheck_days) * 86_400 };
     let (mut checked, mut bad, mut bytes, mut changed) = (0usize, 0usize, 0u64, false);
-    loop {
+    'run: loop {
         let batch = match hist.lock().map(|h| h.hashes_due(due_before, 64)) {
             Ok(Ok(b)) => b,
             Ok(Err(e)) => {
@@ -220,16 +287,17 @@ fn run(hist: &Mutex<History>, settings: &Integrity) -> (bool, Option<Duration>) 
                     // Gone: forgotten unless an entry still names it (it may come back).
                     if hist.lock().ok().and_then(|h| h.forget_hash_if_unlisted(&path).ok()) == Some(true) {
                         log::debug!("integrity: {} is gone, its hash forgotten", path.display());
-                    } else if let Ok(h) = hist.lock() {
-                        let _ = h.set_hash_checked(&path, rec.corrupt, now());
+                        continue;
                     }
-                    continue;
+                    rec.corrupt
                 }
                 // Changed size or date: marked as changed from the metadata alone; reading it
                 // would tell nothing more.
                 Ok(meta) if rec.verdict(&meta) == integrity::Verdict::Changed => rec.corrupt,
-                Ok(meta) => match integrity::matches(&rec.hash, &path, &STOP) {
-                    Ok(Some(ok)) => {
+                Ok(meta) => match compare(&rec, &path, integrity::stamp(&meta), || integrity::matches(&rec.hash, &path, &STOP)) {
+                    // Written while it was read.
+                    Ok((Some(_), Some(_))) => rec.corrupt,
+                    Ok((Some(ok), None)) => {
                         checked += 1;
                         bytes += meta.len();
                         if !ok {
@@ -238,7 +306,7 @@ fn run(hist: &Mutex<History>, settings: &Integrity) -> (bool, Option<Duration>) 
                         }
                         !ok
                     }
-                    Ok(None) => {
+                    Ok((None, _)) => {
                         log::debug!("integrity: {} has a hash of an unknown kind, left as it is", path.display());
                         rec.corrupt
                     }
@@ -249,9 +317,15 @@ fn run(hist: &Mutex<History>, settings: &Integrity) -> (bool, Option<Duration>) 
                     }
                 },
             };
-            changed |= corrupt != rec.corrupt;
-            if let Ok(h) = hist.lock() {
-                let _ = h.set_hash_checked(&path, corrupt, now());
+            let new = Record { verified: now(), corrupt, ..rec.clone() };
+            match hist.lock().map(|h| h.update_hash(&path, &rec, &new)) {
+                Ok(Ok(kept)) => changed |= kept && corrupt != rec.corrupt,
+                // The same files would come up again at once, for ever.
+                Ok(Err(e)) => {
+                    log::warn!("integrity: the checks stop, their results can't be kept: {e:#}");
+                    break 'run;
+                }
+                Err(_) => break 'run,
             }
             // A breather between files: the disk and the processor stay free for the user.
             std::thread::sleep(Duration::from_millis(20));
@@ -291,8 +365,8 @@ mod tests {
         let bad = dir.path().join("bad.png");
         std::fs::write(&good, b"a good picture").unwrap();
         std::fs::write(&bad, b"a bad picture!").unwrap();
-        record_bytes(&hist, &settings, &good, b"a good picture");
-        record_bytes(&hist, &settings, &bad, b"a bad picture!");
+        record_bytes(&hist, &settings, &good, b"a good picture", stamp_of(&good));
+        record_bytes(&hist, &settings, &bad, b"a bad picture!", stamp_of(&bad));
         // Damaged in place: same size and date, other contents.
         let meta = std::fs::metadata(&bad).unwrap();
         std::fs::write(&bad, b"a bad picture?").unwrap();
@@ -308,13 +382,115 @@ mod tests {
         assert_eq!(rec.verdict(&std::fs::metadata(&bad).unwrap()), integrity::Verdict::Corrupt);
     }
 
+    fn recorded(hist: &Mutex<History>, path: &Path) -> Record {
+        hist.lock().unwrap().hash_record(path).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_file_written_again_while_its_hash_is_taken_isnt_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let hist = Mutex::new(History::open_in_memory().unwrap());
+        let p = dir.path().join("a.png");
+        std::fs::write(&p, b"first").unwrap();
+        let mut reads = 0;
+        record_read(&hist, &p, || {
+            let hash = integrity::hash_file(HashAlgorithm::Blake3, &p, &STOP);
+            reads += 1;
+            if reads == 1 {
+                // The editor saves once more after the first contents were read.
+                std::fs::write(&p, b"second save").unwrap();
+            }
+            hash
+        })
+        .unwrap();
+        assert_eq!((reads, recorded(&hist, &p).hash), (2, integrity::hash_bytes(HashAlgorithm::Blake3, b"second save")));
+    }
+
+    #[test]
+    fn a_file_changed_before_its_hash_is_recorded_gets_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let hist = Mutex::new(History::open_in_memory().unwrap());
+        let settings = Integrity { enabled: true, algorithm: HashAlgorithm::Blake3, recheck_days: 7 };
+        let p = dir.path().join("a.png");
+        std::fs::write(&p, b"captured").unwrap();
+        let written = stamp_of(&p);
+        // Edited elsewhere during a long upload.
+        std::fs::write(&p, b"edited meanwhile").unwrap();
+        record_bytes(&hist, &settings, &p, b"captured", written);
+        assert!(hist.lock().unwrap().hash_record(&p).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_file_put_back_during_a_check_isnt_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let hist = Mutex::new(History::open_in_memory().unwrap());
+        let settings = Integrity { enabled: true, algorithm: HashAlgorithm::Blake3, recheck_days: 7 };
+        let p = dir.path().join("a.png");
+        std::fs::write(&p, b"first").unwrap();
+        record_file(&hist, &settings, &p);
+        let rec = recorded(&hist, &p);
+        // Another version was there when the check began; the recorded one is back at its end.
+        let found = compare(&rec, &p, (rec.size + 1, rec.modified), || Ok(Some(false)));
+        assert!(matches!(found, Ok((Some(false), Some(_)))), "changed, not damaged: {found:?}");
+    }
+
+    #[test]
+    fn a_check_says_nothing_about_a_file_written_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let hist = Mutex::new(History::open_in_memory().unwrap());
+        let settings = Integrity { enabled: true, algorithm: HashAlgorithm::Blake3, recheck_days: 7 };
+        let p = dir.path().join("a.png");
+        std::fs::write(&p, b"first").unwrap();
+        record_file(&hist, &settings, &p);
+        let old = recorded(&hist, &p);
+        // Written between the look at its date and the end of the reading.
+        let found = compare(&old, &p, stamp_of(&p).unwrap(), || {
+            std::fs::write(&p, b"second save").unwrap();
+            integrity::matches(&old.hash, &p, &STOP)
+        });
+        assert!(matches!(found, Ok((Some(false), Some(_)))), "changed, not damaged: {found:?}");
+        // Its new hash is recorded before the check of the old one ends.
+        record_file(&hist, &settings, &p);
+        let new = recorded(&hist, &p);
+        assert!(!hist.lock().unwrap().update_hash(&p, &old, &Record { corrupt: true, ..old.clone() }).unwrap());
+        assert_eq!(recorded(&hist, &p), new);
+    }
+
+    #[test]
+    fn a_run_ends_when_its_results_cant_be_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("history.db");
+        let hist = Mutex::new(History::open(&db).unwrap());
+        let settings = Integrity { enabled: true, algorithm: HashAlgorithm::Blake3, recheck_days: 7 };
+        let p = dir.path().join("a.png");
+        std::fs::write(&p, b"x").unwrap();
+        record_file(&hist, &settings, &p);
+        hist.lock().unwrap().recheck_all_hashes().unwrap();
+        // Every write fails from here on, as on a full disk.
+        rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TRIGGER full BEFORE UPDATE ON file_hashes BEGIN SELECT RAISE(ABORT, 'full'); END").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(run(&hist, &settings)));
+        let (changed, next) = rx.recv_timeout(Duration::from_secs(20)).expect("it goes on for ever");
+        assert!(!changed && next.is_some());
+    }
+
+    #[test]
+    fn a_change_during_a_run_is_not_lost() {
+        let old = Some(Duration::from_secs(30 * 86_400));
+        assert_eq!(after_run(false, false, old), old);
+        // Came due during the run (Check All Files Now, or a new period after "only when asked").
+        assert_eq!(after_run(true, false, None), Some(Duration::ZERO));
+        // Planned, but not due yet: the ending run must not replace it with the old period.
+        assert_eq!(after_run(false, true, old), None);
+    }
+
     #[test]
     fn nothing_is_recorded_with_the_checks_off() {
         let dir = tempfile::tempdir().unwrap();
         let hist = Mutex::new(History::open_in_memory().unwrap());
         let p = dir.path().join("a.png");
         std::fs::write(&p, b"x").unwrap();
-        record_bytes(&hist, &Integrity { enabled: false, ..Default::default() }, &p, b"x");
+        record_bytes(&hist, &Integrity { enabled: false, ..Default::default() }, &p, b"x", stamp_of(&p));
         record_file(&hist, &Integrity { enabled: false, ..Default::default() }, &p);
         assert_eq!(hist.lock().unwrap().hash_record(&p).unwrap(), None);
     }

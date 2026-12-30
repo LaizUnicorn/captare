@@ -420,15 +420,26 @@ async fn run_due(cx: &mut AsyncApp) {
     if cx.update(|cx| AppState::config(cx).upload.off()) {
         put_off(&due);
     } else {
+        let generation = pipeline::upload_generation();
         for (i, id) in due.iter().enumerate() {
-            if send(id, How::Alone, cx).await == Sent::Stopped {
-                put_off(&due[i..]);
+            if put_off_if_stopped(send(id, How::Alone, generation, cx).await, generation, &due[i..]) {
                 break;
             }
         }
     }
     RUNNING.store(false, Ordering::SeqCst);
     cx.update(plan);
+}
+
+/// After a try that ended with "Stop All Uploads", put it and those after it (`ids`) off, or one
+/// that is due would start again a second later. Returns whether it ended that way, or was
+/// stopped since `generation` while something else was done for it (its link was shortened).
+fn put_off_if_stopped(sent: Sent, generation: u64, ids: &[String]) -> bool {
+    let stopped = sent == Sent::Stopped || pipeline::upload_generation() != generation;
+    if stopped {
+        put_off(ids);
+    }
+    stopped
 }
 
 /// Uploads were stopped or are turned off: not now, then.
@@ -483,8 +494,8 @@ fn quiet(task: &TaskSettings) -> TaskSettings {
     t
 }
 
-/// Try to send `id`.
-async fn send(id: &str, how: How, cx: &mut AsyncApp) -> Sent {
+/// Try to send `id`. `generation`: the one it, or its batch, was begun in.
+async fn send(id: &str, how: How, generation: u64, cx: &mut AsyncApp) -> Sent {
     let Some(u) = list().iter().find(|u| u.id == id).cloned() else { return Sent::No };
     {
         let mut s = SENDING.lock().unwrap_or_else(|p| p.into_inner());
@@ -493,12 +504,12 @@ async fn send(id: &str, how: How, cx: &mut AsyncApp) -> Sent {
         }
         s.push(id.to_string());
     }
-    let r = Task::start().follow(send_now(u, how, cx)).await;
+    let r = Task::start().follow(send_now(u, how, generation, cx)).await;
     SENDING.lock().unwrap_or_else(|p| p.into_inner()).retain(|x| x != id);
     r
 }
 
-async fn send_now(u: Unsent, how: How, cx: &mut AsyncApp) -> Sent {
+async fn send_now(u: Unsent, how: How, generation: u64, cx: &mut AsyncApp) -> Sent {
     let t = trail::current();
     log::info!("{t}sending {} again", u.shown);
     let hist = cx.update(|cx| {
@@ -531,7 +542,10 @@ async fn send_now(u: Unsent, how: How, cx: &mut AsyncApp) -> Sent {
             return Sent::No;
         }
     };
-    let generation = pipeline::upload_generation();
+    // Stopped while its file was looked for (a slow drive); from here on the upload sees it.
+    if pipeline::upload_generation() != generation {
+        return Sent::Stopped;
+    }
     let e = match pipeline::upload_now(Arc::new(data), u.kind, &u.task, &u.shown, how == How::Asked, false, cx).await {
         Ok(r) => {
             // First of all, so it can't be sent twice. A copy kept here stays when the
@@ -589,8 +603,10 @@ pub fn try_again(id: String, cx: &mut App) {
     if !list().iter().any(|u| u.id == id) {
         return pipeline::notify_text(tr("Not available any more"), tr("The upload was sent or discarded already."), cx);
     }
+    let generation = pipeline::upload_generation();
     cx.spawn(async move |cx| {
-        send(&id, How::Asked, cx).await;
+        let sent = send(&id, How::Asked, generation, cx).await;
+        put_off_if_stopped(sent, generation, &[id]);
         cx.update(plan);
     })
     .detach();
@@ -614,10 +630,10 @@ pub fn send_all(cx: &mut App) {
         return;
     }
     let ids: Vec<String> = list().iter().map(|u| u.id.clone()).collect();
+    let generation = pipeline::upload_generation();
     cx.spawn(async move |cx| {
         for (i, id) in ids.iter().enumerate() {
-            if send(id, How::All, cx).await == Sent::Stopped {
-                put_off(&ids[i..]);
+            if put_off_if_stopped(send(id, How::All, generation, cx).await, generation, &ids[i..]) {
                 break;
             }
         }
@@ -691,6 +707,25 @@ mod tests {
             entry: HistoryEntry::new(EntryKind::Image, "shot.png"),
             error: String::new(),
         }
+    }
+
+    #[test]
+    fn stopping_puts_a_due_upload_off() {
+        let id = "stopped-while-tried-again".to_string();
+        let due = || list().iter().find(|u| u.id == id).unwrap().next.unwrap() <= now();
+        list().push(unsent(&id, now() - 600, Source::Copy));
+        assert!(due());
+        // It failed on its own: `send` has set the next try already.
+        let generation = pipeline::upload_generation();
+        assert!(!put_off_if_stopped(Sent::No, generation, std::slice::from_ref(&id)) && due());
+        assert!(put_off_if_stopped(Sent::Stopped, generation, std::slice::from_ref(&id)));
+        assert!(!due(), "Stop All Uploads would start it again at once");
+        // Stopped after the one before it was sent, while its link was shortened.
+        change(&id, |u| u.next = Some(now()));
+        assert!(put_off_if_stopped(Sent::Yes, generation.wrapping_sub(1), std::slice::from_ref(&id)));
+        assert!(!due(), "the batch would go on");
+        list().retain(|u| u.id != id);
+        erase(&dir(), &id);
     }
 
     #[test]

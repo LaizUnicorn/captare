@@ -461,6 +461,10 @@ pub fn upload_with_retries(registry: &Registry, dest: &str, ctx: &UploadContext,
     let stopped = || ctx.cancel.load(std::sync::atomic::Ordering::SeqCst);
     let retries = settings.retries.min(5);
     let mut attempt = 0;
+    // Stopped before it began ("Stop All Uploads" while it waited for a thread).
+    if stopped() {
+        return Err(captare_upload::Cancelled("upload cancelled").into());
+    }
     loop {
         match logged(dest, &what, || captare_upload::upload(registry, dest, &ctx, data)) {
             Ok(r) => return Ok(r),
@@ -764,7 +768,7 @@ fn save_text_file(config: &Config, task: &TaskSettings, ctx: &NameContext, hist:
     let (saved, failed) = save_image(task, ctx, ext, &bytes, &text_files_dir(config, task, ctx), &config.output.spare_dirs());
     if let Some(p) = &saved {
         log::info!("{}saved to {}", trail::current(), p.display());
-        crate::integrity::record_bytes(hist, &config.integrity, p, &bytes);
+        crate::integrity::record_bytes(hist, &config.integrity, p, &bytes, crate::integrity::stamp_of(p));
     }
     (saved, failed)
 }
@@ -955,11 +959,12 @@ pub fn store_updated_secrets(updated: &[(String, String)]) -> anyhow::Result<()>
         return Ok(());
     }
     let mut s = Secrets::load();
-    for (k, v) in updated {
-        s.set(k.clone(), v.clone());
+    let stored = captare_upload::oauth::store_updated(&mut s, updated.to_vec());
+    if stored.is_empty() {
+        return Ok(());
     }
     s.save().context("saving refreshed credentials")?;
-    log::info!("refreshed credentials saved: {}", updated.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "));
+    log::info!("refreshed credentials saved: {}", stored.join(", "));
     Ok(())
 }
 

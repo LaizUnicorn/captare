@@ -1829,7 +1829,7 @@ async fn save_capture(task: &TaskSettings, ctx: &NameContext, ext: &'static str,
         .background_spawn(t.follow(async move {
             let r = headless::save_image(&task, &ctx, ext, &bytes, &dir, &spare);
             if let Some(p) = &r.0 {
-                crate::integrity::record_bytes(&hist, &integrity, p, &bytes);
+                crate::integrity::record_bytes(&hist, &integrity, p, &bytes, crate::integrity::stamp_of(p));
             }
             r
         }))
@@ -1987,7 +1987,7 @@ pub fn retry_save(id: u64, save_as: bool, cx: &mut App) {
                 let (hist, integrity) = cx.update(|cx| (AppState::get(cx).history.clone(), AppState::config(cx).integrity.clone()));
                 {
                     let (hist, p, bytes) = (hist.clone(), p.clone(), u.bytes.clone());
-                    cx.background_spawn(async move { crate::integrity::record_bytes(&hist, &integrity, &p, &bytes) }).await;
+                    cx.background_spawn(async move { crate::integrity::record_bytes(&hist, &integrity, &p, &bytes, crate::integrity::stamp_of(&p)) }).await;
                 }
                 if u.entry != 0 {
                     let (entry, p2) = (u.entry, p.clone());
@@ -2180,7 +2180,7 @@ pub(crate) async fn upload_now(data: Arc<UploadData>, kind: DataKind, task: &Tas
     let res = cx
         .background_spawn(t.follow(async move {
             let stop = crate::ui::progress::stop_flag(bar);
-            headless::upload_through(&chain, &|| upload_generation() != generation || stop.load(std::sync::atomic::Ordering::SeqCst), &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, ask.then_some(&interactor), settled && d == dest, bar))
+            headless::upload_through(&chain, &|| upload_generation() != generation || stop.load(std::sync::atomic::Ordering::SeqCst), &mut |d, o| run_upload(&registry, d, o, &secrets, &settings, &data, ask.then_some(&interactor), settled && d == dest, bar, generation))
         }))
         .await;
     cx.update(|cx| {
@@ -2208,8 +2208,9 @@ fn run_upload(
     interactor: Option<&crate::ui::uploader_prompt::Interactor>,
     settled: bool,
     bar: crate::ui::progress::UploadId,
+    generation: u64,
 ) -> anyhow::Result<UploadResult> {
-    let cancel = CancelFlag::of(crate::ui::progress::stop_flag(bar));
+    let cancel = CancelFlag::of(crate::ui::progress::stop_flag(bar), generation);
     let progress = |done: u64, total: u64| crate::ui::progress::report(bar, done, total);
     let interact = |i: captare_upload::syntax::Interaction| interactor?.ask(i);
     let ctx = UploadContext { options, secrets, settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
@@ -2226,14 +2227,19 @@ static UPLOAD_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 struct CancelFlag(Arc<AtomicBool>);
 
 impl CancelFlag {
-    fn register() -> CancelFlag {
-        Self::of(Arc::new(AtomicBool::new(false)))
+    fn register(generation: u64) -> CancelFlag {
+        Self::of(Arc::new(AtomicBool::new(false)), generation)
     }
 
-    /// `f`, which stops one upload alone, also hears "Stop all uploads".
-    fn of(f: Arc<AtomicBool>) -> CancelFlag {
+    /// `f`, which stops one upload alone, also hears "Stop all uploads". `generation`: the one
+    /// the upload began in. Uploads stopped since then didn't see this flag, so it is set from
+    /// the start.
+    fn of(f: Arc<AtomicBool>, generation: u64) -> CancelFlag {
         if let Ok(mut v) = ACTIVE_UPLOADS.lock() {
             v.push(f.clone());
+        }
+        if upload_generation() != generation {
+            f.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         CancelFlag(f)
     }
@@ -2441,8 +2447,9 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
         });
         let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
         let name = registry.get(&svc).map(|u| u.name()).unwrap_or_else(|| svc.clone());
+        let generation = upload_generation();
         cx.background_spawn(async move {
-            let cancel = CancelFlag::register();
+            let cancel = CancelFlag::register(generation);
             let progress = |_: u64, _: u64| {};
             let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
             let ctx = UploadContext { options: &options, secrets: &secrets, settings: &settings, progress: &progress, cancel: &cancel.0, interact: Some(&interact) };
@@ -2474,8 +2481,9 @@ pub async fn shorten(url: String, task: &TaskSettings, cx: &mut AsyncApp) -> any
     });
     let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
     let t = Task::current_or_new();
+    let generation = upload_generation();
     cx.background_spawn(t.follow(async move {
-        let cancel = CancelFlag::register();
+        let cancel = CancelFlag::register(generation);
         let progress = |_: u64, _: u64| {};
         let interact = |i: captare_upload::syntax::Interaction| interactor.ask(i);
         headless::shorten_through(&chain, &|| cancel.0.load(std::sync::atomic::Ordering::SeqCst), &mut |dest, options| {
@@ -3296,6 +3304,15 @@ mod tests {
         assert_eq!(r.status, ReplyStatus::Error);
         assert_eq!(r.message.as_deref(), Some("Upload failed: 500"));
         assert_eq!(r.data["file"], "/s/a.png");
+    }
+
+    #[test]
+    fn an_upload_stopped_before_it_began_does_not_run() {
+        let generation = upload_generation();
+        let set = |f: &CancelFlag| f.0.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(!set(&CancelFlag::register(generation)));
+        // "Stop All Uploads" came while it waited for a thread: its flag wasn't there yet.
+        assert!(set(&CancelFlag::register(generation.wrapping_sub(1))));
     }
 
     #[test]

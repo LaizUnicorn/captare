@@ -102,6 +102,8 @@ pub(crate) struct NativeHotkeys {
     /// The hotkey thread, woken with [`WAKE`] when a command is waiting.
     #[cfg(windows)]
     thread: u32,
+    #[cfg(windows)]
+    ended: super::Ended,
     #[cfg(target_os = "macos")]
     state: std::sync::Mutex<MacState>,
     #[cfg(target_os = "macos")]
@@ -168,7 +170,9 @@ impl NativeHotkeys {
         use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, PeekMessageW, TranslateMessage, MSG, PM_NOREMOVE};
         let (tx, rx) = mpsc::channel::<Cmd>();
         let (ready_tx, ready_rx) = mpsc::channel();
+        let (running, ended) = super::Ended::new();
         std::thread::Builder::new().name("captare-hotkeys".into()).spawn(move || {
+            let _running = running;
             let manager = match GlobalHotKeyManager::new() {
                 Ok(m) => m,
                 Err(e) => {
@@ -232,7 +236,7 @@ impl NativeHotkeys {
             }
         })?;
         let thread = ready_rx.recv().map_err(|_| anyhow!("hotkey thread died"))??;
-        Ok(NativeHotkeys { tx: Some(tx), thread })
+        Ok(NativeHotkeys { tx: Some(tx), thread, ended })
     }
 
     #[cfg(target_os = "macos")]
@@ -280,8 +284,10 @@ impl Drop for NativeHotkeys {
     fn drop(&mut self) {
         // Close the channel first: the woken thread then releases the hotkeys and ends.
         self.tx = None;
-        if let Err(e) = wake(self.thread) {
-            log::debug!("{e}");
+        match wake(self.thread) {
+            // The next registration may want the same keys.
+            Ok(()) => self.ended.wait(),
+            Err(e) => log::debug!("{e}"),
         }
     }
 }
