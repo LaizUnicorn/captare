@@ -6,7 +6,8 @@
   included, see [Old files](#old-files-and-version));
 - every file Captare saves or exports loads unchanged in ShareX: ShareX field names and
   casing, only values ShareX knows, a `Version` that ShareX does not migrate again, and no
-  extra keys.
+  extra keys;
+- unknown keys in an imported file are ignored (as ShareX does) and not written back.
 
 The reference below was checked against ShareX's documentation
 (<https://getsharex.com/docs/custom-uploader>) and its source code
@@ -174,15 +175,6 @@ Conversion follows ShareX's `CheckBackwardCompatibility`: `$name:args$` becomes
 files without `Body`, sends `POST` as multipart and moves the arguments of other methods
 into the query string (ShareX 12.4's migration). Hand-written files that omit `Version`
 but already use `{…}` syntax keep it.
-
-## Captare-Only Options
-
-There are none: everything Captare needs is expressed in ShareX's fields, and Captare
-writes no keys of its own. Unknown keys in an imported file are ignored (as ShareX does)
-and not written back. Should Captare ever need its own options, the rule is: they go into
-one optional `"Captare"` object, which ShareX ignores (it reads `.sxcu` files with
-Newtonsoft.Json's default `MissingMemberHandling.Ignore` and skips members it cannot
-read), and "Export…" leaves it out.
 
 ## Not Supported
 

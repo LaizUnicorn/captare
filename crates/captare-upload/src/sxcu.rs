@@ -10,10 +10,7 @@
 //! ShareX itself writes: ShareX field names and enum spellings, modern syntax, a
 //! `Version` of [`EXPORT_VERSION`] (newer than 13.7.1, so ShareX does not migrate it
 //! again), and only the fields ShareX serialises for the chosen body. Captare adds no
-//! keys of its own. Should it ever need some, they belong in one optional `"Captare"`
-//! object: ShareX deserialises with Newtonsoft.Json's defaults
-//! (`MissingMemberHandling.Ignore`, plus an error handler that skips bad members), so it
-//! ignores unknown keys.
+//! keys of its own.
 //!
 //! See `docs/custom-uploaders.md` for the full reference.
 
