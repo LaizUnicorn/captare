@@ -59,7 +59,6 @@ impl Packets {
             #[cfg(feature = "worker")]
             Packets::Opus(d) => {
                 d.reset();
-                d.set_skip(0);
                 Ok(())
             }
         }

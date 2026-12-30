@@ -112,7 +112,6 @@ pub struct Packet {
 pub struct Encoder {
     raw: *mut RawEnc,
     channels: usize,
-    sample_rate: u32,
     /// Samples per channel in a packet (20 ms).
     frame_size: usize,
     /// FFmpeg's initial_padding: the encoder lookahead at the encoder's rate.
@@ -189,7 +188,6 @@ impl Encoder {
         Ok(Encoder {
             raw,
             channels: ch,
-            sample_rate,
             frame_size,
             lookahead,
             head,
@@ -208,11 +206,6 @@ impl Encoder {
         self.head.clone()
     }
 
-    /// The pre-skip written in the header, in 48 kHz samples.
-    pub fn pre_skip(&self) -> u32 {
-        (self.lookahead as u64 * 48000 / self.sample_rate as u64) as u32
-    }
-
     /// FFmpeg's initial_padding: the encoder delay at the encoder's sample rate.
     pub fn initial_padding(&self) -> u32 {
         self.lookahead
@@ -221,10 +214,6 @@ impl Encoder {
     /// Samples per channel in each packet (20 ms).
     pub fn frame_size(&self) -> usize {
         self.frame_size
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
     }
 
     pub fn channels(&self) -> u32 {
@@ -326,9 +315,6 @@ const MAX_FRAME_SIZE: usize = 960 * 6;
 pub struct Decoder {
     raw: *mut RawDec,
     channels: usize,
-    pre_skip: u32,
-    /// Samples per channel still to drop from the front of the output.
-    skip: usize,
 }
 
 // SAFETY: the libopus decoder is used from one thread at a time (&mut self).
@@ -336,15 +322,15 @@ unsafe impl Send for Decoder {}
 
 impl Decoder {
     /// From an OpusHead (Ogg's first packet, WebM's CodecPrivate), read as libopus_decode_init
-    /// reads FFmpeg's extradata. Nothing is skipped until [`Decoder::set_skip`] asks for it.
+    /// reads FFmpeg's extradata. The output is not trimmed: dropping the header's pre-skip is the
+    /// caller's job.
     pub fn new(head: &[u8]) -> Result<Decoder> {
         let mut channels = if head.len() >= 10 { head[9] as usize } else { 2 };
         if channels == 0 {
             channels = 2;
         }
-        let (mut pre_skip, mut gain, mut family) = (0u32, 0i32, 0u8);
+        let (mut gain, mut family) = (0i32, 0u8);
         if head.len() >= 19 {
-            pre_skip = u16::from_le_bytes([head[10], head[11]]) as u32;
             gain = i16::from_le_bytes([head[16], head[17]]) as i32;
             family = head[18];
         }
@@ -377,35 +363,17 @@ impl Decoder {
             // SAFETY: the shim wrote a NUL-terminated message.
             bail!("libopus: {}", unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
         }
-        Ok(Decoder { raw, channels, pre_skip, skip: 0 })
+        Ok(Decoder { raw, channels })
     }
 
     pub fn channels(&self) -> u32 {
         self.channels as u32
     }
 
-    /// Always 48000.
-    pub fn sample_rate(&self) -> u32 {
-        48000
-    }
-
-    /// The header's pre-skip (FFmpeg's decoder delay), in samples.
-    pub fn pre_skip(&self) -> u32 {
-        self.pre_skip
-    }
-
-    /// Drop the next `samples` samples (per channel) of output, e.g. `pre_skip()` at the start
-    /// of a stream.
-    pub fn set_skip(&mut self, samples: u32) {
-        self.skip = samples as usize;
-    }
-
-    /// Reset the decoder state (a seek), as libopus_flush: the next packet may be the first of
-    /// a stream, so the pre-skip is dropped again.
+    /// Reset the decoder state (a seek), as libopus_flush.
     pub fn reset(&mut self) {
         // SAFETY: valid handle.
         unsafe { copus_dec_reset(self.raw) };
-        self.skip = self.pre_skip as usize;
     }
 
     /// Decode one packet into interleaved float samples at 48 kHz (FFmpeg's channel order).
@@ -421,11 +389,6 @@ impl Decoder {
         }
         let n = n as usize;
         pcm.truncate(n * self.channels);
-        let drop = self.skip.min(n);
-        self.skip -= drop;
-        if drop > 0 {
-            pcm.drain(..drop * self.channels);
-        }
         Ok(pcm)
     }
 }
@@ -490,6 +453,12 @@ mod tests {
         out
     }
 
+    /// Cuts the pre-skip that `head` (an OpusHead) names off the front of `decoded`, as
+    /// ffmpeg's decoder does.
+    fn drop_pre_skip(decoded: &mut Vec<f32>, head: &[u8]) {
+        decoded.drain(..u16::from_le_bytes([head[10], head[11]]) as usize * head[9] as usize);
+    }
+
     fn snr_db(reference: &[f32], test: &[f32]) -> f64 {
         let n = reference.len().min(test.len());
         let (mut s, mut e) = (0f64, 0f64);
@@ -541,11 +510,11 @@ mod tests {
 
         // Decode my packets with my decoder, and the reference file with ffmpeg's libopus decoder.
         let mut dec = Decoder::new(&enc.head()).unwrap();
-        dec.set_skip(dec.pre_skip());
         let mut decoded = Vec::new();
         for p in &packets {
             decoded.extend(dec.decode(&p.data).unwrap());
         }
+        drop_pre_skip(&mut decoded, &enc.head());
         decoded.truncate(input.len());
         let refdec = dir.join("ref.raw");
         run(ff, &["-c:a", "libopus", "-request_sample_fmt", "flt", "-i", refp.to_str().unwrap(), "-f", "f32le", refdec.to_str().unwrap()]);
@@ -554,11 +523,10 @@ mod tests {
         let ref_snr = snr_db(&input, &ffdec);
         let max_diff = decoded.iter().zip(&ffdec).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
         eprintln!(
-            "opus {name}: packets {} vs {} identical={identical}, bytes {mine} vs {theirs} ({:+.2}%), pre-skip {}, SNR {my_snr:.2} dB vs {ref_snr:.2} dB, decoded {} vs {} samples, max diff vs ffmpeg decode {max_diff:e}",
+            "opus {name}: packets {} vs {} identical={identical}, bytes {mine} vs {theirs} ({:+.2}%), SNR {my_snr:.2} dB vs {ref_snr:.2} dB, decoded {} vs {} samples, max diff vs ffmpeg decode {max_diff:e}",
             packets.len(),
             ref_audio.len(),
             (mine as f64 / theirs as f64 - 1.0) * 100.0,
-            enc.pre_skip(),
             decoded.len(),
             ffdec.len()
         );
@@ -583,11 +551,11 @@ mod tests {
             assert!((mine as f64 / theirs as f64 - 1.0).abs() <= 0.03, "{name}: size {mine} vs {theirs}");
             // Same packets through both decoders: decode the reference packets with mine.
             let mut dec = Decoder::new(&ref_packets[0]).unwrap();
-            dec.set_skip(dec.pre_skip());
             let mut d2 = Vec::new();
             for p in ref_audio {
                 d2.extend(dec.decode(p).unwrap());
             }
+            drop_pre_skip(&mut d2, &ref_packets[0]);
             d2.truncate(ffdec.len());
             let md = d2.iter().zip(&ffdec).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
             assert!(md < 1e-6, "{name}: decoding the reference packets differs from ffmpeg by {md}");

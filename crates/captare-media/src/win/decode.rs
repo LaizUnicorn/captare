@@ -1174,10 +1174,7 @@ impl SoundDec {
             SoundDec::Mf(d) => d.reset()?,
             SoundDec::Own(d) => d.flush(),
             #[cfg(feature = "worker")]
-            SoundDec::Opus(d) => {
-                d.reset();
-                d.set_skip(0);
-            }
+            SoundDec::Opus(d) => d.reset(),
             _ => {}
         }
         Ok(())

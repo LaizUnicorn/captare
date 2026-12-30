@@ -354,10 +354,7 @@ impl OwnSound {
             OwnSound::Flac(_) | OwnSound::Pcm(_) => {}
             OwnSound::Vorbis(d) => d.flush(),
             #[cfg(all(target_os = "linux", feature = "worker"))]
-            OwnSound::Opus(d) => {
-                d.reset();
-                d.set_skip(0);
-            }
+            OwnSound::Opus(d) => d.reset(),
         }
     }
 
