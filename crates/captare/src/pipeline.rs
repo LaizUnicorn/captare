@@ -299,8 +299,8 @@ pub fn alert_unsent(id: &str, body: String, pop: u64, own: Option<&captare_core:
     show_notification_busy(tr("Upload failed").to_string(), body, None, None, actions, true, own, Some(pop), None, cx);
 }
 
-/// A failure that the window it was started from can no longer show (it is closed, or on
-/// another page): its line there, as a notification. In the log already.
+/// A failure whose line in a window the user can't see (the window is closed or in the
+/// background, or on another page): the line, as a notification. In the log already.
 pub fn show_unseen(line: String, cx: &App) {
     show_error("Captare", &anyhow::anyhow!(line), cx);
 }

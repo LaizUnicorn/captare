@@ -302,6 +302,23 @@ pub fn refresh(cx: &mut App) {
     });
 }
 
+/// Show a failure's line in the History window. Where it can't be seen (the window is
+/// closed or in the background), a notification says it too.
+fn show_failure(line: String, cx: &mut App) {
+    // Through the window, not the view: a running scan keeps the view after the window closed.
+    let seen = cx.try_global::<HistoryHandle>().and_then(|g| g.0).and_then(|h| {
+        h.update(cx, |hw, window, cx| {
+            hw.notice = Some(line.clone());
+            cx.notify();
+            window.is_window_active()
+        })
+        .ok()
+    });
+    if seen != Some(true) {
+        crate::pipeline::show_unseen(line, cx);
+    }
+}
+
 pub fn open(cx: &mut App) {
     open_view(false, cx);
 }
@@ -870,12 +887,16 @@ impl HistoryWindow {
         if crate::history_sources::is_scanning() {
             return;
         }
-        self.notice = Some(tr("Scanning Captare folders, archives, and backups…").to_string());
+        let scanning = tr("Scanning Captare folders, archives, and backups…");
+        self.notice = Some(scanning.to_string());
         cx.notify();
         let ent = cx.entity();
         crate::history_sources::scan_all(cx, move |report, cx| {
             ent.update(cx, |hw, cx| {
-                hw.notice = Some(report.summary_line());
+                // A failure that came in during the scan stays.
+                if hw.notice.as_ref().is_none_or(|n| n == scanning) {
+                    hw.notice = Some(report.summary_line());
+                }
                 hw.reload(cx);
                 cx.notify();
             });
@@ -1104,25 +1125,15 @@ impl HistoryWindow {
                 })
                 .await;
             log::info!("history: deleted the files of {} of {total} entries, {} failed", gone.len(), failed.len());
-            let failure = (!failed.is_empty()).then(|| {
+            if !failed.is_empty() {
                 let e = failed.join("; ");
                 crate::trail::error("cannot delete file", &e);
-                trf!("Cannot delete the file: {error}", error = e)
-            });
-            // Closed meanwhile: what is deleted still leaves History, and a failure is still said.
-            let Some(hw) = hw.upgrade() else {
-                return cx.update(|cx| {
-                    crate::ui::main_window::forget_entries(gone, cx);
-                    if let Some(line) = failure {
-                        crate::pipeline::show_unseen(line, cx);
-                    }
-                });
-            };
+                cx.update(|cx| show_failure(trf!("Cannot delete the file: {error}", error = e), cx));
+            }
+            // Closed meanwhile: what is deleted still leaves History.
+            let Some(hw) = hw.upgrade() else { return cx.update(|cx| crate::ui::main_window::forget_entries(gone, cx)) };
             hw.update(cx, |hw, cx| {
                 hw.forget(gone, cx);
-                if failure.is_some() {
-                    hw.notice = failure;
-                }
                 cx.notify();
             });
         })
@@ -1330,33 +1341,23 @@ impl HistoryWindow {
         let name2 = name.clone();
         cx.spawn(async move |this, cx| {
             let res = cx.background_spawn(async move { rename(&old2, &name2) }).await;
-            let res = res.map_err(|e| {
-                crate::trail::error("cannot rename the file", &e);
-                trf!("Cannot rename the file: {error}", error = e)
-            });
-            // Closed meanwhile: a failure is still said.
-            let Some(hw) = this.upgrade() else {
-                if let Err(line) = res {
-                    cx.update(|cx| crate::pipeline::show_unseen(line, cx));
-                }
-                return;
-            };
-            hw.update(cx, |hw, cx| {
-                match res {
-                    Ok(new) => {
-                        log::info!("history: renamed {} to {}", old.display(), new.display());
-                        let p = new.clone();
-                        hw.with_history(cx, move |h| h.set_file_path(id, &p).map_err(Into::into));
-                        if let Some(x) = hw.entries.iter_mut().find(|x| x.id == id) {
-                            x.file_name = name;
-                            x.file_path = Some(new.clone());
-                        }
-                        // A grid card showing the file itself (no thumbnail) follows the new name.
-                        if let Some(img) = hw.grid_images.get_mut(&id).filter(|p| **p == old) {
-                            *img = new;
-                        }
+            if let Err(e) = &res {
+                crate::trail::error("cannot rename the file", e);
+                cx.update(|cx| show_failure(trf!("Cannot rename the file: {error}", error = e), cx));
+            }
+            let _ = this.update(cx, |hw, cx| {
+                if let Ok(new) = res {
+                    log::info!("history: renamed {} to {}", old.display(), new.display());
+                    let p = new.clone();
+                    hw.with_history(cx, move |h| h.set_file_path(id, &p).map_err(Into::into));
+                    if let Some(x) = hw.entries.iter_mut().find(|x| x.id == id) {
+                        x.file_name = name;
+                        x.file_path = Some(new.clone());
                     }
-                    Err(line) => hw.notice = Some(line),
+                    // A grid card showing the file itself (no thumbnail) follows the new name.
+                    if let Some(img) = hw.grid_images.get_mut(&id).filter(|p| **p == old) {
+                        *img = new;
+                    }
                 }
                 cx.notify();
             });

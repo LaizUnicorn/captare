@@ -1388,7 +1388,10 @@ impl MainWindow {
         let ent = cx.entity();
         crate::history_sources::scan_all(cx, move |report, cx| {
             ent.update(cx, |mw, cx| {
-                mw.notice = Some((mw.page, report.summary_line(), false));
+                // A failure that came in during the scan stays.
+                if !matches!(mw.notice, Some((_, _, true))) {
+                    mw.notice = Some((mw.page, report.summary_line(), false));
+                }
                 mw.history_dirty = true;
                 mw.thumbs_checked.clear();
                 mw.stored.clear();
