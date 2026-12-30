@@ -20,9 +20,7 @@ const AOT_AAC_LC: u32 = 2;
 const AOT_AAC_SSR: u32 = 3;
 const AOT_AAC_LTP: u32 = 4;
 const AOT_SBR: u32 = 5;
-const AOT_AAC_SCALABLE: u32 = 6;
 const AOT_ER_AAC_LC: u32 = 17;
-const AOT_ER_AAC_SCALABLE: u32 = 20;
 const AOT_ER_BSAC: u32 = 22;
 const AOT_ER_AAC_LD: u32 = 23;
 const AOT_PS: u32 = 29;
@@ -232,9 +230,6 @@ pub fn decoded(asc: &[u8]) -> Option<(u32, u32)> {
         g.bits(14); // coreCoderDelay
     }
     g.bits(1); // extension_flag
-    if c.object_type == AOT_AAC_SCALABLE || c.object_type == AOT_ER_AAC_SCALABLE {
-        g.bits(3); // layerNr
-    }
     let count = if c.chan_config == 0 {
         g.bits(4); // element_instance_tag
         pce_channels(&mut g)?
