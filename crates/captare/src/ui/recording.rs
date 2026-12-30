@@ -686,6 +686,11 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                 cx.update(|cx| crate::pipeline::play_for(&AppState::config(cx).task_for(workflow.as_deref()), captare_tools::sound::Sound::RecordStart, cx));
             }
         }
+        // A sound button may have been pressed while the start sound played.
+        let asked = sources_of(&cx.update(|cx| settings_for(workflow.as_deref(), cx)), audio);
+        if !gif {
+            [opts.system_audio, opts.microphone] = asked;
+        }
         let own = slot.clone();
         let begun = Instant::now();
         let started = cx

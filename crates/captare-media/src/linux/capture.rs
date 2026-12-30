@@ -681,7 +681,9 @@ impl Cli {
                     bail!("--{opt}-device: unexpected name");
                 }
                 let volume = num(&format!("{opt}-volume"), 1.0)?.clamp(0.0, 4.0);
-                sound.push(SoundOf { sound: s, path: PathBuf::from(p), device, volume, off: get(&format!("{opt}-off")).as_deref() == Some("1") });
+                // `--sound-off` is what an app from before an update says for both.
+                let off = [format!("{opt}-off"), "sound-off".into()].iter().any(|o| get(o).as_deref() == Some("1"));
+                sound.push(SoundOf { sound: s, path: PathBuf::from(p), device, volume, off });
             }
         }
         Ok(Cli { source, cursor: get("cursor").as_deref() != Some("0"), fps, format, encoder, hevc, sound, upscale })
@@ -849,6 +851,8 @@ mod tests {
         // Each source begins on or off by itself.
         let c = cli(&[("rect", "0,0,64,64"), ("sound-system", "a.raw"), ("sound-mic", "b.raw"), ("sound-mic-off", "1")]).unwrap();
         assert_eq!(c.sound.iter().map(|s| s.off).collect::<Vec<_>>(), [false, true]);
+        let c = cli(&[("rect", "0,0,64,64"), ("sound-system", "a.raw"), ("sound-mic", "b.raw"), ("sound-off", "1")]).unwrap();
+        assert!(c.sound.iter().all(|s| s.off));
     }
 
     #[test]

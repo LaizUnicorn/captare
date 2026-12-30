@@ -479,6 +479,8 @@ impl Recorder {
     /// are switched off again, so switching one on tries it again.
     pub fn take_late_missing(&mut self) -> Vec<SoundSource> {
         let missing = self.late_missing.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default();
+        #[cfg(windows)]
+        let missing = [missing, self.audio.as_mut().map(|a| a.take_failed(false)).unwrap_or_default()].concat();
         for &source in &missing {
             self.set_sound(source, false);
         }

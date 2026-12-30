@@ -112,6 +112,8 @@ fn gone(e: &anyhow::Error) -> bool {
 
 /// Stop when Captare sends `q` (as it did to ffmpeg) or closes standard input; a digit
 /// switches the `sound` sources (system, microphone): bit 0 and bit 1 say which are on.
+/// `s` and `m` switch both on and off: an app still running after a package update sends
+/// them to the newer helper.
 fn on_keys(stop: &'static AtomicBool, sound: Option<&'static [AtomicBool; 2]>) {
     std::thread::spawn(move || {
         use std::io::Read;
@@ -120,10 +122,14 @@ fn on_keys(stop: &'static AtomicBool, sound: Option<&'static [AtomicBool; 2]>) {
         loop {
             match input.read(&mut b) {
                 Ok(1) if b[0] != b'q' => {
-                    if let (Some(sound), b'0'..=b'3') = (sound, b[0]) {
-                        for (i, on) in sound.iter().enumerate() {
-                            on.store((b[0] - b'0') & (1 << i) != 0, std::sync::atomic::Ordering::SeqCst);
-                        }
+                    let bits = match b[0] {
+                        b'0'..=b'3' => b[0] - b'0',
+                        b's' => 3,
+                        b'm' => 0,
+                        _ => continue,
+                    };
+                    for (i, on) in sound.into_iter().flatten().enumerate() {
+                        on.store(bits & (1 << i) != 0, std::sync::atomic::Ordering::SeqCst);
                     }
                 }
                 _ => break,
