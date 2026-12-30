@@ -357,7 +357,6 @@ pub(crate) mod testutil {
 mod tests {
     use super::testutil::*;
     use super::*;
-    use std::process::Command;
 
     fn settings(w: u32, h: u32) -> Settings {
         Settings {
@@ -490,84 +489,6 @@ mod tests {
         }
     }
 
-    /// Same input through the reference `ffmpeg -c:v libx265` and through this wrapper.
-    #[test]
-    fn x265_matches_ffmpeg() {
-        let Some(ff) = ref_ffmpeg() else { return };
-        let (w, h, n) = (1366usize, 768usize, 90usize);
-        let dir = scratch("x265");
-        let mut raw = Vec::new();
-        for i in 0..n {
-            raw.extend(picture(w, h, i));
-        }
-        let input = dir.join("in.yuv");
-        std::fs::write(&input, &raw).unwrap();
-        let reference = dir.join("ref.hevc");
-        let size = format!("{w}x{h}");
-        let o = run(Command::new(&ff).args(["-hide_banner", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", &size, "-r", "30", "-i"]).arg(&input).args([
-            "-c:v",
-            "libx265",
-            "-crf",
-            "28",
-            "-preset",
-            "veryfast",
-            "-x265-params",
-            "log-level=error",
-            "-g",
-            "60",
-            "-f",
-            "hevc",
-        ]).arg(&reference));
-        let _ = o;
-        // `-f hevc` has no global header: x265 repeats the headers in the stream.
-        let s = Settings { global_headers: false, ..settings(w as u32, h as u32) };
-        let (headers, frames) = encode_all(&s, n);
-        let mut ours = Vec::new();
-        for f in &frames {
-            ours.extend_from_slice(&f.data);
-        }
-        let ours_path = dir.join("ours.hevc");
-        std::fs::write(&ours_path, &ours).unwrap();
-        // And with global headers: headers once, then the frames.
-        let mut ours_g = headers.clone();
-        let (_, frames_g) = encode_all(&settings(w as u32, h as u32), n);
-        for f in &frames_g {
-            ours_g.extend_from_slice(&f.data);
-        }
-        let ours_g_path = dir.join("ours-global.hevc");
-        std::fs::write(&ours_g_path, &ours_g).unwrap();
-
-        let refdata = std::fs::read(&reference).unwrap();
-        let info = |s: &[u8]| -> String {
-            hevc_nals(s).iter().find(|n| n.0 == 39).map(|n| String::from_utf8_lossy(n.1).chars().filter(|c| !c.is_control()).collect()).unwrap_or_default()
-        };
-        let (ri, oi) = (info(&refdata), info(&ours));
-        eprintln!("reference SEI: {}", &ri[ri.find("x265").unwrap_or(0)..]);
-        eprintln!("our SEI:       {}", &oi[oi.find("x265").unwrap_or(0)..]);
-        // Everything but the info SEI (which names the compiler).
-        let strip = |s: &[u8]| -> Vec<u8> { hevc_nals(s).iter().filter(|n| n.0 != 39).flat_map(|n| n.1.iter().copied()).collect() };
-        let identical = strip(&refdata) == strip(&ours);
-        eprintln!("sizes: reference {} ours {} ours-global {}; identical apart from the info SEI: {identical}", refdata.len(), ours.len(), ours_g.len());
-
-        let decode = |p: &std::path::Path| -> Vec<u8> {
-            let out = dir.join(format!("{}.yuv", p.file_stem().unwrap().to_string_lossy()));
-            run(Command::new(&ff).args(["-hide_banner", "-v", "error", "-y", "-i"]).arg(p).args(["-f", "rawvideo", "-pix_fmt", "yuv420p"]).arg(&out));
-            std::fs::read(&out).unwrap()
-        };
-        let (dr, d_o, dg) = (decode(&reference), decode(&ours_path), decode(&ours_g_path));
-        let (pr, po, pg) = (psnr(&raw, &dr), psnr(&raw, &d_o), psnr(&raw, &dg));
-        eprintln!("PSNR vs source: reference {pr:.3} dB, ours {po:.3} dB, ours-global {pg:.3} dB");
-        assert_eq!(dr.len(), raw.len());
-        assert_eq!(d_o.len(), raw.len());
-        assert_eq!(dg.len(), raw.len());
-        assert!((pr - po).abs() <= 0.1, "PSNR differs: {pr} vs {po}");
-        assert!((pr - pg).abs() <= 0.1, "PSNR differs: {pr} vs {pg}");
-        let ratio = ours.len() as f64 / refdata.len() as f64;
-        assert!((0.97..=1.03).contains(&ratio), "size ratio {ratio}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Release-mode speed: `cargo test --release -p captare-codecs x265_speed -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn x265_speed() {

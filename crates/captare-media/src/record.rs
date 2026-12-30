@@ -439,6 +439,8 @@ mod tests {
         ];
         // The second size is 16 macroblocks wide: x264 with all the processor has, AVX-512 too.
         let runs = cases.iter().map(|c| (174u32, 98u32, 75, c)).chain(cases.iter().filter(|c| c.1 == Kind::X264).map(|c| (256, 144, 75, c)));
+        // x265 at a size a screen recording has.
+        let runs = runs.chain(cases.iter().filter(|c| c.1 == Kind::X265).map(|c| (1366, 768, 30, c)));
         // Short recordings: fewer pictures than an encoder takes at once.
         let runs = runs.chain(cases.iter().flat_map(|c| [1, 2, 7, 11, 24].map(|n| (174, 98, n, c))));
         for (w, h, n, (name, kind, format, args)) in runs {
