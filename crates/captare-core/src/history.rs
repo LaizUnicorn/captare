@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Local, NaiveDate, TimeZone};
+use chrono::{DateTime, Datelike as _, Local, NaiveDate, TimeZone, Timelike as _};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,12 @@ pub struct HistoryEntry {
     /// upload's own tokens, never account credentials).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
+    /// The program whose window was captured (its short name, as `%pn` in file names) and
+    /// the window's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_title: Option<String>,
 }
 
 /// The most text an entry keeps (256 KiB): enough for any page of text, small next to a
@@ -128,7 +134,16 @@ impl HistoryEntry {
             text: None,
             uploader: None,
             handle: None,
+            program: None,
+            window_title: None,
         }
+    }
+
+    /// Note the captured window, as the names for file names have it.
+    pub fn of_window(&mut self, names: &crate::naming::NameContext) {
+        let tidy = |s: String| Some(s.chars().filter(|c| !c.is_control()).take(300).collect::<String>().trim().to_string()).filter(|s| !s.is_empty());
+        self.program = names.process_name.as_deref().map(crate::naming::program_name).and_then(tidy);
+        self.window_title = names.window_title.clone().and_then(tidy).filter(|_| self.program.is_some());
     }
 
     /// A text entry for `text`: named after its first line, the text kept for searching.
@@ -169,6 +184,8 @@ pub struct HistoryQuery {
     pub search: Option<String>,
     pub kind: Option<EntryKind>,
     pub host: Option<String>,
+    /// Only captures of this program.
+    pub program: Option<String>,
     pub favorites_only: bool,
     /// Only entries created at or after this time.
     pub since: Option<DateTime<Local>>,
@@ -213,6 +230,26 @@ pub struct HistoryStats {
     pub by_day: Vec<(NaiveDate, u64)>,
     /// Entries per file extension (lower case, without the dot), most first.
     pub by_extension: Vec<(String, u64)>,
+    /// Captures per program, most first.
+    pub by_program: Vec<(String, u64)>,
+    /// Entries per hour of the day, and per day of the week (from Monday).
+    pub by_hour: [u64; 24],
+    pub by_weekday: [u64; 7],
+}
+
+impl HistoryStats {
+    /// Days in a row with entries: up to `today` (or yesterday, while today has none yet),
+    /// and the most there ever were.
+    pub fn streaks(&self, today: NaiveDate) -> (u32, u32) {
+        let (mut run, mut longest, mut last) = (0, 0, None::<NaiveDate>);
+        for (d, _) in &self.by_day {
+            run = if last.and_then(|l| l.succ_opt()) == Some(*d) { run + 1 } else { 1 };
+            longest = longest.max(run);
+            last = Some(*d);
+        }
+        let goes_on = last.is_some_and(|l| l == today || l.succ_opt() == Some(today));
+        (if goes_on { run } else { 0 }, longest)
+    }
 }
 
 impl History {
@@ -283,6 +320,21 @@ impl History {
              );
              CREATE INDEX IF NOT EXISTS archive_files_archive ON archive_files(archive);
              CREATE INDEX IF NOT EXISTS archive_files_history ON archive_files(history_id);
+             CREATE TABLE IF NOT EXISTS backup_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL,
+                member TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                modified INTEGER NOT NULL,
+                history_id INTEGER,
+                dest TEXT,
+                remote TEXT,
+                remote_size INTEGER,
+                mirror INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS backup_files_source ON backup_files(source);
+             CREATE INDEX IF NOT EXISTS backup_files_history ON backup_files(history_id);
              CREATE TABLE IF NOT EXISTS file_hashes (
                 path TEXT PRIMARY KEY,
                 hash TEXT NOT NULL,
@@ -335,6 +387,12 @@ impl History {
             conn.execute_batch("ALTER TABLE history ADD COLUMN found_path TEXT;")?;
             log::debug!("history database: added the files found in the capture folders");
         }
+        if !history_cols.iter().any(|c| c == "imported") {
+            conn.execute_batch("BEGIN; ALTER TABLE history ADD COLUMN program TEXT; ALTER TABLE history ADD COLUMN window_title TEXT; ALTER TABLE history ADD COLUMN imported INTEGER; COMMIT;")?;
+            log::debug!("history database: added the captured windows");
+        }
+        // Holds both, so a search in them reads nothing else.
+        conn.execute_batch("CREATE INDEX IF NOT EXISTS history_window ON history(program, window_title) WHERE program IS NOT NULL;")?;
         conn.execute_batch(found::TABLES)?;
         if !archive_cols.iter().any(|c| c == "dest") {
             conn.execute_batch("ALTER TABLE archive_files ADD COLUMN dest TEXT; ALTER TABLE archive_files ADD COLUMN remote TEXT;")?;
@@ -367,8 +425,8 @@ impl History {
     fn insert(&self, e: &HistoryEntry) -> rusqlite::Result<i64> {
         self.conn.execute(
             "INSERT INTO history (kind, created, file_path, file_name, url, thumbnail_url,
-                deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text, uploader, handle)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text, uploader, handle, program, window_title)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 e.kind.as_str(),
                 e.created.timestamp_millis(),
@@ -388,6 +446,8 @@ impl History {
                 e.text,
                 e.uploader,
                 e.handle,
+                e.program,
+                e.window_title,
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -408,6 +468,15 @@ impl History {
         } else {
             log::debug!("entry {} updated after its upload to {}", e.id, e.host.as_deref().unwrap_or("an unnamed destination"));
         }
+        Ok(())
+    }
+
+    /// What the user changed about an entry by hand: its type, destination and links.
+    pub fn set_links(&self, e: &HistoryEntry) -> Result<()> {
+        self.conn.execute(
+            "UPDATE history SET kind=?2, host=?3, url=?4, short_url=?5, thumbnail_url=?6, deletion_url=?7 WHERE id=?1",
+            params![e.id, e.kind.as_str(), e.host, e.url, e.short_url, e.thumbnail_url, e.deletion_url],
+        )?;
         Ok(())
     }
 
@@ -498,10 +567,27 @@ impl History {
         Ok(self.conn.query_row("SELECT MIN(verified) FROM file_hashes", [], |r| r.get(0))?)
     }
 
-    /// A full check of the file at `path` ended: its contents matched (`corrupt` false) or not.
-    pub fn set_hash_checked(&self, path: &Path, corrupt: bool, now: i64) -> Result<()> {
-        self.conn.execute("UPDATE file_hashes SET verified=?2, corrupt=?3 WHERE path=?1", params![path.to_string_lossy().into_owned(), now, corrupt])?;
-        Ok(())
+    /// A check of the file at `path` against the record `old` ended with `new`. Kept only while
+    /// `old` is still the record: a file written again or accepted during the check has a newer
+    /// one, which the check says nothing about. Returns whether it was kept.
+    pub fn update_hash(&self, path: &Path, old: &crate::integrity::Record, new: &crate::integrity::Record) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE file_hashes SET hash=?2, size=?3, modified=?4, verified=?5, corrupt=?6 WHERE path=?1 AND hash=?7 AND size=?8 AND modified=?9 AND verified=?10 AND corrupt=?11",
+            params![
+                path.to_string_lossy().into_owned(),
+                new.hash,
+                new.size as i64,
+                new.modified,
+                new.verified,
+                new.corrupt,
+                old.hash,
+                old.size as i64,
+                old.modified,
+                old.verified,
+                old.corrupt
+            ],
+        )?;
+        Ok(n > 0)
     }
 
     /// Forget the hash of the file at `path` (deleted by Captare, or accepted as it is now).
@@ -531,6 +617,7 @@ impl History {
         self.conn.execute("DELETE FROM file_hashes WHERE path=(SELECT file_path FROM history WHERE id=?1)", params![id])?;
         self.conn.execute("DELETE FROM history WHERE id=?1", params![id])?;
         self.conn.execute("UPDATE archive_files SET history_id=NULL WHERE history_id=?1", params![id])?;
+        self.conn.execute("UPDATE backup_files SET history_id=NULL WHERE history_id=?1", params![id])?;
         log::debug!("entry {id} deleted");
         Ok(())
     }
@@ -543,6 +630,7 @@ impl History {
         let n = text_index::clear(&self.conn, self.indexed.get())?;
         self.found_cleared()?;
         self.conn.execute("UPDATE archive_files SET history_id=NULL", [])?;
+        self.conn.execute("UPDATE backup_files SET history_id=NULL", [])?;
         if let Err(e) = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
             log::warn!("history cleared, but its write-ahead file couldn't be emptied: {e}");
         }
@@ -565,14 +653,25 @@ impl History {
         let favorites: i64 = self.conn.query_row("SELECT COUNT(*) FROM history WHERE favorite = 1", [], |r| r.get(0))?;
         let extra = self.count()? as i64 - found - favorites - i64::from(max);
         if extra > 0 {
-            let mut stmt = self.conn.prepare(&format!("DELETE FROM history WHERE id IN (SELECT id FROM history WHERE favorite = 0 AND NOT ({}) ORDER BY created, id LIMIT ?1) RETURNING id", found::ONLY_FOUND))?;
-            for id in stmt.query_map(params![extra], |r| r.get::<_, i64>(0))? {
-                ids.push(id?);
+            let mut stmt = self.conn.prepare(&format!("DELETE FROM history WHERE id IN (SELECT id FROM history WHERE favorite = 0 AND NOT ({}) ORDER BY created, id LIMIT ?1) RETURNING id, file_path", found::ONLY_FOUND))?;
+            let mut files = Vec::new();
+            for row in stmt.query_map(params![extra], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))? {
+                let (id, path) = row?;
+                ids.push(id);
+                if let Some(p) = path {
+                    files.push(p);
+                }
+            }
+            if !files.is_empty() {
+                let mut del_hash = self.conn.prepare("DELETE FROM file_hashes WHERE path=?1")?;
+                files.iter().try_for_each(|p| del_hash.execute(params![p]).map(drop))?;
             }
         }
         if !ids.is_empty() {
             log::debug!("removed {} entries beyond the newest {max}", ids.len());
             let mut stmt = self.conn.prepare("UPDATE archive_files SET history_id=NULL WHERE history_id=?1")?;
+            ids.iter().try_for_each(|id| stmt.execute(params![id]).map(drop))?;
+            let mut stmt = self.conn.prepare("UPDATE backup_files SET history_id=NULL WHERE history_id=?1")?;
             ids.iter().try_for_each(|id| stmt.execute(params![id]).map(drop))?;
         }
         Ok(ids)
@@ -633,21 +732,27 @@ impl History {
             _ => None,
         };
         let by_id = narrowed.is_some();
-        if let Some(terms) = narrowed {
-            sql.push_str(" AND id IN (SELECT rowid FROM history_text WHERE history_text MATCH ?)");
-            args.push(terms.into());
-        }
         let search = q.search.as_deref().map(Search::new).filter(|s| !s.is_empty());
         // SQLite's LIKE ignores case for ASCII letters only: other text is searched as
         // wildcards are, upper or lower case.
-        if let Some(s) = search.as_ref().filter(|s| !s.is_plain() || !q.search.as_deref().unwrap_or_default().is_ascii()) {
+        let typed = search.as_ref().filter(|s| !s.is_plain() || !q.search.as_deref().unwrap_or_default().is_ascii());
+        // Parameterized LIKE with escaped wildcards - no SQL injection, no wildcard abuse.
+        let plain = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty() && typed.is_none()).map(|s| format!("%{}%", s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
+        if let Some(s) = typed {
             self.add_search(s)?;
-            sql.push_str(" AND (fits(file_name) OR fits(url) OR fits(short_url) OR fits(text) OR tags_fit(tags))");
-        } else if let Some(s) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            // Parameterized LIKE with escaped wildcards - no SQL injection, no wildcard abuse.
-            let pat = format!("%{}%", s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-            sql.push_str(" AND (file_name LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR short_url LIKE ? ESCAPE '\\' OR text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')");
-            args.extend([pat.clone().into(), pat.clone().into(), pat.clone().into(), pat.clone().into(), pat.into()]);
+        }
+        // The program and window title aren't in the text index: their own small one is read.
+        let in_window = if typed.is_some() { "fits(program) OR fits(window_title)" } else { "program LIKE ? ESCAPE '\\' OR window_title LIKE ? ESCAPE '\\'" };
+        if let Some(terms) = narrowed {
+            sql.push_str(&format!(" AND (id IN (SELECT rowid FROM history_text WHERE history_text MATCH ?) OR id IN (SELECT id FROM history WHERE program IS NOT NULL AND ({in_window})))"));
+            args.push(terms.into());
+            args.extend(plain.iter().flat_map(|p| [p.clone().into(), p.clone().into()]));
+        }
+        if typed.is_some() {
+            sql.push_str(&format!(" AND (fits(file_name) OR fits(url) OR fits(short_url) OR fits(text) OR tags_fit(tags) OR {in_window})"));
+        } else if let Some(pat) = plain {
+            sql.push_str(&format!(" AND (file_name LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR short_url LIKE ? ESCAPE '\\' OR text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR {in_window})"));
+            args.extend(std::iter::repeat_n(rusqlite::types::Value::from(pat), 7));
         }
         if let Some(k) = q.kind {
             sql.push_str(" AND kind = ?");
@@ -656,6 +761,10 @@ impl History {
         if let Some(h) = &q.host {
             sql.push_str(" AND host = ?");
             args.push(h.clone().into());
+        }
+        if let Some(p) = &q.program {
+            sql.push_str(" AND program = ?");
+            args.push(p.clone().into());
         }
         if q.favorites_only {
             sql.push_str(" AND favorite = 1");
@@ -716,6 +825,11 @@ impl History {
             }
         }
         {
+            let mut stmt = self.conn.prepare("SELECT program, COUNT(*) FROM history WHERE program IS NOT NULL GROUP BY program ORDER BY COUNT(*) DESC, program")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+            st.by_program = rows.collect::<std::result::Result<_, _>>()?;
+        }
+        {
             // Group by local calendar day in Rust (SQLite has no local-time zone knowledge).
             let mut stmt = self.conn.prepare("SELECT created FROM history")?;
             let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
@@ -723,6 +837,8 @@ impl History {
             for r in rows {
                 if let Some(t) = Local.timestamp_millis_opt(r?).single() {
                     *days.entry(t.date_naive()).or_default() += 1;
+                    st.by_hour[t.hour() as usize] += 1;
+                    st.by_weekday[t.weekday().num_days_from_monday() as usize] += 1;
                 }
             }
             st.by_day = days.into_iter().collect();
@@ -747,7 +863,7 @@ impl History {
     /// Ids of the entries whose local file is `path`.
     pub fn ids_for_file(&self, path: &Path) -> Result<Vec<i64>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id FROM history WHERE file_path=?1 COLLATE {0} AND file_path=?1 UNION ALL SELECT id FROM history WHERE found_path=?1 COLLATE {0} AND found_path=?1",
+            "SELECT id FROM history WHERE file_path=?1 COLLATE {0} UNION ALL SELECT id FROM history WHERE found_path=?1 COLLATE {0}",
             text_index::PATHS
         ))?;
         let rows = stmt.query_map(params![path.to_string_lossy()], |r| r.get(0))?;
@@ -869,6 +985,176 @@ impl History {
         Ok(())
     }
 
+    /// History entry ids that have at least one archived copy recorded.
+    pub fn all_archived_history_ids(&self) -> Result<std::collections::HashSet<i64>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT history_id FROM archive_files WHERE history_id IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Archive paths already recorded in `archive_files`.
+    pub fn archive_sources(&self) -> Result<std::collections::HashSet<PathBuf>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT archive FROM archive_files")?;
+        let rows = stmt.query_map([], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Record files kept in a backup (archive or mirror), in one transaction.
+    pub fn add_backup_files(&self, files: &[BackupFile]) -> Result<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut exists = tx.prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM backup_files WHERE source=?1 AND member=?2 AND history_id IS ?3)",
+            )?;
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO backup_files (source, member, kind, size, modified, history_id, dest, remote, remote_size, mirror)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )?;
+            for f in files {
+                let src = f.source.to_string_lossy();
+                if exists.query_row(params![src.as_ref(), f.member, f.history_id], |r| r.get::<_, bool>(0))? {
+                    continue;
+                }
+                stmt.execute(params![
+                    src.as_ref(),
+                    f.member,
+                    f.kind.as_str(),
+                    f.size as i64,
+                    f.modified.timestamp_millis(),
+                    f.history_id,
+                    f.remote.as_ref().map(|r| r.dest.as_str()),
+                    f.remote.as_ref().map(|r| r.path.as_str()),
+                    f.remote.as_ref().and_then(|r| r.size).map(|s| s as i64),
+                    f.mirror,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        log::debug!("{} backup files recorded", files.len());
+        Ok(())
+    }
+
+    /// Replace all recorded rows for one backup source (used when re-indexing a mirror file).
+    pub fn replace_backup_source(&self, source: &Path, files: &[BackupFile]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM backup_files WHERE source=?1", params![source.to_string_lossy()])?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO backup_files (source, member, kind, size, modified, history_id, dest, remote, remote_size, mirror)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )?;
+            for f in files {
+                stmt.execute(params![
+                    f.source.to_string_lossy(),
+                    f.member,
+                    f.kind.as_str(),
+                    f.size as i64,
+                    f.modified.timestamp_millis(),
+                    f.history_id,
+                    f.remote.as_ref().map(|r| r.dest.as_str()),
+                    f.remote.as_ref().map(|r| r.path.as_str()),
+                    f.remote.as_ref().and_then(|r| r.size).map(|s| s as i64),
+                    f.mirror,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// All archived copies for a history entry, newest first (for fallback if the newest is gone).
+    pub fn archived_all_for(&self, history_id: i64) -> Result<Vec<ArchivedFile>> {
+        let mut stmt = self.conn.prepare(&format!("SELECT {ARCHIVE_COLS} FROM archive_files WHERE history_id=?1 ORDER BY (dest IS NOT NULL) ASC, id DESC"))?;
+        let rows = stmt.query_map(params![history_id], row_to_archived)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Best backup copy for a history entry (prefers local mirror, then local archive, then remote).
+    pub fn backup_for(&self, history_id: i64) -> Result<Option<BackupFile>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {BACKUP_COLS} FROM backup_files WHERE history_id=?1
+                     ORDER BY (dest IS NOT NULL) ASC, mirror DESC, modified DESC, id DESC LIMIT 1"
+                ),
+                params![history_id],
+                row_to_backup,
+            )
+            .optional()?)
+    }
+
+    /// All backup copies for a history entry, ordered local mirror → local archive → remote.
+    pub fn backup_all_for(&self, history_id: i64) -> Result<Vec<BackupFile>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {BACKUP_COLS} FROM backup_files WHERE history_id=?1
+             ORDER BY (dest IS NOT NULL) ASC, mirror DESC, modified DESC, id DESC"
+        ))?;
+        let rows = stmt.query_map(params![history_id], row_to_backup)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// History entry ids that have at least one backup copy recorded, and whether a local
+    /// mirror copy exists for each.
+    pub fn all_backup_history_kinds(&self) -> Result<std::collections::HashMap<i64, bool>> {
+        let mut stmt = self.conn.prepare("SELECT history_id, MAX(mirror) FROM backup_files WHERE history_id IS NOT NULL GROUP BY history_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// History entry ids that have at least one backup copy recorded.
+    pub fn all_backup_history_ids(&self) -> Result<std::collections::HashSet<i64>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT history_id FROM backup_files WHERE history_id IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Backup archive or mirror paths already recorded in `backup_files`.
+    pub fn backup_sources(&self) -> Result<std::collections::HashSet<PathBuf>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT source FROM backup_files")?;
+        let rows = stmt.query_map([], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Forget a backup archive or mirror file (removed by retention or deleted).
+    pub fn forget_backup_source(&self, source: &Path) -> Result<()> {
+        let n = self.conn.execute("DELETE FROM backup_files WHERE source=?1", params![source.to_string_lossy()])?;
+        log::debug!("forgot the {n} files of backup {}", source.display());
+        Ok(())
+    }
+
+    /// Find history entries matching a file name and byte size (used when scanning
+    /// unindexed archives or backups to link back to existing entries without duplicating).
+    pub fn ids_for_name_and_size(&self, file_name: &str, size: u64) -> Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM history WHERE file_name=?1 COLLATE NOCASE AND size=?2")?;
+        let rows = stmt.query_map(params![file_name, size as i64], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Whether an archive source already has a row for `member`.
+    pub fn has_archived_member(&self, archive: &Path, member: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM archive_files WHERE archive=?1 AND member=?2)",
+            params![archive.to_string_lossy(), member],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The programs captured, by name.
+    pub fn programs(&self) -> Result<Vec<String>> {
+        // As for the hosts below.
+        let mut stmt = self.conn.prepare(
+            "WITH RECURSIVE p(program) AS (SELECT MIN(program) FROM history WHERE program IS NOT NULL
+                UNION ALL SELECT (SELECT MIN(program) FROM history WHERE program > p.program) FROM p WHERE p.program IS NOT NULL)
+             SELECT program FROM p WHERE program IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     pub fn hosts(&self) -> Result<Vec<String>> {
         // From one host to the next by their index, without reading the entries between.
         let mut stmt = self.conn.prepare(
@@ -882,6 +1168,57 @@ impl History {
 }
 
 const ARCHIVE_COLS: &str = "id, archive, member, kind, size, modified, history_id, dest, remote, remote_size";
+const BACKUP_COLS: &str = "id, source, member, kind, size, modified, history_id, dest, remote, remote_size, mirror";
+
+/// A file kept inside a backup (either a Full/Changes backup archive or a mirror copy).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackupFile {
+    pub id: i64,
+    /// Backup archive path, or local mirror file path (display name when `remote` is `Some`).
+    pub source: PathBuf,
+    /// Path inside the backup archive (`Screenshots/...`), or mirror relative path.
+    pub member: String,
+    pub kind: EntryKind,
+    pub size: u64,
+    pub modified: DateTime<Local>,
+    pub history_id: Option<i64>,
+    pub remote: Option<RemoteArchive>,
+    /// True when stored as a standalone file (plain or `.age`) in a mirror backup.
+    pub mirror: bool,
+}
+
+impl BackupFile {
+    /// The file name without folders inside the backup.
+    pub fn file_name(&self) -> &str {
+        let name = if self.member.is_empty() {
+            self.source.file_name().and_then(|n| n.to_str()).unwrap_or("")
+        } else {
+            self.member.rsplit('/').next().unwrap_or(&self.member)
+        };
+        name.strip_suffix(".age").or_else(|| name.strip_suffix(".AGE")).unwrap_or(name)
+    }
+}
+
+fn row_to_backup(r: &rusqlite::Row<'_>) -> rusqlite::Result<BackupFile> {
+    let source: String = r.get(1)?;
+    let kind: String = r.get(3)?;
+    let size: i64 = r.get(4)?;
+    let modified: i64 = r.get(5)?;
+    Ok(BackupFile {
+        id: r.get(0)?,
+        source: PathBuf::from(source),
+        member: r.get(2)?,
+        kind: EntryKind::parse(&kind),
+        size: size.max(0) as u64,
+        modified: Local.timestamp_millis_opt(modified).single().unwrap_or_else(Local::now),
+        history_id: r.get(6)?,
+        remote: match (r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?) {
+            (Some(dest), Some(path)) => Some(RemoteArchive { dest, path, size: r.get::<_, Option<i64>>(9)?.and_then(|s| u64::try_from(s).ok()) }),
+            _ => None,
+        },
+        mirror: r.get(10)?,
+    })
+}
 
 /// Where an archive kept on a destination (not on this computer) is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -947,7 +1284,7 @@ fn row_to_archived(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArchivedFile> {
     })
 }
 
-const COLS: &str = "id, kind, created, COALESCE(file_path, found_path), file_name, url, thumbnail_url, deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text, uploader, handle";
+const COLS: &str = "id, kind, created, COALESCE(file_path, found_path), file_name, url, thumbnail_url, deletion_url, short_url, host, width, height, size, tags, favorite, remote_name, text, uploader, handle, program, window_title";
 
 fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
     let kind: String = r.get(1)?;
@@ -974,6 +1311,8 @@ fn row_to_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
         text: r.get(16)?,
         uploader: r.get(17)?,
         handle: r.get(18)?,
+        program: r.get(19)?,
+        window_title: r.get(20)?,
     })
 }
 
@@ -996,7 +1335,10 @@ mod tests {
         assert_eq!(h.hash_record(Path::new("/shots/bug2.png")).unwrap(), Some(rec.clone()));
         assert_eq!(h.hash_record(Path::new("/shots/bug.png")).unwrap(), None);
         assert_eq!(h.hashes_due(1, 10).unwrap().len(), 1);
-        h.set_hash_checked(Path::new("/shots/bug2.png"), true, 50).unwrap();
+        let checked = crate::integrity::Record { verified: 50, corrupt: true, ..rec.clone() };
+        assert!(h.update_hash(Path::new("/shots/bug2.png"), &rec, &checked).unwrap());
+        // It isn't the record any more: what a check of it found is not kept.
+        assert!(!h.update_hash(Path::new("/shots/bug2.png"), &rec, &rec).unwrap());
         assert!(h.hashes_due(50, 10).unwrap().is_empty());
         assert!(h.hash_record(Path::new("/shots/bug2.png")).unwrap().unwrap().corrupt);
         // Listed by an entry: kept; an unlisted one is forgotten.
@@ -1008,6 +1350,53 @@ mod tests {
         h.update_urls(&e).unwrap();
         let back = h.get(e.id).unwrap().unwrap();
         assert_eq!((back.file_path, back.url.as_deref()), (Some(PathBuf::from("/shots/bug.png")), Some("https://x.example/a")));
+    }
+
+    #[test]
+    fn backup_files_prefer_local_mirror_and_clear_with_history() {
+        let h = History::open_in_memory().unwrap();
+        let mut e = HistoryEntry::new(EntryKind::Image, "shot.png");
+        e.size = Some(42);
+        let id = h.add(&e).unwrap();
+        assert_eq!(h.ids_for_name_and_size("SHOT.PNG", 42).unwrap(), vec![id]);
+
+        let now = Local::now();
+        let remote = BackupFile {
+            id: 0,
+            source: PathBuf::from("S3/Captare Backup 2026-01-01 0000 Full.7z"),
+            member: "Screenshots/shot.png".into(),
+            kind: EntryKind::Image,
+            size: 42,
+            modified: now,
+            history_id: Some(id),
+            remote: Some(RemoteArchive { dest: "s3".into(), path: "b/full.7z".into(), size: Some(100) }),
+            mirror: false,
+        };
+        let local_arch = BackupFile {
+            source: PathBuf::from("/backups/Captare Backup 2026-01-01 0000 Full.7z"),
+            remote: None,
+            ..remote.clone()
+        };
+        let local_mirror = BackupFile {
+            source: PathBuf::from("/backups/Captare Mirror/Screenshots/shot.png"),
+            mirror: true,
+            ..local_arch.clone()
+        };
+        h.add_backup_files(&[remote.clone(), local_arch.clone(), local_mirror.clone()]).unwrap();
+        // Duplicates are skipped.
+        h.add_backup_files(std::slice::from_ref(&local_mirror)).unwrap();
+        assert_eq!(h.backup_sources().unwrap().len(), 3);
+        assert_eq!(h.all_backup_history_ids().unwrap(), std::collections::HashSet::from([id]));
+        // Local mirror wins over local archive, which wins over remote.
+        assert_eq!(h.backup_for(id).unwrap().unwrap().source, local_mirror.source);
+        h.forget_backup_source(&local_mirror.source).unwrap();
+        assert_eq!(h.backup_for(id).unwrap().unwrap().source, local_arch.source);
+        h.forget_backup_source(&local_arch.source).unwrap();
+        assert_eq!(h.backup_for(id).unwrap().unwrap().source, remote.source);
+        // Deleting the history entry detaches backup rows without deleting them.
+        h.delete(id).unwrap();
+        assert!(h.backup_for(id).unwrap().is_none());
+        assert_eq!(h.backup_sources().unwrap().len(), 1);
     }
 
     #[test]
@@ -1274,5 +1663,60 @@ mod tests {
         assert_eq!((found(r"/_\d{2}\./", 0, 0), found("tri?", 0, 0), found("?id=5", 0, 0)), (1, 1, 1));
         // Pages count only what fits, another search replaces the last one, and a mistake finds nothing.
         assert_eq!((found("shot*", 1, 1), found("shot*", 1, 2), found("note*", 0, 0), found("/(/", 0, 0), found(" shot ", 0, 0)), (1, 0, 1, 0, 2));
+    }
+
+    #[test]
+    fn captured_windows_are_kept_searched_and_counted() {
+        let h = History::open_in_memory().unwrap();
+        let add = |name: &str, program: Option<&str>, title: &str| {
+            let mut e = HistoryEntry::new(EntryKind::Image, name);
+            e.of_window(&crate::naming::NameContext { process_name: program.map(Into::into), window_title: Some(title.into()), ..Default::default() });
+            h.add(&e).unwrap()
+        };
+        let a = add("a.png", Some("Browser.exe"), "Holiday\u{7} plans");
+        let b = add("holiday.png", Some("editor"), "notes_1");
+        let c = add("c.png", None, "nobody's");
+        let e = h.get(a).unwrap().unwrap();
+        assert_eq!((e.program.as_deref(), e.window_title.as_deref()), (Some("browser"), Some("Holiday plans")));
+        assert_eq!(h.get(c).unwrap().unwrap().window_title, None);
+        let find = |s: &str| {
+            let mut v = h.ids(&HistoryQuery { search: Some(s.into()), ..Default::default() }).unwrap();
+            assert_eq!(v.len(), h.query(&HistoryQuery { search: Some(s.into()), ..Default::default() }).unwrap().len(), "{s}");
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(find("holiday"), [a, b]);
+        assert_eq!(find("browser"), [a]);
+        assert_eq!(find("s_1"), [b]);
+        assert_eq!(find("br"), [a]);
+        assert_eq!(find("*plans"), [a]);
+        assert!(find("nobody").is_empty());
+        assert_eq!(h.ids(&HistoryQuery { program: Some("editor".into()), ..Default::default() }).unwrap(), [b]);
+        assert_eq!(h.programs().unwrap(), ["browser", "editor"]);
+        let st = h.stats().unwrap();
+        assert_eq!(st.by_program, [("browser".to_string(), 1), ("editor".to_string(), 1)]);
+        assert_eq!((st.by_hour.iter().sum::<u64>(), st.by_weekday.iter().sum::<u64>()), (3, 3));
+    }
+
+    #[test]
+    fn streaks_are_days_in_a_row() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 3, d).unwrap();
+        let st = HistoryStats { by_day: [1, 2, 3, 7, 8].map(|d| (day(d), 1)).into(), ..Default::default() };
+        assert_eq!(st.streaks(day(8)), (2, 3));
+        assert_eq!(st.streaks(day(9)), (2, 3));
+        assert_eq!(st.streaks(day(10)), (0, 3));
+        assert_eq!(HistoryStats::default().streaks(day(1)), (0, 0));
+    }
+
+    #[test]
+    fn links_can_be_changed_by_hand() {
+        let h = History::open_in_memory().unwrap();
+        let mut e = HistoryEntry::new(EntryKind::Image, "a.png");
+        e.id = h.add(&e).unwrap();
+        (e.kind, e.url, e.host) = (EntryKind::File, Some("https://h.example/new".into()), Some("h.example".into()));
+        h.set_links(&e).unwrap();
+        let got = h.get(e.id).unwrap().unwrap();
+        assert_eq!((got.kind, got.url, got.host), (e.kind, e.url, e.host));
+        assert_eq!(h.ids(&HistoryQuery { search: Some("example/new".into()), ..Default::default() }).unwrap(), [e.id]);
     }
 }

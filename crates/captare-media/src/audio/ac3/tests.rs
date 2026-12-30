@@ -129,8 +129,9 @@ fn encoded_like_ffmpeg() {
     assert!(failed.is_empty(), "{} of {} differ:\n{}", failed.len(), cases.len(), failed.join("\n"));
 }
 
-/// Recordings from the world: FFmpeg's conformance samples in the directory `CAPTARE_FATE_AC3`
-/// (its folders `ac3` and `eac3`). The decoder alone; then the files, and copies of them in
+/// Recordings from the world: AC-3 and E-AC-3 files in the directory `CAPTARE_FATE_AC3`. Only
+/// where someone sets it: the checks on GitHub have no such recordings. The decoder alone;
+/// then the files, and copies of them in
 /// other containers, as the player reads them, its mix into two channels and a seek too.
 #[cfg(feature = "worker")]
 #[test]

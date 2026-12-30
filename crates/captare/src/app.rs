@@ -66,6 +66,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
     gpui_platform::application().with_assets(ui::widgets::Assets).with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
         cx.bind_keys(text_field_bindings());
 
+        let had_settings = captare_core::paths::config_file().exists();
         let config = Config::load();
         let t0 = std::time::Instant::now();
         let lang = crate::i18n::set_language(&config.general.language);
@@ -88,6 +89,7 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         set_file_manager(&config.general.file_manager);
         let show_tray = config.general.show_tray_icon;
         let start_in_tray = config.general.start_in_tray;
+        captare_capture::webcam::set_blocked(config.general.block_webcam);
         cx.set_global(AppState {
             config,
             secrets,
@@ -95,7 +97,6 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
             history: Arc::new(Mutex::new(history)),
             capturer: Arc::new(Mutex::new(None)),
             commands: commands.clone(),
-            recorder: Arc::new(Mutex::new(None)),
             hotkeys: None,
             main_window: None,
             overlay_open: false,
@@ -122,6 +123,10 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         })
         .detach();
         crate::shell_integration::repair(cx);
+        // Also for a browser that is new, or Captare in another place.
+        if AppState::config(cx).general.browser_extension && crate::browser::supported() {
+            cx.background_spawn(async { crate::trail::failed("cannot set up the browser extension", crate::browser::set(true)) }).detach();
+        }
 
         // Only now: a second copy that just hands over a command isn't a run of its own.
         let last_run = crate::crash::begin(&about);
@@ -195,19 +200,17 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
         match initial {
             Some(c) => commands.from("the command line").send(c),
             None if first_run => {
-                // After an update the window comes to the front, unless the user is busy
-                // in another app: then it opens behind it and a notification says so.
+                // After an update the window comes to the front, also when the user went on
+                // working while it was installed: they asked for it. Only a full-screen
+                // program (a game, a presentation) keeps its place; a notification then
+                // says where the window is.
                 let updated = crate::updater::updated_from().is_some();
+                // Never for someone who has settings already.
+                let welcome = !updated && !had_settings;
                 crate::updater::mark_first_run_done();
-                #[cfg(windows)]
-                let busy = updated && captare_capture::user_busy(30);
-                #[cfg(not(windows))]
-                let busy = {
-                    let _ = updated;
-                    false
-                };
+                let busy = updated && ui::toast::fullscreen_in_front();
                 if busy {
-                    log::debug!("another program is in use: the window opens behind it");
+                    log::debug!("a full-screen program is in front: the window opens behind it");
                     ui::main_window::open_next_behind();
                     #[cfg(windows)]
                     ui::main_window::keep_behind(captare_capture::foreground_window(), cx);
@@ -219,7 +222,10 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
                 }
                 commands.send(Command::ShowMain { page: None });
                 if !busy {
-                    ui::main_window::bring_to_front_when_open(cx);
+                    ui::main_window::bring_to_front_when_open(updated, cx);
+                }
+                if welcome {
+                    commands.send(Command::Welcome);
                 }
             }
             // `--background` (autostart) opens no window while a tray icon can appear; if
@@ -232,14 +238,16 @@ pub fn run(initial: Option<Command>, background: bool, replace: bool) {
             // Opened by the user: in front of the other windows.
             None if !start_in_tray || !has_tray => {
                 commands.send(Command::ShowMain { page: None });
-                ui::main_window::bring_to_front_when_open(cx);
+                ui::main_window::bring_to_front_when_open(false, cx);
             }
             None => {}
         }
         if wait_for_tray {
             watch_for_tray(nothing_to_show, cx);
         }
-        if let Some(captare_core::logs::LastRun::Crashed(report)) = last_run {
+        crate::stall::start(cx);
+        crate::debug_hooks::freeze_soon(cx);
+        if let Some(captare_core::logs::LastRun::Crashed(report) | captare_core::logs::LastRun::Froze(report)) = last_run {
             ui::debug::tell_about_crash(report, cx);
         }
         log::info!("ready after {} ms", started.elapsed().as_millis());
@@ -262,13 +270,24 @@ fn unreadable_text(u: &captare_core::config::Unreadable) -> String {
 
 /// Tell the user when the settings or secrets can't be saved: once, until saving works again.
 pub(crate) fn report_save(saved: &captare_core::Result<()>, cx: &App) {
+    report_save_for(saved, false, cx);
+}
+
+/// Same as [`report_save`], with a separate "already told" flag for `secrets.toml`.
+pub(crate) fn report_save_secrets(saved: &captare_core::Result<()>, cx: &App) {
+    report_save_for(saved, true, cx);
+}
+
+fn report_save_for(saved: &captare_core::Result<()>, secrets: bool, cx: &App) {
     use std::sync::atomic::{AtomicBool, Ordering};
-    static TOLD: AtomicBool = AtomicBool::new(false);
+    static TOLD_CONFIG: AtomicBool = AtomicBool::new(false);
+    static TOLD_SECRETS: AtomicBool = AtomicBool::new(false);
+    let told = if secrets { &TOLD_SECRETS } else { &TOLD_CONFIG };
     match saved {
-        Ok(()) => TOLD.store(false, Ordering::Relaxed),
+        Ok(()) => told.store(false, Ordering::Relaxed),
         Err(e) => {
-            log::error!("saving settings: {e}");
-            if !TOLD.swap(true, Ordering::Relaxed) {
+            log::error!("saving {}: {e}", if secrets { "secrets" } else { "settings" });
+            if !told.swap(true, Ordering::Relaxed) {
                 AppState::get(cx).commands.send(Command::ShowMessage { heading: tr("Settings Not Saved").into(), message: e.to_string() });
             }
         }
@@ -301,9 +320,37 @@ fn warm_up_capturer(cx: &mut App) {
     .detach();
 }
 
-/// Bumped whenever shortcuts are (re)started or stopped, so a registration still waiting
-/// on the portal is dropped when the user turned shortcuts off (or restarted) meanwhile.
-static HOTKEY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Changes of the shortcut registration, one after another. Two at once would leave the older
+/// keys in place when the older one ends last, and a registration that is dropped releases
+/// keys a newer one has just taken.
+struct Turns {
+    /// The change asked for last: one before it that hasn't begun is left out.
+    newest: std::sync::atomic::AtomicU64,
+    one_at_a_time: smol::lock::Mutex<()>,
+}
+
+static HOTKEY_TURNS: Turns = Turns::new();
+
+impl Turns {
+    const fn new() -> Turns {
+        Turns { newest: std::sync::atomic::AtomicU64::new(0), one_at_a_time: smol::lock::Mutex::new(()) }
+    }
+
+    /// Ask for a change: the ones before it are superseded.
+    fn ask(&self) -> u64 {
+        self.newest.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
+    fn is_newest(&self, turn: u64) -> bool {
+        self.newest.load(std::sync::atomic::Ordering::SeqCst) == turn
+    }
+
+    /// Wait until the change before `turn` has ended; `None` when `turn` was superseded.
+    async fn wait(&self, turn: u64) -> Option<smol::lock::MutexGuard<'_, ()>> {
+        let guard = self.one_at_a_time.lock().await;
+        self.is_newest(turn).then_some(guard)
+    }
+}
 
 /// Why the shortcut backend couldn't start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,6 +362,12 @@ pub enum HotkeyError {
 }
 
 static HOTKEY_ERROR: Mutex<Option<HotkeyError>> = Mutex::new(None);
+
+fn set_hotkey_error(e: Option<HotkeyError>) {
+    if let Ok(mut g) = HOTKEY_ERROR.lock() {
+        *g = e;
+    }
+}
 
 /// The last shortcut registration error, if registration failed.
 pub fn hotkey_error() -> Option<HotkeyError> {
@@ -399,11 +452,15 @@ fn apply_desktop_key_changes(changes: Vec<captare_capture::hotkeys::KeyChange>, 
     cx.refresh_windows();
 }
 
+/// "Ignore Repeated Shortcuts", for the thread the shortcuts come from.
+pub static REPEAT_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Register the workflows' shortcuts (or update them), per the config. Does nothing when
 /// shortcuts are off; see [`stop_hotkeys`].
 pub fn start_hotkeys(cx: &mut App) {
     let st = AppState::get(cx);
     let cfg = &st.config;
+    REPEAT_MS.store(cfg.general.hotkey_repeat_ms, std::sync::atomic::Ordering::Relaxed);
     if cfg.general.hotkey_backend == captare_core::config::HotkeyBackend::None {
         log::info!("global shortcuts are off (backend \"None\")");
         stop_hotkeys(cx);
@@ -418,26 +475,42 @@ pub fn start_hotkeys(cx: &mut App) {
     set_applied(bindings.clone());
     let backend = cfg.general.hotkey_backend;
     let commands = st.commands.from(SHORTCUT);
-    if let Some(h) = AppState::get(cx).hotkeys.clone() {
-        // The portal may show a dialog: never wait for it on the UI thread. Refresh once
-        // it answered, so Hotkey Settings shows the keys the desktop actually kept.
-        #[cfg(target_os = "linux")]
-        cx.spawn(async move |cx| {
-            let r = cx.background_spawn(async move { h.rebind(bindings) }).await;
-            if let Err(e) = r {
-                log::warn!("rebinding hotkeys: {e:#}");
-            }
-            cx.update(|cx| cx.refresh_windows());
-        })
-        .detach();
-        #[cfg(not(target_os = "linux"))]
-        if let Err(e) = h.rebind(bindings) {
-            log::warn!("rebinding hotkeys: {e:#}");
+    let turn = HOTKEY_TURNS.ask();
+    cx.spawn(async move |cx| {
+        // Held until the registration is in place, or dropped again.
+        let Some(_turn) = HOTKEY_TURNS.wait(turn).await else {
+            return log::debug!("a shortcut registration was superseded before it began");
+        };
+        match cx.update(|cx| AppState::get(cx).hotkeys.clone().filter(|h| !h.has_ended())) {
+            Some(h) => rebind_hotkeys(h, bindings, cx).await,
+            None => register_hotkeys(turn, backend, bindings, commands, cx).await,
         }
-        return;
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
+async fn rebind_hotkeys(h: Arc<captare_capture::hotkeys::HotkeyManager>, bindings: Vec<captare_capture::hotkeys::Binding>, cx: &mut gpui::AsyncApp) {
+    // The portal may show a dialog: never wait for it on the UI thread. The windows are drawn
+    // again once it answered, so Hotkey Settings shows the keys the desktop actually kept.
+    #[cfg(target_os = "linux")]
+    let r = cx.background_spawn(async move { h.rebind(bindings) }).await;
+    #[cfg(not(target_os = "linux"))]
+    let r = cx.update(|_| h.rebind(bindings));
+    if let Err(e) = r {
+        log::warn!("rebinding hotkeys: {e:#}");
     }
-    let generation = HOTKEY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+}
+
+async fn register_hotkeys(
+    turn: u64,
+    backend: captare_core::config::HotkeyBackend,
+    bindings: Vec<captare_capture::hotkeys::Binding>,
+    commands: crate::command::Commands,
+    cx: &mut gpui::AsyncApp,
+) {
     // Keys changed in the desktop's settings (KDE) come from the backend's thread.
+    let last = std::sync::Mutex::new((String::new(), None::<std::time::Instant>));
     let (changes_tx, changes_rx) = smol::channel::unbounded::<Vec<captare_capture::hotkeys::KeyChange>>();
     cx.spawn(async move |cx| {
         while let Ok(changes) = changes_rx.recv().await {
@@ -450,6 +523,16 @@ pub fn start_hotkeys(cx: &mut App) {
             backend,
             bindings,
             move |id| {
+                let every = std::time::Duration::from_millis(REPEAT_MS.load(std::sync::atomic::Ordering::Relaxed).into());
+                if !every.is_zero()
+                    && let Ok(mut l) = last.lock()
+                {
+                    let now = std::time::Instant::now();
+                    if l.0 == id && l.1.is_some_and(|at| now.duration_since(at) < every) {
+                        return log::debug!("the same shortcut again too soon: ignored");
+                    }
+                    *l = (id.clone(), Some(now));
+                }
                 commands.send(Command::Run { action: HotkeyAction::RunWorkflow(id), workflow: None });
             },
             move |changes| {
@@ -458,43 +541,34 @@ pub fn start_hotkeys(cx: &mut App) {
         )
     };
     // Registration may block on a portal dialog; do it off the UI thread. macOS only takes
-    // hotkeys from that thread, and never waits.
+    // hotkeys from that thread, which this task is on, and never waits.
     #[cfg(not(target_os = "macos"))]
-    let task = cx.background_spawn(async move { start() });
+    let registered = cx.background_spawn(async move { start() }).await;
     #[cfg(target_os = "macos")]
-    let task = gpui::Task::ready(start());
-    cx.spawn(async move |cx| match task.await {
-        Ok(m) => cx.update(|cx| {
-            let g = &AppState::config(cx).general;
-            let wanted = g.hotkey_backend != captare_core::config::HotkeyBackend::None;
-            if HOTKEY_GENERATION.load(std::sync::atomic::Ordering::SeqCst) != generation || !wanted {
-                log::debug!("dropping a shortcut registration that was superseded");
-                return;
-            }
-            m.set_enabled(g.hotkeys_enabled);
+    let registered = start();
+    cx.update(|cx| match registered {
+        // Turned off, or asked for again, while the portal or the desktop was answering. Its
+        // error says nothing about the one that counts either.
+        _ if !HOTKEY_TURNS.is_newest(turn) => log::debug!("dropping a shortcut registration that was superseded"),
+        Ok(m) => {
+            m.set_enabled(AppState::config(cx).general.hotkeys_enabled);
             log::info!("global shortcuts: {}", m.backend_name());
-            if let Ok(mut e) = HOTKEY_ERROR.lock() {
-                *e = None;
-            }
+            set_hotkey_error(None);
             AppState::get_mut(cx).hotkeys = Some(Arc::new(m));
-            cx.refresh_windows();
-        }),
+        }
         Err(e) => {
             log::warn!("global shortcuts unavailable ({e:#}); bind `captare <action>` in your desktop's shortcut settings");
             let error = if e.downcast_ref::<captare_capture::hotkeys::NoShortcutPortal>().is_some() { HotkeyError::NoPortal } else { HotkeyError::Other(format!("{e:#}")) };
-            if let Ok(mut g) = HOTKEY_ERROR.lock() {
-                *g = Some(error);
-            }
-            cx.update(|cx| cx.refresh_windows());
+            set_hotkey_error(Some(error));
         }
-    })
-    .detach();
+    });
 }
 
 /// Unregister all shortcuts (backend "Off"), including a registration still in progress.
 pub fn stop_hotkeys(cx: &mut App) {
-    HOTKEY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    HOTKEY_TURNS.ask();
     set_applied(Vec::new());
+    set_hotkey_error(None);
     AppState::get_mut(cx).hotkeys = None;
 }
 
@@ -679,6 +753,7 @@ pub fn set_file_manager(id: &str) {
 /// `before`: the one it replaced.
 pub fn apply_config(before: &Config, cx: &mut App) {
     captare_core::logs::configure(AppState::config(cx).logging.clone());
+    captare_capture::webcam::set_blocked(AppState::config(cx).general.block_webcam);
     // Extra accounts of a destination are destinations of their own.
     let registry = captare_upload::Registry::load(AppState::config(cx));
     AppState::get_mut(cx).registry = Arc::new(registry);
@@ -692,6 +767,16 @@ pub fn apply_config(before: &Config, cx: &mut App) {
         t.set_mono((g.tray_icon_style == captare_core::config::TrayIconStyle::Monochrome).then(crate::tray::mono_color));
     }
     sync_tray(cx);
+    REPEAT_MS.store(g.hotkey_repeat_ms, std::sync::atomic::Ordering::Relaxed);
+    crate::updater::apply_badge(cx);
+    #[cfg(windows)]
+    crate::ui::main_window::apply_on_top(cx);
+    crate::unsent::plan(cx);
+    crate::menu_model::refresh(cx);
+    let (ib, ia) = (before.integrity.clone(), AppState::config(cx).integrity.clone());
+    if ib != ia {
+        crate::integrity::settings_changed(&ib, &ia, cx);
+    }
     if before.general.hotkey_backend != g.hotkey_backend {
         // Running shortcuts keep the backend they were started with.
         stop_hotkeys(cx);
@@ -717,6 +802,19 @@ pub fn apply_config(before: &Config, cx: &mut App) {
 }
 
 /// Watch the configured folders again (after they changed).
+/// [`restart_watchers`] once nothing was typed for a moment.
+pub fn restart_watchers_soon(cx: &mut App) {
+    static TYPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mine = TYPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+        if TYPED.load(std::sync::atomic::Ordering::Relaxed) == mine {
+            cx.update(restart_watchers);
+        }
+    })
+    .detach();
+}
+
 pub fn restart_watchers(cx: &mut App) {
     AppState::get_mut(cx)._watcher = None;
     start_watchers(cx);
@@ -744,7 +842,10 @@ fn start_watchers(cx: &mut App) {
     // the settings of that moment), then uploaded. Ends with the watcher.
     cx.spawn(async move |cx| {
         while let Some(p) = new_files.next().await {
-            let target = cx.update(|cx| crate::headless::watch_move_target(AppState::config(cx), &p));
+            let (target, workflow) = cx.update(|cx| {
+                let c = AppState::config(cx);
+                (crate::headless::watch_move_target(c, &p), c.watch_folder_of(&p).and_then(|w| w.workflow.clone()))
+            });
             let p = match target {
                 Some(dir) => {
                     let from = p.clone();
@@ -760,7 +861,7 @@ fn start_watchers(cx: &mut App) {
                 }
                 None => p,
             };
-            commands.send(Command::UploadPaths { paths: vec![p], workflow: None });
+            commands.send(Command::UploadPaths { paths: vec![p], workflow });
         }
     })
     .detach();
@@ -801,6 +902,7 @@ pub fn dispatch(cmd: Command, reply: Option<crate::command::Responder>, from: &s
         return log::info!("shortcut ignored, a program fills the screen: {cmd}");
     }
     crate::ui::window::mark_command();
+    crate::stall::awake();
     // What Captare does by itself, and what a script asks again and again, only in detail.
     let quiet = matches!(cmd, Command::Toast { .. } | Command::ShowMessage { .. } | Command::TrayMenu { .. } | Command::Status | Command::WaitForOverlay);
     log::log!(if quiet { log::Level::Debug } else { log::Level::Info }, "command from {from}: {cmd}");
@@ -837,7 +939,19 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
         Command::Run { action: HotkeyAction::RunWorkflow(name), .. } if reply.is_some() => run_workflow_reply(name, reply, cx),
         Command::Run { action, workflow } => run_action(action, workflow, cx),
         Command::UploadPaths { paths, workflow } => pipeline::upload_files(paths, workflow, cx),
-        Command::EditImage { path } => ui::editor::open_file(path, cx),
+        Command::FromBrowser { ask } => pipeline::from_browser(ask, cx),
+        Command::OpenWith { action, paths } => {
+            for p in &paths {
+                if let Err(e) = crate::opened_copies::note(p) {
+                    return pipeline::error(tr("Cannot open the file or folder"), &e, cx);
+                }
+            }
+            open_with(action, paths, cx)
+        }
+        Command::EditImage { path } => match crate::opened_copies::note(&path) {
+            Ok(()) => ui::editor::open_file(path, cx),
+            Err(e) => pipeline::error(tr("Cannot open the file or folder"), &e, cx),
+        },
         Command::ImportUploaders { paths } => ui::main_window::import_uploaders(paths, cx),
         // Decoded off the UI thread: a large picture must not freeze every window meanwhile.
         Command::PinImage { path } => {
@@ -855,10 +969,10 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             report_failure(tr("Cannot open the link"), move || captare_capture::portal::open_uri(&url), cx);
         }
         Command::OpenPath { path } => {
-            report_failure(tr("Cannot open the file or folder"), move || captare_capture::portal::open_path(&path).map_err(|e| e.context(path.display().to_string())), cx);
+            report_failure(tr("Cannot open the file or folder"), move || crate::opened_copies::note(&path).and_then(|()| captare_capture::portal::open_path(&path)).map_err(|e| e.context(path.display().to_string())), cx);
         }
         Command::RevealPath { path } => {
-            report_failure(tr("Cannot open the file or folder"), move || captare_capture::portal::open_directory(&path).map_err(|e| e.context(path.display().to_string())), cx);
+            report_failure(tr("Cannot open the file or folder"), move || crate::opened_copies::note(&path).and_then(|()| captare_capture::portal::open_directory(&path)).map_err(|e| e.context(path.display().to_string())), cx);
         }
         Command::RetrySave { id, save_as } => pipeline::retry_save(id, save_as, cx),
         Command::RetryUpload { id } => crate::unsent::try_again(id, cx),
@@ -881,6 +995,8 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
                         log::info!("setting changed in the file: {change}");
                     }
                     let before = std::mem::replace(&mut AppState::get_mut(cx).config, c);
+                    let integrity = AppState::config(cx).integrity.clone();
+                    crate::integrity::settings_changed(&before.integrity, &integrity, cx);
                     apply_config(&before, cx);
                 }
                 Err(e) => pipeline::error(tr("The settings file can't be read; the current settings stay in use"), &e.into(), cx),
@@ -895,6 +1011,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             tray_click(cx)
         }
         Command::TrayMenu { x, y } => ui::tray_menu::open(x, y, cx),
+        Command::Welcome => ui::welcome::open(cx),
         Command::ShowMessage { heading, message } => ui::dialogs::show_message(&heading, &message, cx),
         Command::Toast { spec } => ui::toast::show(*spec, cx),
         Command::SetTrayStyle { style } => {
@@ -962,6 +1079,7 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
                 R::ActiveWindow => T::ActiveWindow,
                 R::CustomRegion => T::CustomRegion,
                 R::LastRegion => T::LastRegion,
+                R::Audio => T::Audio,
             };
             ui::recording::start_with(gif, t, workflow, reply, false, cx);
         }
@@ -1020,10 +1138,8 @@ fn capture_window(id: String, cx: &mut App) {
 /// run as administrator need (their hotkeys and captures don't reach an ordinary one).
 fn restart_as_admin(cx: &mut App) {
     #[cfg(windows)]
-    ask_then(
-        |cx| {
-            // New `captare` processes wait for this one to exit instead of handing over.
-            crate::ipc::hold_commands(true);
+    {
+        fn start_elevated(cx: &mut App) {
             cx.spawn(async move |cx| {
                 let started = cx
                     .background_spawn(async move {
@@ -1032,21 +1148,30 @@ fn restart_as_admin(cx: &mut App) {
                     })
                     .await;
                 cx.update(|cx| match started {
-                    Ok(true) => quit_app(cx),
+                    // One begun while Windows asked is still saved.
+                    Ok(true) if ui::recording::is_recording(cx) => quit_app(cx),
+                    Ok(true) => shut_down(cx),
                     Ok(false) => {
                         log::info!("not restarted as administrator: the user said no");
-                        crate::ipc::hold_commands(false);
+                        stay_running(cx);
                     }
                     Err(e) => {
-                        crate::ipc::hold_commands(false);
+                        stay_running(cx);
                         pipeline::error(tr("Captare could not restart"), &e, cx);
                     }
                 });
             })
             .detach();
-        },
-        cx,
-    );
+        }
+        // A recording is saved first, as in `restart_now`.
+        ask_then(
+            |cx| {
+                crate::ipc::hold_commands(true);
+                ui::recording::finish_then(start_elevated, cx);
+            },
+            cx,
+        );
+    }
     #[cfg(not(windows))]
     let _ = cx;
 }
@@ -1063,20 +1188,38 @@ fn restart_now(cx: &mut App) {
         Ok(exe) => exe,
         Err(e) => return pipeline::error(tr("Captare could not restart"), &anyhow::Error::from(e), cx),
     };
-    log::info!("restarting");
-    // New `captare` processes wait for this one to exit instead of handing over.
+    // A recording is saved first, which can take minutes: a new process started before that
+    // gives up waiting for this one (`ipc::START_TIMEOUT`), and then none runs. From now on
+    // new `captare` processes wait for this one to exit instead of handing over a command
+    // that the end of this one would cut off.
     crate::ipc::hold_commands(true);
-    let mut c = std::process::Command::new(&exe);
+    ui::recording::finish_then(move |cx| start_again(&exe, cx), cx);
+}
+
+fn start_again(exe: &std::path::Path, cx: &mut App) {
+    log::info!("restarting");
+    let mut c = std::process::Command::new(exe);
     // The AppImage runtime sets these for this image; the new one sets its own.
     for v in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
         c.env_remove(v);
     }
     match c.spawn() {
-        Ok(_) => quit_app(cx),
+        // Without waiting again for a recording that couldn't be finished in time: the new
+        // process gives up long before that.
+        Ok(_) => shut_down(cx),
         Err(e) => {
-            crate::ipc::hold_commands(false);
+            stay_running(cx);
             pipeline::error(tr("Captare could not restart"), &anyhow::Error::from(e), cx);
         }
+    }
+}
+
+/// A restart failed: take back what it, or a quit it took the place of, had set.
+fn stay_running(cx: &mut App) {
+    crate::ipc::hold_commands(false);
+    crate::ipc::keep_running();
+    if crate::integrity::STOP.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        crate::integrity::start(cx);
     }
 }
 
@@ -1127,18 +1270,20 @@ pub(crate) fn quit_app(cx: &mut App) {
     crate::integrity::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
     // Now, in case saving a recording takes long, and again for edits made meanwhile.
     ui::main_window::flush_edits(cx);
-    ui::recording::finish_then(
-        |cx| {
-            crate::ipc::begin_shutdown();
-            ui::main_window::flush_edits(cx);
-            crate::crash::end();
-            #[cfg(target_os = "linux")]
-            ui::placement_kwin::unload();
-            ui::placement::save();
-            cx.quit();
-        },
-        cx,
-    );
+    ui::recording::finish_then(shut_down, cx);
+}
+
+/// The end of [`quit_app`] and of a restart: nothing is waited for any more.
+fn shut_down(cx: &mut App) {
+    crate::ipc::begin_shutdown();
+    ui::main_window::flush_edits(cx);
+    // Of uploads that are cut off now: the tokens before these may be spent.
+    ui::tools_remote::save_secrets(captare_upload::browse::take_updated_secrets(), cx);
+    crate::crash::end();
+    #[cfg(target_os = "linux")]
+    ui::placement_kwin::unload();
+    ui::placement::save();
+    cx.quit();
 }
 
 /// Count tray clicks that arrive close together and act once they stop:
@@ -1176,11 +1321,90 @@ fn click_action(recording: bool, clicks: u32, g: &captare_core::config::General)
     }
 }
 
+/// Turn starting with the desktop on or off.
+pub fn toggle_autostart(cx: &mut App) {
+    let on = !ui::autostart::is_enabled().unwrap_or(AppState::config(cx).general.autostart);
+    // Off the UI thread: in a Flatpak this asks the desktop, which may show a dialog.
+    cx.spawn(async move |cx| {
+        let r = cx.background_spawn(async move { ui::autostart::set(on) }).await;
+        cx.update(|cx| {
+            match r {
+                Ok(()) => AppState::update_config(cx, |c| c.general.autostart = on),
+                Err(e) => pipeline::error(tr("Autostart"), &e, cx),
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
 pub fn set_tray_recording(recording: bool, cx: &App) {
     if let Some(t) = &cx.global::<TrayGlobal>().0 {
         t.set_recording(recording);
     }
     sync_tray(cx);
+}
+
+/// What `captare TOOL FILE…` opens a file with.
+enum Opener {
+    More(ui::tools_more::MoreTool),
+    Extra(ui::tools_extra::ExtraTool),
+    Tool(ui::tools::Tool),
+    Editor,
+    Effects,
+    Pin,
+}
+
+fn opener(action: &HotkeyAction) -> Option<Opener> {
+    use HotkeyAction as A;
+    use ui::{tools::Tool, tools_extra::ExtraTool as E, tools_more::MoreTool as M};
+    Some(match action {
+        A::PhotoEditor => Opener::More(M::PhotoEditor),
+        A::PixelEditor => Opener::More(M::PixelEditor),
+        A::BackgroundRemover => Opener::More(M::BackgroundRemover),
+        A::AnimatedGifTrimmer => Opener::More(M::AnimatedGifTrimmer),
+        A::VideoPlayer => Opener::More(M::VideoPlayer),
+        A::AnalyzeImage => Opener::More(M::AnalyzeImage),
+        A::ImageResizer => Opener::Extra(E::ImageResizer),
+        A::ImageConverter => Opener::Extra(E::ImageConverter),
+        A::ImageWatermark => Opener::Extra(E::ImageWatermark),
+        A::ImageBeautifier => Opener::Extra(E::ImageBeautifier),
+        A::ImageComparer => Opener::Extra(E::ImageComparer),
+        A::IconConverter => Opener::Extra(E::IconConverter),
+        A::ImageMetadata => Opener::Extra(E::ImageMetadata),
+        A::StripMetadata => Opener::Extra(E::StripMetadata),
+        A::AnimatedGifMaker => Opener::Extra(E::AnimatedGifMaker),
+        A::VideoTrimmer => Opener::Extra(E::VideoTrimmer),
+        A::ImageCombiner => Opener::Tool(Tool::Combiner),
+        A::ImageSplitter => Opener::Tool(Tool::Splitter),
+        A::ImageThumbnailer => Opener::Tool(Tool::Thumbnailer),
+        A::VideoConverter => Opener::Tool(Tool::VideoConverter),
+        A::VideoThumbnailer => Opener::Tool(Tool::VideoThumbnailer),
+        A::HashChecker => Opener::Tool(Tool::HashChecker),
+        A::DirectoryIndexer => Opener::Tool(Tool::DirectoryIndexer),
+        A::ImageEditor => Opener::Editor,
+        A::ImageEffects => Opener::Effects,
+        A::PinToScreenFromFile | A::ImageViewer => Opener::Pin,
+        _ => return None,
+    })
+}
+
+/// Whether `captare ACTION FILE…` opens the files in the tool.
+pub fn opens_files(action: &HotkeyAction) -> bool {
+    opener(action).is_some()
+}
+
+fn open_with(action: HotkeyAction, paths: Vec<std::path::PathBuf>, cx: &mut App) {
+    let Some(first) = paths.first().cloned() else { return run_action(action, None, cx) };
+    match opener(&action) {
+        Some(Opener::More(tool)) => ui::tools_more::open_file(tool, Some(first), cx),
+        Some(Opener::Extra(tool)) => ui::tools_extra::open_files(tool, paths, cx),
+        Some(Opener::Tool(tool)) => ui::tools::open_files(tool, paths, cx),
+        Some(Opener::Editor) => ui::editor::open_file(first, cx),
+        Some(Opener::Effects) => ui::effects::open(first, cx),
+        Some(Opener::Pin) => AppState::get(cx).commands.send(Command::PinImage { path: first }),
+        None => run_action(action, None, cx),
+    }
 }
 
 pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) {
@@ -1197,6 +1421,13 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::StartAutoCapture => ui::tools::set_auto_capture(Some(true), workflow, cx),
         A::StopAutoCapture => ui::tools::set_auto_capture(Some(false), None, cx),
         A::ScrollingCapture => ui::tools::scrolling_capture(workflow, cx),
+        // Debug builds only: a picture file instead of a region, for visual checks.
+        #[cfg(debug_assertions)]
+        A::Ocr if !crate::debug_hooks::files().is_empty() => {
+            if let Some(p) = crate::debug_hooks::files().into_iter().next() {
+                ui::entry_menu::recognize_file(p, cx);
+            }
+        }
         A::Ocr => ui::tools::region_then(ui::tools::RegionUse::Ocr, workflow, cx),
         A::ScreenRecord => ui::recording::start(false, ui::recording::Target::Region, workflow, cx),
         A::ScreenRecordGif => ui::recording::start(true, ui::recording::Target::Region, workflow, cx),
@@ -1207,7 +1438,9 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::ScreenRecordGifActiveWindow => ui::recording::start(true, ui::recording::Target::ActiveWindow, workflow, cx),
         A::StartScreenRecordLastRegion => ui::recording::start(false, ui::recording::Target::LastRegion, workflow, cx),
         A::StopRecording => ui::recording::stop(false, cx),
-        A::AbortRecording => ui::recording::stop(true, cx),
+        A::AbortRecording => ui::recording::discard(ui::recording::Ask::Discard, cx),
+        A::RestartRecording => ui::recording::discard(ui::recording::Ask::Restart, cx),
+        A::RecordAudio => ui::recording::start(false, ui::recording::Target::Audio, workflow, cx),
         A::PauseRecording => ui::recording::pause_with(None, None, cx),
         A::ScreenRecordGifLastRegion => ui::recording::start(true, ui::recording::Target::LastRegion, workflow, cx),
         A::UploadFile | A::UploadFolder => {
@@ -1267,6 +1500,29 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::HashChecker => ui::tools::open(ui::tools::Tool::HashChecker, cx),
         A::DirectoryIndexer => ui::tools::open(ui::tools::Tool::DirectoryIndexer, cx),
         A::MonitorTest => ui::tools::monitor_test(cx),
+        A::NetworkMonitor => ui::tools_more::open(ui::tools_more::MoreTool::NetworkMonitor, cx),
+        A::ToggleTheme => {
+            use captare_core::config::Theme as T;
+            let to = if Theme::get(cx).dark { T::Light } else { T::Dark };
+            AppState::update_config(cx, |c| c.general.theme = to);
+            crate::theme::apply(cx);
+        }
+        A::ActiveWindowBorderless => ui::tools_more::toggle_active_window("border", cx),
+        A::ActiveWindowOnTop => ui::tools_more::toggle_active_window("above", cx),
+        A::ToggleTrayMenu => {
+            let st = AppState::get(cx);
+            let (cap, commands) = (st.capturer.clone(), st.commands.clone());
+            // Where the system doesn't tell the pointer's place: the middle of the first screen.
+            let middle = cx.primary_display().map(|d| d.bounds().center()).map_or((0, 0), |p| (f32::from(p.x) as i32, f32::from(p.y) as i32));
+            cx.background_spawn(async move {
+                let at = cap.lock().ok().and_then(|c| c.as_ref()?.cursor_position_physical());
+                #[cfg(windows)]
+                let at = at.map(|(x, y)| crate::tray::to_logical(f64::from(x), f64::from(y)));
+                let (x, y) = at.unwrap_or(middle);
+                commands.send(Command::TrayMenu { x, y });
+            })
+            .detach();
+        }
         A::ClipboardViewer => ui::tools::open(ui::tools::Tool::ClipboardViewer, cx),
         A::VideoTrimmer => ui::tools_extra::open(ui::tools_extra::ExtraTool::VideoTrimmer, cx),
         A::MouseHighlighter => ui::tools_more::open(ui::tools_more::MoreTool::MouseHighlighter, cx),
@@ -1308,6 +1564,10 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::RunWorkflow(name) => {
             let wf = AppState::config(cx).workflows.iter().find(|w| w.name == name).cloned();
             match wf {
+                Some(w) if !w.enabled => {
+                    log::info!("workflow {name} is turned off");
+                    crate::pipeline::notify_text(trf!("Workflow \"{name}\" is turned off", name), tr("Turn it back on in Workflows."), cx);
+                }
                 Some(w) if !matches!(w.action, A::RunWorkflow(_)) => run_action(w.action, Some(w.name), cx),
                 Some(_) => {
                     log::error!("workflow {name} can't run: it runs another workflow");
@@ -1345,7 +1605,7 @@ fn saved_icon(path: &std::path::Path) -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{click_action, hotkey_bindings, saved_icon};
+    use super::{Turns, click_action, hotkey_bindings, saved_icon};
     use captare_core::task::Workflow;
     use captare_core::{CaptureKind, HotkeyAction};
 
@@ -1358,6 +1618,25 @@ mod tests {
         std::fs::write(&path, b"an older drawing").unwrap();
         saved_icon(&path).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), current);
+    }
+
+    #[test]
+    fn shortcut_registrations_take_turns_and_only_the_newest_counts() {
+        use smol::future::{block_on, poll_once};
+        let turns = Turns::new();
+        block_on(async {
+            let first = turns.ask();
+            let registering = turns.wait(first).await.expect("nothing before it");
+            // The keys are changed twice while the desktop is still answering.
+            let (second, third) = (turns.ask(), turns.ask());
+            let mut waiting = Box::pin(turns.wait(second));
+            let mut last = Box::pin(turns.wait(third));
+            assert!(poll_once(&mut waiting).await.is_none() && poll_once(&mut last).await.is_none(), "one at a time");
+            assert!(!turns.is_newest(first), "dropped when it ends");
+            drop(registering);
+            assert!(waiting.await.is_none(), "never begins");
+            assert!(last.await.is_some() && turns.is_newest(third));
+        });
     }
 
     #[test]

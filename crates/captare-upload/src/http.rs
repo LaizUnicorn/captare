@@ -73,6 +73,9 @@ pub fn is_local_host(url: &Url) -> bool {
     match url.host() {
         Some(url::Host::Ipv4(a)) => a.is_loopback() || a.is_private() || a.is_link_local(),
         Some(url::Host::Ipv6(a)) => {
+            if let Some(v4) = a.to_ipv4_mapped() {
+                return v4.is_loopback() || v4.is_private() || v4.is_link_local();
+            }
             let s0 = a.segments()[0];
             a.is_loopback() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
         }
@@ -84,10 +87,39 @@ pub fn is_local_host(url: &Url) -> bool {
     }
 }
 
+fn is_non_public_v4(a: std::net::Ipv4Addr) -> bool {
+    let oct = a.octets();
+    let is_cgnat = oct[0] == 100 && (oct[1] & 0xc0) == 64;
+    let is_reserved = oct[0] >= 240;
+    let is_this_net = oct[0] == 0;
+    a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast() || is_cgnat || is_reserved || is_this_net
+}
+
+fn is_benchmark_v4(a: std::net::Ipv4Addr) -> bool {
+    let oct = a.octets();
+    oct[0] == 198 && (oct[1] == 18 || oct[1] == 19)
+}
+
+fn is_non_public_ip(ip: std::net::IpAddr, literal: bool) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(a) => is_non_public_v4(a) || (literal && is_benchmark_v4(a)),
+        std::net::IpAddr::V6(a) => {
+            let seg = a.segments();
+            let s0 = seg[0];
+            let is_nat64 = seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0;
+            if is_nat64 {
+                let embedded = std::net::Ipv4Addr::from(((seg[6] as u32) << 16) | (seg[7] as u32));
+                return is_non_public_v4(embedded) || (literal && is_benchmark_v4(embedded));
+            }
+            a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 /// Whether `host` (name or address, IPv6 with or without brackets) is this machine.
 pub fn is_loopback_host(host: &str) -> bool {
     let h = host.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
-    h == "localhost" || h.ends_with(".localhost") || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback())
+    h == "localhost" || h.ends_with(".localhost") || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.to_canonical().is_loopback())
 }
 
 /// Test copies (debug build + `CAPTARE_TEST_HOME`) connect only to this machine; anything
@@ -95,6 +127,42 @@ pub fn is_loopback_host(host: &str) -> bool {
 pub fn guard_test_host(host: &str) -> Result<()> {
     if captare_core::paths::is_test_copy() && !is_loopback_host(host) && std::env::var("CAPTARE_TEST_ALLOW_NET").as_deref() != Ok("1") {
         bail!("test copy: refusing to connect to {host} (only this machine; set CAPTARE_TEST_ALLOW_NET=1 to allow)");
+    }
+    Ok(())
+}
+
+/// Refuse loopback, private, link-local, CGNAT, unspecified, broadcast and multicast addresses
+/// (and DNS names that resolve to them, unless a proxy is configured so hostnames don't leak).
+pub fn check_public(url: &Url, has_proxy: bool) -> Result<()> {
+    if is_local_host(url) {
+        bail!("refusing to download from a local or private address");
+    }
+    match url.host() {
+        Some(url::Host::Ipv4(a)) => {
+            if is_non_public_v4(a) || is_benchmark_v4(a) {
+                bail!("refusing to download from a local or private address");
+            }
+            return Ok(());
+        }
+        Some(url::Host::Ipv6(a)) => {
+            if is_non_public_ip(std::net::IpAddr::V6(a), true) {
+                bail!("refusing to download from a local or private address");
+            }
+            return Ok(());
+        }
+        Some(url::Host::Domain(host)) => {
+            if has_proxy {
+                return Ok(());
+            }
+            let port = url.port_or_known_default().unwrap_or(80);
+            let addrs = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| anyhow::anyhow!("cannot resolve {host}: {e}"))?;
+            for addr in addrs {
+                if is_non_public_ip(addr.ip(), false) {
+                    bail!("refusing to download from a local or private address");
+                }
+            }
+        }
+        None => bail!("URL has no host"),
     }
     Ok(())
 }
@@ -371,11 +439,13 @@ pub struct Request {
     pub body: Body,
     /// See [`Request::any_result_page`].
     result_page: bool,
+    /// The longest answer that is read.
+    max_answer: u64,
 }
 
 impl Request {
     pub fn new(method: http::Method, url: impl Into<String>) -> Request {
-        Request { method, url: url.into(), headers: Vec::new(), body: Body::Empty, result_page: false }
+        Request { method, url: url.into(), headers: Vec::new(), body: Body::Empty, result_page: false, max_answer: MAX_RESPONSE }
     }
     pub fn get(url: impl Into<String>) -> Request {
         Request::new(http::Method::GET, url)
@@ -418,6 +488,11 @@ impl Request {
         self.result_page = true;
         self
     }
+    /// Take an answer of up to `max` bytes, instead of [`MAX_RESPONSE`].
+    pub fn up_to(mut self, max: u64) -> Request {
+        self.max_answer = max;
+        self
+    }
     /// Whether a redirect with `status` ends in a GET of the new address.
     fn becomes_get(&self, status: u16) -> bool {
         matches!(status, 301..=303) && (self.result_page || matches!(self.method, http::Method::GET | http::Method::POST))
@@ -441,6 +516,8 @@ pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    /// The body when it is not text, see [`Response::bytes`].
+    pub(crate) binary: Option<Vec<u8>>,
     /// Final URL after redirects.
     pub url: String,
     /// The request sent a body (it was not a GET or HEAD): a 2xx answer to it may mean
@@ -454,6 +531,10 @@ impl Response {
     }
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
+    }
+    /// The body as it was sent.
+    pub fn bytes(&self) -> &[u8] {
+        self.binary.as_deref().unwrap_or(self.body.as_bytes())
     }
     /// The body as JSON. When it is not JSON and the status is an error, the error is an
     /// [`crate::HttpStatus`], so a 4xx answer is not tried again (see [`crate::is_retryable`]).
@@ -564,6 +645,7 @@ impl Http {
 
     pub fn send(&self, req: Request, mon: &Monitor) -> Result<Response> {
         let sent_body = !matches!(req.body, Body::Empty) && !matches!(req.method, http::Method::GET | http::Method::HEAD);
+        let max = req.max_answer;
         self.send_with(req, mon, false, |resp, url, call| {
             let mut resp = resp;
             let status = resp.status().as_u16();
@@ -571,14 +653,18 @@ impl Http {
             let bytes = resp
                 .body_mut()
                 .with_config()
-                .limit(MAX_RESPONSE)
+                .limit(max)
                 .read_to_vec()
                 .map_err(|e| {
                     log::warn!("#{}: HTTP {status}, reading the answer failed after {} ms: {}", call.id, call.start.elapsed().as_millis(), describe_error(&e));
                     anyhow!("reading response failed: {}", sanitize_error(&e.to_string()))
                 })?;
             log_answer(call, url.host_str().unwrap_or_default(), status, &headers, &bytes);
-            Ok(Response { status, headers, body: String::from_utf8_lossy(&bytes).into_owned(), url: url.to_string(), sent_body })
+            let (body, binary) = match String::from_utf8(bytes) {
+                Ok(s) => (s, None),
+                Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), Some(e.into_bytes())),
+            };
+            Ok(Response { status, headers, body, binary, url: url.to_string(), sent_body })
         })
     }
 
@@ -1243,18 +1329,18 @@ mod tests {
 
     #[test]
     fn json_error_mentions_status() {
-        let r = Response { status: 503, headers: vec![], body: "<html>Service Unavailable</html>".into(), url: String::new(), sent_body: false };
+        let r = Response { status: 503, headers: vec![], body: "<html>Service Unavailable</html>".into(), binary: None, url: String::new(), sent_body: false };
         let err = r.json().unwrap_err();
         let e = format!("{err:#}");
         assert!(e.contains("HTTP 503") && e.contains("Service Unavailable"), "{e}");
         assert!(crate::is_retryable(&err));
         // A 4xx page that is not JSON is the server's final answer: not tried again.
-        let r = Response { status: 403, headers: vec![], body: "<html>Forbidden</html>".into(), url: String::new(), sent_body: false };
+        let r = Response { status: 403, headers: vec![], body: "<html>Forbidden</html>".into(), binary: None, url: String::new(), sent_body: false };
         let err = r.json().unwrap_err();
         assert_eq!(err.downcast_ref::<crate::HttpStatus>().map(|s| s.status), Some(403));
         assert!(!crate::is_retryable(&err));
         // A 2xx answer to a GET that is not JSON stays a plain error.
-        let r = Response { status: 200, headers: vec![], body: "<html>ok</html>".into(), url: String::new(), sent_body: false };
+        let r = Response { status: 200, headers: vec![], body: "<html>ok</html>".into(), binary: None, url: String::new(), sent_body: false };
         let err = r.json().unwrap_err();
         assert!(err.downcast_ref::<crate::HttpStatus>().is_none() && !crate::is_unusable_answer(&err));
         assert!(format!("{err:#}").contains("<html>ok</html>"), "{err:#}");
@@ -1284,5 +1370,40 @@ mod tests {
     fn pct_encoding() {
         assert_eq!(pct("a b&c/d~"), "a%20b%26c%2Fd~");
         assert_eq!(pct("é"), "%C3%A9");
+    }
+
+    #[test]
+    fn public_and_local_host_rules() {
+        // Plain HTTP is only allowed automatically on loopback, RFC1918 private, link-local, or localhost.
+        assert!(is_local_host(&Url::parse("http://127.0.0.1:8080").unwrap()));
+        assert!(is_local_host(&Url::parse("http://10.0.0.5").unwrap()));
+        assert!(is_local_host(&Url::parse("http://192.168.1.1").unwrap()));
+        assert!(is_local_host(&Url::parse("http://[::ffff:127.0.0.1]").unwrap()));
+        assert!(!is_local_host(&Url::parse("http://100.64.0.1").unwrap()), "CGNAT must not allow unencrypted HTTP");
+        assert!(!is_local_host(&Url::parse("http://224.0.0.1").unwrap()));
+        assert!(!is_local_host(&Url::parse("http://255.255.255.255").unwrap()));
+
+        // check_public blocks CGNAT, multicast, broadcast, unspecified, reserved, benchmark, NAT64, IPv4-mapped IPv6, and allows public IPv6 literals.
+        for bad in [
+            "http://127.0.0.1/a",
+            "http://100.64.0.1/a",
+            "http://0.0.0.0/a",
+            "http://0.1.2.3/a",
+            "http://198.18.0.1/a",
+            "http://240.0.0.1/a",
+            "http://224.0.0.1/a",
+            "http://[::ffff:10.0.0.1]/a",
+            "http://[fe80::1]/a",
+            "https://[64:ff9b::127.0.0.1]/a",
+        ] {
+            assert!(check_public(&Url::parse(bad).unwrap(), false).is_err(), "{bad} should be blocked");
+        }
+        assert!(check_public(&Url::parse("https://[2606:4700:4700::1111]/a").unwrap(), false).is_ok());
+        // DNS64/NAT64 wrapping a public IPv4 address must stay allowed, while private targets stay blocked.
+        assert!(check_public(&Url::parse("https://[64:ff9b::808:808]/a").unwrap(), false).is_ok());
+        assert!(check_public(&Url::parse("https://[64:ff9b::10.0.0.1]/a").unwrap(), false).is_err());
+        // Benchmark 198.18.0.0/15 is refused as a literal, allowed for DNS results (fake-IP TUN proxies).
+        assert!(!is_non_public_ip("198.18.0.1".parse().unwrap(), false));
+        assert!(is_non_public_ip("198.18.0.1".parse().unwrap(), true));
     }
 }

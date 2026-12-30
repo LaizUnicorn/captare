@@ -710,13 +710,13 @@ fn sftp_upload(ctx: &UploadContext, host: &str, port: u16, user: &str, segs: &[S
             match limited(ctx, "creating the file", sftp.create(&part)).await? {
                 Ok(f) => {
                     let sent = sftp_write(ctx, sftp, f, &part, total, data).await;
-                    if sent.is_ok() {
-                        done = sftp_into_place(ctx, sftp, &part, &target, &format!("{dir}/.{file}.old")).await?;
-                    }
+                    let placed = if sent.is_ok() { sftp_into_place(ctx, sftp, &part, &target, &format!("{dir}/.{file}.old")).await } else { Ok(false) };
+                    done = matches!(placed, Ok(true));
                     if !done && let Ok(Err(e)) = limited(ctx, "removing the unfinished file", sftp.remove_file(&part)).await {
                         log::debug!("sftp: {part} stays: {e}");
                     }
                     sent?;
+                    placed?;
                 }
                 Err(e) => log::debug!("sftp: cannot create {part}: {e}"),
             }

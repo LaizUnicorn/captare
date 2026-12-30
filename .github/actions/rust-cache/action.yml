@@ -1,0 +1,24 @@
+name: Rust cache
+description: The compiled dependencies and codecs of earlier runs on main. See "Caches" in ci.yml.
+inputs:
+  key:
+    description: Tells apart the jobs of a matrix
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Codec sources' version
+      id: codecs
+      shell: bash
+      run: |
+        # Each runner has only some of these; the last is MSVC's version.
+        tools=$({ cc --version; cmake --version; "${NASM:-nasm}" -v; cat "/c/Program Files/Microsoft Visual Studio"/*/*/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt; } 2>/dev/null || true)
+        echo "$tools"
+        echo "key=$({ git rev-parse HEAD:crates/captare-codecs HEAD:third_party/codecs; echo "$tools"; } | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        find crates/captare-codecs third_party/codecs ! -type l -exec touch -d 2020-01-01T00:00:00Z {} +
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        key: ${{ inputs.key }}codecs-${{ steps.codecs.outputs.key }}
+        cache-workspace-crates: true
+        cache-bin: false
+        save-if: ${{ github.ref == 'refs/heads/main' }}

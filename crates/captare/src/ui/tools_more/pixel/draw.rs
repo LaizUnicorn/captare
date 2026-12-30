@@ -17,12 +17,14 @@ pub(super) enum FillMode {
 
 /// The canvases to go back and forward to: at most 200, and only as many as fit in
 /// [`History::MAX_BYTES`] (a large canvas takes 64 MiB a step).
+#[cfg(test)]
 #[derive(Default)]
 pub(super) struct History {
     undo: Vec<RgbaImage>,
     redo: Vec<RgbaImage>,
 }
 
+#[cfg(test)]
 impl History {
     const MAX_BYTES: usize = 512 << 20;
 
@@ -42,11 +44,6 @@ impl History {
         });
         let keep = keep.count().max(1);
         self.undo.drain(..self.undo.len().saturating_sub(keep));
-    }
-
-    /// Forget the last remembered canvas (the change it was for didn't happen).
-    pub(super) fn drop_last(&mut self) {
-        self.undo.pop();
     }
 
     /// Put the previous canvas into `canvas`; `false` when there is none.

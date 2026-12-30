@@ -1786,7 +1786,7 @@ impl Frames {
             o.seek(&mut self.f, to)?;
         } else if self.more.flac.is_some() {
             let (mut lo, mut hi) = (self.more.first, self.len);
-            while hi - lo > 1 << 18 {
+            while hi.saturating_sub(lo) > 1 << 18 {
                 let mid = lo + (hi - lo) / 2;
                 self.go(mid)?;
                 match self.next()? {
@@ -1811,7 +1811,7 @@ impl Frames {
         // The first stamp, which the times count from.
         while self.zero.0.is_none() && self.fill()? {}
         let (mut lo, mut hi) = (0, self.len);
-        while hi - lo > 1 << 18 {
+        while hi.saturating_sub(lo) > 1 << 18 {
             let mid = lo + (hi - lo) / 2;
             match self.time_at(mid, hi)? {
                 Some(t) if t <= secs => lo = mid,
@@ -1894,9 +1894,9 @@ impl Frames {
                 }
             } else if h[..2] == stream && matches!(&h[2..4], b"dc" | b"db") {
                 let mut start = Vec::new();
-                (&mut self.f).take(size.min(1 << 12)).read_to_end(&mut start)?;
+                let limit = if self.more.avc.is_some() { size.min(MOST as u64 * 32) } else { size.min(1 << 12) };
+                (&mut self.f).take(limit).read_to_end(&mut start)?;
                 if let Some((len, _)) = &self.more.avc {
-                    start.resize(size.min(MOST as u64 * 32) as usize, 0);
                     start = crate::avc::packet_as_stream(&start, *len, &[], false);
                 }
                 // (0xB3 starts an MPEG sequence, and a picture of type 1 is an I-picture.)

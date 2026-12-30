@@ -1,0 +1,11 @@
+{
+  "Version": "15.0.0",
+  "Name": "Short GET",
+  "DestinationType": "URLShortener",
+  "RequestMethod": "GET",
+  "RequestURL": "https://example.com/yourls-api.php",
+  "Parameters": { "signature": "s3cr3t", "action": "shorturl", "format": "json", "url": "{input}" },
+  "Body": "None",
+  "URL": "{json:shorturl}",
+  "ErrorMessage": "{json:message}"
+}

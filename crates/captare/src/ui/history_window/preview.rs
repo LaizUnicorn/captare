@@ -6,7 +6,13 @@ impl HistoryWindow {
     pub(super) fn preview(&mut self, e: &HistoryEntry, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let id = e.id;
         let on_disk = self.on_disk.get(e).clone();
-        let file = on_disk.file.clone();
+        let live_file = on_disk.file.clone();
+        let resolved = self.resolved_paths.get(&e.id).cloned().filter(|p| p.exists());
+        let file = live_file.clone().or(resolved.clone());
+        let stored_src = self.source_info.get(&e.id).cloned();
+        let is_loading_src = self.source_loading.contains(&e.id);
+        let src_err = self.source_errors.get(&e.id).cloned();
+        let stored_kind = stored_src.as_ref().map(|s| s.stored_kind()).or_else(|| crate::history_sources::stored_kind(id, cx));
         // Animated images play at once, a video when its picture is clicked.
         let playable = file.clone().filter(|f| crate::ui::player::plays(f));
         let video = playable.as_ref().is_some_and(|f| crate::headless::is_video(f));
@@ -24,15 +30,20 @@ impl HistoryWindow {
             }
             None => (None, false, false, None),
         };
+        let thumb = on_disk.thumb.or_else(|| self.source_thumbs.get(&e.id).cloned().filter(|p| p.exists()));
         let image: gpui::AnyElement = if let Some(p) = picture {
             img(p).size_full().object_fit(gpui::ObjectFit::Contain).into_any_element()
-        } else if let Some(thumb) = on_disk.thumb {
+        } else if let Some(thumb) = thumb {
             img(thumb).max_w_full().max_h(px(200.0)).into_any_element()
-        } else if e.kind == EntryKind::Image && on_disk.small {
-            img(file.clone().unwrap()).max_w_full().max_h(px(200.0)).into_any_element()
+        } else if let (EntryKind::Image, Some(p)) = (e.kind, file.clone())
+            && (on_disk.small || resolved.is_some())
+        {
+            img(p).max_w_full().max_h(px(200.0)).into_any_element()
         } else if video && player.is_none() {
             // Only the play button over it.
             div().into_any_element()
+        } else if let Some(text) = text_thumb(e, 200.0, t) {
+            div().w_full().h(px(200.0)).child(text).into_any_element()
         } else {
             icon(kind_icon(e.kind), t.text_muted, 40.0).into_any_element()
         };
@@ -70,15 +81,21 @@ impl HistoryWindow {
             })));
         }
         if file.is_some() {
-            actions = actions.child(act("open", tr("Open File"), Action::OpenFile, cx)).child(act("folder", tr("Show in Folder"), Action::Reveal, cx));
+            actions = actions.child(act("open", tr("Open File"), Action::OpenFile, cx));
+            if live_file.is_some() || stored_src.as_ref().is_some_and(|s| !s.is_remote()) {
+                actions = actions.child(act("folder", if live_file.is_some() { tr("Show in Folder") } else { tr("Show Archive/Backup in Folder") }, Action::Reveal, cx));
+            }
             if is_image {
                 actions = actions.child(act("edit", tr("Open in Editor"), Action::Edit, cx)).child(act("pin", tr("Pin to Screen"), Action::Pin, cx));
             }
             // Greyed out while "Disable Uploads" is on (a click says why).
-            let off = AppState::config(cx).upload.disabled;
+            let off = AppState::config(cx).upload.off();
             actions = actions.child(act("upload", tr("Upload Again"), Action::Reupload, cx).when(off, |b| b.opacity(0.4)));
-        } else if crate::ui::archive_window::is_archived(id, cx) {
-            actions = actions.child(act("archive", tr("Open from Archive"), Action::OpenFile, cx));
+        } else if stored_kind.is_some() {
+            actions = actions.child(act("open", tr("Load & Open"), Action::OpenFile, cx));
+            if matches!(stored_kind, Some(crate::history_sources::StoredKind::Archive)) {
+                actions = actions.child(icon_button("archive", tr("Open in Archive Window"), t).on_click(move |_, _, cx| crate::ui::archive_window::open_history_entry(id, cx)));
+            }
         }
         if has_url {
             actions = actions.child(act("link", tr("Open URL"), Action::OpenUrl, cx));
@@ -89,11 +106,11 @@ impl HistoryWindow {
                     .on_click(cx.listener(move |hw, _, w, cx| hw.run(id, Action::ToggleFavorite, w, cx))),
             )
             .child(act("text", tr("Edit Tags"), Action::EditTags, cx));
-        if file.is_some() {
+        if live_file.is_some() {
             actions = actions.child(act("pen", tr("Rename File"), Action::Rename, cx));
         }
         actions = actions.child(act("close", tr("Remove from History (Delete)"), Action::Remove, cx));
-        if file.is_some() {
+        if live_file.is_some() {
             actions = actions.child(act("trash", tr("Delete File from Disk (Shift+Delete)"), Action::DeleteFile, cx));
         }
 
@@ -138,6 +155,118 @@ impl HistoryWindow {
                     .child(icon_button("close", tr("Close (Esc)"), t).size(px(24.0)).on_click(cx.listener(|hw, _, _, cx| hw.clear_selection(cx)))),
             )
             .child(actions);
+        if live_file.is_none()
+            && let Some(sk) = stored_kind
+        {
+            let label = stored_src.as_ref().map(|s| s.label()).unwrap_or_default();
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(badge(sk.badge(), t.accent))
+                    .when(!label.is_empty(), |d| d.child(div().text_xs().text_color(t.text_muted).truncate().child(label))),
+            );
+            if is_loading_src {
+                panel = panel.child(div().text_xs().text_color(t.text_muted).child(tr("Loading from archive/backup…")));
+            } else if let Some((_, locked, _, _)) = self.asking_unlock.as_ref().filter(|(_, _, aid, _)| *aid == id) {
+                let mut box_el = div()
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .rounded(px(t.radius))
+                    .bg(with_alpha(t.accent, 0.1))
+                    .border_1()
+                    .border_color(with_alpha(t.accent, 0.4));
+                match locked {
+                    captare_tools::archive::Locked::Password => {
+                        let pw_count = self.unlock_password.read(cx).as_str().chars().count().min(40);
+                        box_el = box_el
+                            .child(div().text_xs().child(tr("This archive/backup is locked with a password.")))
+                            .child(
+                                div()
+                                    .relative()
+                                    .w_full()
+                                    .on_key_down(cx.listener(|hw, ev: &gpui::KeyDownEvent, _, cx| {
+                                        if ev.keystroke.key == "enter" {
+                                            cx.stop_propagation();
+                                            hw.submit_unlock_password(cx);
+                                        }
+                                    }))
+                                    .child(
+                                        text_input("hw-unlock-pw")
+                                            .state(self.unlock_password.downgrade())
+                                            .placeholder(tr("Password"))
+                                            .placeholder_color(t.text_muted)
+                                            .caret_color(hsla(t.accent))
+                                            .w_full()
+                                            .px_2()
+                                            .py(px(4.0))
+                                            .rounded(px(t.radius))
+                                            .border_1()
+                                            .border_color(t.border)
+                                            .bg(t.surface)
+                                            .text_sm()
+                                            .text_color(gpui::transparent_black()),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .left(px(9.0))
+                                            .right(px(9.0))
+                                            .overflow_hidden()
+                                            .flex()
+                                            .items_center()
+                                            .text_sm()
+                                            .text_color(t.text)
+                                            .child("•".repeat(pw_count)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("hw-unlock-go", tr("Unlock"), ButtonKind::Primary, t).on_click(cx.listener(|hw, _, _, cx| hw.submit_unlock_password(cx))))
+                                    .child(button("hw-unlock-no", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(|hw, _, _, cx| {
+                                        hw.unlock_password.update(cx, |s, cx| s.emplace("", cx));
+                                        hw.asking_unlock = None;
+                                        cx.notify();
+                                    }))),
+                            );
+                    }
+                    captare_tools::archive::Locked::Key => {
+                        box_el = box_el
+                            .child(div().text_xs().child(tr("This archive/backup is locked with a private key.")))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("hw-unlock-key", tr("Choose Key File…"), ButtonKind::Primary, t).on_click(cx.listener(|hw, _, _, cx| hw.choose_unlock_key(cx))))
+                                    .child(button("hw-unlock-no", tr("Cancel"), ButtonKind::Normal, t).on_click(cx.listener(|hw, _, _, cx| {
+                                        hw.asking_unlock = None;
+                                        cx.notify();
+                                    }))),
+                            );
+                    }
+                    captare_tools::archive::Locked::No => {}
+                }
+                panel = panel.child(box_el);
+            } else if resolved.is_none() && stored_src.as_ref().is_some_and(|s| s.is_remote()) {
+                panel = panel.child(
+                    button("hw-load-remote", tr("Load from Archive/Backup"), ButtonKind::Primary, t)
+                        .on_click(cx.listener(move |hw, _, _, cx| hw.ensure_source(id, true, None, cx))),
+                );
+            }
+            if let Some(err) = src_err
+                && !self.asking_unlock.as_ref().is_some_and(|(_, _, aid, _)| *aid == id)
+            {
+                panel = panel.child(div().text_xs().text_color(t.danger).child(err));
+            }
+        }
         if self.confirm_delete {
             panel = panel.child(
                 div()
@@ -198,11 +327,14 @@ impl HistoryWindow {
             );
         }
         let _ = window;
+        panel = panel.children(self.links_form(t, cx));
         panel = panel
             .child(meta_row(n_("Date"), e.created.format("%Y-%m-%d %H:%M:%S").to_string()))
             .child(meta_row(n_("Type"), kind_label(e.kind).into()))
             .children(e.width.zip(e.height).map(|(w, h)| meta_row(n_("Size"), format!("{w} × {h}"))))
             .children(e.size.map(|s| meta_row(n_("File Size"), human_size(s))))
+            .children(e.program.clone().map(|p| meta_row(n_("Program"), p)))
+            .children(e.window_title.clone().map(|w| meta_row(n_("Window"), w)))
             .children(e.host.clone().map(|h| meta_row(n_("Host"), h)))
             .children(e.tags.clone().map(|tg| meta_row(n_("Tags"), tg)))
             .children(e.file_path.as_ref().map(|p| meta_row(n_("Path"), p.display().to_string())));
@@ -287,7 +419,7 @@ impl HistoryWindow {
             .child(thumbs)
             .when(n > 9, |d| d.child(div().text_xs().text_color(t.text_muted).child(trf!("and {count} more", count = n - 9))));
         let mut actions = div().flex().flex_col().gap_0p5().pt_1();
-        let uploads_off = AppState::config(cx).upload.disabled;
+        let uploads_off = AppState::config(cx).upload.off();
         for (k, it) in self.bulk_items().into_iter().enumerate() {
             match it {
                 None => actions = actions.child(div().h(px(1.0)).my_1().bg(t.border)),
@@ -381,6 +513,7 @@ impl HistoryWindow {
         let mut manage = vec![
             item(if e.favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") }, "star", Action::ToggleFavorite),
             item(tr("Edit Tags…"), "text", Action::EditTags),
+            item(tr("Edit Links…"), "link", Action::EditLinks),
         ];
         if has_file {
             manage.push(item(tr("Rename File…"), "pen", Action::Rename));
@@ -444,6 +577,16 @@ impl HistoryWindow {
                     let sel = self.host == h;
                     let label = h.clone().unwrap_or_else(|| tr("All Hosts").into());
                     menu = menu.child(item(n, label, sel, cx, Box::new(move |hw| hw.host = h.clone())));
+                }
+            }
+            Dropdown::Program => {
+                let mut opts: Vec<Option<String>> = vec![None];
+                opts.extend(self.programs.iter().cloned().map(Some));
+                rows = opts.len();
+                for (n, p) in opts.into_iter().enumerate() {
+                    let sel = self.program == p;
+                    let label = p.clone().unwrap_or_else(|| tr("All Programs").into());
+                    menu = menu.child(item(n, label, sel, cx, Box::new(move |hw| hw.program = p.clone())));
                 }
             }
             Dropdown::Columns => {

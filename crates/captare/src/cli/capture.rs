@@ -41,7 +41,7 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     }
 
     let config = load_config()?;
-    let task = task_for(&config, cli.workflow.as_deref())?;
+    let mut task = task_for(&config, cli.workflow.as_deref())?;
     let config = config.with_task(&task);
     let cursor = o.cursor().unwrap_or(crate::pipeline::shows_cursor(&config, cli.workflow.as_deref()));
     let t = std::time::Instant::now();
@@ -63,12 +63,17 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     };
     let bytes = Arc::new(headless::encode_as(&image, &config, format)?);
     log::debug!("encoded as {}, {} bytes", format.extension(), bytes.len());
+    if window.is_some() {
+        task.named_for_window();
+    }
     let ctx = NameContext {
         window_title: window.as_ref().map(|w| w.title.clone()),
         process_name: window.as_ref().map(|w| w.app_id.clone()),
         width: Some(image.width()),
         height: Some(image.height()),
         auto_increment: config.output.auto_increment + 1,
+        read_files: true,
+        name: None,
     };
     // "%i" counts every capture, as in the app.
     save_counter(ctx.auto_increment);
@@ -92,6 +97,8 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
         None => {}
     }
     result.file = file.clone();
+    // Its hash is recorded only after the upload, during which anything can write the file.
+    let written = file.as_deref().map(crate::integrity::stamp_of);
 
     // What went wrong beside the capture itself: the other steps go on, and the result is
     // printed before these.
@@ -109,6 +116,9 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
     entry.width = Some(image.width());
     entry.height = Some(image.height());
     entry.size = Some(bytes.len() as u64);
+    if config.history.note_windows {
+        entry.of_window(&ctx);
+    }
 
     if o.upload {
         let name = match &file {
@@ -141,8 +151,8 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
             Ok(h) => {
                 let h = std::sync::Mutex::new(h);
                 result.history_id = headless::record_history(&h, &config.history, &entry, Some(&image));
-                if let (Some(_), Some(p)) = (result.history_id, &file) {
-                    crate::integrity::record_bytes(&h, &config.integrity, p, &bytes);
+                if let (Some(_), Some(p), Some(written)) = (result.history_id, &file, written) {
+                    crate::integrity::record_bytes(&h, &config.integrity, p, &bytes, written);
                 }
             }
             Err(e) => errors.push(e),
@@ -248,7 +258,7 @@ fn upload_image(config: &Config, task: &captare_core::TaskSettings, data: &Uploa
 
 /// Whether the kind needs the user to select something on screen.
 pub fn interactive(kind: CaptureKind) -> bool {
-    matches!(kind, CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionTransparent | CaptureKind::WindowPick)
+    matches!(kind, CaptureKind::Region | CaptureKind::RegionFreehand | CaptureKind::RegionEllipse | CaptureKind::RegionTransparent | CaptureKind::WindowPick)
 }
 
 /// Get the image: without the app when no selection is needed, else via the app.
@@ -300,10 +310,19 @@ fn acquire(kind: CaptureKind, geometry: Option<Rect>, delay: Option<f32>, cursor
             let shot = c.capture_monitor(idx, cursor)?;
             Ok((shot.image, active_window(&c)))
         }
+        CaptureKind::CustomWindow => {
+            c.set_window_shadow(config.capture.window_shadow);
+            let mut shot = c.capture_window_named(&config.capture.custom_window, cursor, deco)?;
+            if config.capture.window_transparent {
+                shot = crate::pipeline::with_alpha(shot, config.capture.window_shadow);
+            }
+            Ok((shot.image, shot.info))
+        }
         CaptureKind::ActiveWindow => {
             let shot = {
                 c.set_window_shadow(config.capture.window_shadow);
-                c.capture_active_window(cursor, deco)?
+                let shot = c.capture_active_window(cursor, deco)?;
+                if config.capture.window_transparent { crate::pipeline::with_alpha(shot, config.capture.window_shadow) } else { shot }
             };
             Ok((shot.image, shot.info))
         }

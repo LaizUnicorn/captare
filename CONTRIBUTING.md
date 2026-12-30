@@ -46,7 +46,8 @@ Before opening a pull request:
 4. Describe what changed and how you tested it, on which desktop if it's about capture,
    shortcuts or windows.
 
-CI builds every package for your pull request and installs each one on a clean system.
+CI builds the Debian and Windows packages for your pull request, and the other Linux ones too
+when it touches the packaging or the dependencies, and installs each one on a clean system.
 The packages appear as downloads on the CI run's page, so reviewers can try your change.
 
 ## Privacy

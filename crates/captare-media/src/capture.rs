@@ -25,13 +25,20 @@ pub enum Source {
     /// GDI; the rectangle in virtual-screen pixels.
     #[cfg(windows)]
     Gdi { x: i32, y: i32, w: u32, h: u32 },
+    /// GDI again, of a window wherever it is moved (its handle). The pictures keep the size it
+    /// had at first.
+    #[cfg(windows)]
+    Window { hwnd: isize, w: u32, h: u32 },
+    /// Black pictures: only the sound is recorded.
+    Blank { w: u32, h: u32 },
 }
 
 impl Source {
     pub fn size(&self) -> (u32, u32) {
         match *self {
             #[cfg(windows)]
-            Source::Dda { w, h, .. } | Source::Gdi { w, h, .. } => (w, h),
+            Source::Dda { w, h, .. } | Source::Gdi { w, h, .. } | Source::Window { w, h, .. } => (w, h),
+            Source::Blank { w, h } => (w, h),
         }
     }
 }
@@ -41,6 +48,9 @@ enum Grabber {
     Dda(crate::win::dda::Dda),
     #[cfg(windows)]
     Gdi(crate::win::gdi::Gdi),
+    #[cfg(windows)]
+    Window(crate::win::gdi::Gdi, isize),
+    Blank(usize),
 }
 
 impl Grabber {
@@ -50,6 +60,12 @@ impl Grabber {
             Source::Dda { output, x, y, w, h } => Grabber::Dda(crate::win::dda::Dda::new(output, crate::win::dda::Area { x, y, w, h }, cursor)?),
             #[cfg(windows)]
             Source::Gdi { x, y, w, h } => Grabber::Gdi(crate::win::gdi::Gdi::new(x, y, w, h, cursor)?),
+            #[cfg(windows)]
+            Source::Window { hwnd, w, h } => {
+                let (x, y) = crate::win::gdi::window_place(hwnd).ok_or_else(|| anyhow::anyhow!("the window is gone"))?;
+                Grabber::Window(crate::win::gdi::Gdi::new(x, y, w, h, cursor)?, hwnd)
+            }
+            Source::Blank { w, h } => Grabber::Blank(w as usize * h as usize * 4),
         })
     }
 
@@ -77,14 +93,31 @@ impl Grabber {
             }
             #[cfg(windows)]
             Grabber::Gdi(g) => g.grab(buf),
+            #[cfg(windows)]
+            Grabber::Window(g, hwnd) => {
+                // Closed or minimized: the last picture stays.
+                if let Some((x, y)) = crate::win::gdi::window_place(*hwnd) {
+                    g.move_to(x, y);
+                    g.grab(buf)?;
+                }
+                Ok(())
+            }
+            Grabber::Blank(n) => {
+                if first {
+                    buf.clear();
+                    buf.extend([0, 0, 0, 255].iter().cycle().take(*n));
+                }
+                Ok(())
+            }
         }
     }
 }
 
 /// Record `source` into `out` at `fps` until `stop` is set; gives the number of pictures.
 /// The source is opened before anything is written, so a source that cannot be recorded
-/// fails at once (Captare then tries the next way of recording).
-pub fn record(source: &Source, cursor: bool, fps: u32, mut out: Output, stop: &AtomicBool) -> Result<u64> {
+/// fails at once (Captare then tries the next way of recording). `on_start` is called at the
+/// first picture's time.
+pub fn record(source: &Source, cursor: bool, fps: u32, mut out: Output, stop: &AtomicBool, on_start: &mut dyn FnMut()) -> Result<u64> {
     if fps == 0 || fps > 240 {
         bail!("{fps} frames a second is not possible");
     }
@@ -93,6 +126,7 @@ pub fn record(source: &Source, cursor: bool, fps: u32, mut out: Output, stop: &A
     g.grab(&mut buf, true)?;
     let period = Duration::from_secs_f64(1.0 / fps as f64);
     let start = Instant::now();
+    on_start();
     let mut k: u64 = 0;
     while !stop.load(Ordering::Relaxed) {
         let due = start + period.mul_f64(k as f64);

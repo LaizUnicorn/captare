@@ -1,7 +1,7 @@
 //! Tool palette and the tool-options bar (ShareX "Tool options").
 
 use super::*;
-use crate::ui::widgets::stepper;
+use crate::ui::widgets::{bare_icon_button, button, selectable, stepper, text_tooltip};
 
 /// One step of the strength, in the range of the shape's own kind: the zoom of a lens must
 /// not become the radius of a blur selected with it.
@@ -18,12 +18,14 @@ fn step_strength(g: Group, s: &mut Style, d: f32, shift: bool) {
 impl Editor {
     pub(super) fn toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut tools = div().id("editor-tools").flex().flex_col().gap_0p5().p_1().bg(theme.bg_alt).border_r_1().border_color(theme.border);
-        for entry in Tool::ALL {
+        for entry in self.prefs.ordered_tools() {
             match entry {
                 None => tools = tools.child(div().flex_none().h(px(1.0)).mx_1().my_1().bg(theme.border)),
-                Some((t, ic, tip, _)) => {
-                    let t = *t;
-                    tools = tools.child(tool_button(ic, tr(tip), self.tool == t, theme).flex_none().on_click(cx.listener(move |e, _, _, cx| {
+                Some((t, ic, ..)) => {
+                    if self.prefs.hidden_tools.iter().any(|k| k == t.key()) {
+                        continue;
+                    }
+                    tools = tools.child(selectable(bare_icon_button(ic, gpui::ElementId::Name(format!("tool-{}", t.key()).into()), theme), self.tool == t, theme).tooltip(text_tooltip(t.tip(&self.prefs.keys))).flex_none().on_click(cx.listener(move |e, _, _, cx| {
                         e.set_tool(t, cx);
                         cx.notify();
                     })));
@@ -57,6 +59,17 @@ impl Editor {
         let sep = || div().w(px(1.0)).h(px(22.0)).bg(theme.border);
         let label = |t: &'static str| div().text_xs().text_color(theme.text_muted).child(t);
 
+        if let Some((a, b)) = self.crop_box {
+            return bar
+                .child(div().text_sm().child(format!("{} × {} px", (b.x - a.x).round(), (b.y - a.y).round())))
+                .child(button("crop-ok", tr("Crop"), ButtonKind::Primary, theme).on_click(cx.listener(|e, _, _, cx| e.apply_crop(cx))))
+                .child(button("crop-no", tr("Cancel"), ButtonKind::Normal, theme).on_click(cx.listener(|e, _, _, cx| {
+                    e.crop_box = None;
+                    cx.notify();
+                })))
+                .child(div().text_sm().text_color(theme.text_muted).child(tr("Drag the edges to adjust · Enter to crop · Esc to cancel")))
+                .into_any_element();
+        }
         if kind == Kind::Plain && sel.is_none() {
             let hint = match self.tool {
                 Tool::Select => tr("Click a shape to select it · Ctrl+click or drag a box to select several · double-click text to edit"),
@@ -174,6 +187,18 @@ impl Editor {
                     {
                         let ent = ent.clone();
                         move |h, cx| ent.update(cx, |e, cx| e.set_arrow_head(h, cx))
+                    },
+                    theme,
+                ));
+            }
+            if kind == Kind::Arrow {
+                bar = bar.child(segmented(
+                    "arrow-style",
+                    &[(ArrowStyle::Classic, tr("Classic")), (ArrowStyle::Triangle, tr("Triangle")), (ArrowStyle::Open, tr("Open")), (ArrowStyle::Tapered, tr("Tapered"))],
+                    &style.arrow_style,
+                    {
+                        let ent = ent.clone();
+                        move |s, cx| ent.update(cx, |e, cx| e.set_arrow_style(s, cx))
                     },
                     theme,
                 ));

@@ -30,6 +30,9 @@ itself. In a clone made without `--recurse-submodules`, fetch them with:
 git submodule update --init --recursive
 ```
 
+`scripts/fetch-codecs.sh` does the same and tries again when one of their servers fails for
+a moment; CI uses it.
+
 ## 2. Install the Tools
 
 Every platform needs **Rust 1.95 or newer**, installed with [rustup](https://rustup.rs).
@@ -173,6 +176,10 @@ builds the interface with [gpui](https://gpui-ce.github.io/): `src/ui/` holds th
 windows, `src/app.rs` the app state, `src/cli/` the command line and `src/pipeline.rs`
 what happens after a capture.
 
+[State Machines](state-machines.md) describes how recordings, uploads, shortcuts, checks and
+updates move from state to state, and what must always hold. Read a machine's section before
+changing its code, and update it in the same change.
+
 ## 6. Tests and Checks
 
 Run these before sending a change. CI runs the same and fails on any clippy warning.
@@ -222,6 +229,8 @@ sh scripts/clippy-release.sh    # as a release build sees the code
 
   `CAPTARE_CODECS_NO_ASM=1` (another target folder) puts the parts that are otherwise
   assembly under it too.
+- **Fuzz tests:** [`fuzz/`](../fuzz/README.md) gives the readers of files and server replies
+  random broken input. Run its targets when you change a demuxer, a decoder or a parser.
 - **Formatting:** the code isn't formatted with `rustfmt`, so don't run `cargo fmt` on
   the whole project: it would rewrite thousands of unrelated lines. Match the style of
   the code around your change.
@@ -239,7 +248,9 @@ Debug → Debug Log shows the messages live. The module docs of
 [`crates/captare-core/src/logs.rs`](../crates/captare-core/src/logs.rs) say which level a
 message gets. Never log passwords, tokens, what the user typed, copied or uploaded, or the
 links of uploads; known secrets are hidden anyway, but that's only the safety net. A crash
-leaves `crash-*.txt` in the same folder.
+leaves `crash-*.txt` in the same folder, and so does a run that stopped reacting and was then
+ended from outside. `did!(...)` logs a step of the user; the freeze watch
+([`crates/captare/src/stall.rs`](../crates/captare/src/stall.rs)) names the last one.
 
 Captare also logs to standard error. `RUST_LOG` gives more detail there:
 
@@ -327,18 +338,27 @@ distribution won't run on older ones.
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push and pull
 request:
 
-1. Tests and clippy on Linux; tests on Windows; tests and clippy on macOS, without the media
-   helper, on the maintainer's own Mac (forks skip this one).
-2. Every package is built.
+1. Tests and clippy on Linux; tests on Windows. Each has several jobs side by side, and
+   `Tests (Linux)` and `Tests (Windows)` have the result of them all.
+2. Every package is built. A pull request that touches neither the packaging nor the
+   dependencies gets only the Debian and the Windows packages.
 3. Every package is installed on a clean system (Ubuntu, Debian, Fedora, Arch, plus
    Flatpak, AppImage and both Windows installers) and started. The `.msi` is also
    uninstalled again, to check it leaves nothing behind.
 
-The tests and the Windows package reuse the dependencies and codecs compiled by the last run
-on `main`, so only what changed is compiled again. The packages of a release are always
-compiled from scratch. Outside a release the Windows package is also optimised less: it
-compiles much faster, but is a bit larger and slower than the released one. A run started by
-hand (`gh workflow run ci.yml --ref main`) builds it exactly as a release does.
+[`.github/workflows/macos.yml`](../.github/workflows/macos.yml) runs the tests and clippy on
+macOS, without the media helper, on the maintainer's own Mac (forks skip it).
+
+The tests, the Debian and the Windows package reuse the dependencies and codecs compiled by
+the last run on `main`, so only what changed is compiled again. The packages of a release are
+always compiled from scratch. Outside a release the packages are also optimised less: they
+compile much faster, but are a bit larger and slower than the released ones.
+
+A run started by hand (`gh workflow run ci.yml --ref main`) is a release build: it makes every
+package exactly as a release ships it.
+
+[`fuzz.yml`](../.github/workflows/fuzz.yml) runs the [fuzz tests](../fuzz/README.md) every
+Monday.
 
 Each package is kept as a download on the run's page, so you can try a pull request's
 build without building it yourself.
@@ -350,17 +370,21 @@ the update window, and CI uses a version's section as its release notes.
 To publish a release, rename `## Unreleased` to `## VERSION - DATE` and set the version in
 `Cargo.toml`, `packaging/rpm/captare.spec`
 (with a changelog entry), `packaging/arch/PKGBUILD`, `packaging/arch/local/PKGBUILD`,
-and `packaging/windows/captare.iss`. Start CI by hand on that commit (see above) to try the
-Windows package as a release builds it. Once it passes, push a tag such as `v0.2.0`.
-When every check passes, CI publishes all packages, a `SHA256SUMS.txt` and
-two signatures of it on the Releases page: `SHA256SUMS.txt.sig` (Ed25519, from the
-`UPDATE_SIGNING_KEY` repository secret, a PEM private key) and `SHA256SUMS.txt.mldsa.sig`
-(ML-DSA-65, post-quantum, from the `UPDATE_SIGNING_KEY_MLDSA` secret, a hex seed, signed
-by `tools/release-sign`, which is never shipped). Their public halves,
-`packaging/update-signing.pub` and `packaging/update-signing-mldsa.pub`, are built into
-the updater, which installs nothing unless both signatures are valid. CI refuses to
-publish when a secret is missing or doesn't match its file. Keep backups of both private
-keys: without them, installed copies can only be updated by hand.
+and `packaging/windows/captare.iss`. Once that commit is on `main`, start a release build of it
+(see above); its packages can be tried before anyone else gets them. Then push a tag such as
+`v0.2.0` on the same commit. [`.github/workflows/release.yml`](../.github/workflows/release.yml)
+publishes the packages of that release build, and waits for it if it's still running. A tag on
+a commit without a release build that passed makes one first, which takes as long again.
+
+A release has all packages, a `SHA256SUMS.txt` and two signatures of it on the Releases
+page: `SHA256SUMS.txt.sig` (Ed25519, from the `UPDATE_SIGNING_KEY` repository secret, a PEM
+private key) and `SHA256SUMS.txt.mldsa.sig` (ML-DSA-65, post-quantum, from the
+`UPDATE_SIGNING_KEY_MLDSA` secret, a hex seed, signed by `tools/release-sign`, which is
+never shipped). Their public halves, `packaging/update-signing.pub` and
+`packaging/update-signing-mldsa.pub`, are built into the updater, which installs nothing
+unless both signatures are valid. CI refuses to publish when a secret is missing or doesn't
+match its file. Keep backups of both private keys: without them, installed copies can only
+be updated by hand.
 
 After a release is published, CI sends each package to [VirusTotal](https://www.virustotal.com),
 one at a time. Each package's result and report link are added to a "VirusTotal" table at the

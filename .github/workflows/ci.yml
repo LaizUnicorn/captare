@@ -1,16 +1,19 @@
 name: CI
 
 # Every push and pull request is built and tested on Linux and Windows, and each
-# job keeps its package as a workflow artifact. Pushing a tag `vX.Y.Z` also publishes
-# all packages on a GitHub Release. macOS gets the tests
-# and a test build of the app, which isn't released (see mac-tests and macos).
+# job keeps its package as a workflow artifact. macOS isn't released: its tests and a test build of
+# the app are in macos.yml.
+#
+# A run started by hand is a release build: the packages as a release ships them. Pushing a tag
+# `vX.Y.Z` on the same commit publishes them (release.yml, which calls this workflow itself
+# when the commit has no release build yet).
 
 on:
   push:
     branches: [master, main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -18,23 +21,25 @@ permissions:
 # Actions and downloaded build tools are pinned (commit or SHA-256): what a release signs
 # must not change because somebody moved a tag. A test refuses an unpinned action.
 # A newer push to the same branch cancels the run it makes outdated (saves CI minutes);
-# tag builds always finish.
+# release builds always finish.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   CARGO_TERM_COLOR: always
+  RELEASE_BUILD: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
   # A 64x48 two-frame animated GIF: the verify jobs convert it to an H.264 MP4 with the
   # installed captare-media, a short encode through the codecs it links.
   TEST_GIF: R0lGODlhQAAwAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAQAAwAAAIWgABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtGnRgAAh+QQBCgABACwAAAAAQAAwAIEAAP8AAAAAAAAAAAAIWgABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtGnRgAA7
 
 # captare-media, Captare's media helper, links video and sound codecs built from the git
-# submodules in third_party/codecs: every build checks them out (submodules: recursive)
+# submodules in third_party/codecs: every build fetches them (scripts/fetch-codecs.sh)
 # and needs a C/C++ compiler, CMake and NASM.
 
-# Caches: the test jobs and the Windows package reuse the compiled dependencies and codecs of
-# the last run on main (only main writes them, so a pull request can't change what others get).
+# Caches (.github/actions/rust-cache): the tests, the .deb and the Windows package reuse the
+# compiled dependencies and codecs of the last run on main (only main writes them, so a pull
+# request can't change what others get).
 # The codecs are a crate of this workspace, which Cargo takes for changed when its files or
 # folders are newer than the build: both get an old date, and the cache's key has the hash of
 # their sources and of the versions of the tools that compile them, so that other sources or
@@ -42,9 +47,44 @@ env:
 # nothing from a cache is ever signed.
 
 jobs:
-  test:
-    name: Tests (Linux)
+  # Whether to build every Linux package. A pull request that touches neither the packaging
+  # nor what Captare is built from gets only the .deb; everything else gets them all.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.detect.outputs.packages }}
+    steps:
+      # Two commits: a pull request is checked out as its merge into the base, whose first
+      # parent is the base.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+      - id: detect
+        run: |
+          packages=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && changed=$(git diff --name-only --no-renames HEAD^1 HEAD) &&
+            ! grep -E '^(\.github|\.cargo|packaging|scripts|data|assets/icons|third_party)/|^(\.gitmodules|LICENSE|NOTICE)$|(^|/)(Cargo\.(toml|lock)|build\.rs)$' <<< "$changed"; then
+            packages=false
+          fi
+          echo "packages=$packages" | tee -a "$GITHUB_OUTPUT"
+
+  # The Linux checks run side by side, each on its own machine. "Tests (Linux)" has the
+  # result of them all: it's the name a branch rule can ask for.
+  linux-tests:
+    name: Linux (${{ matrix.name }})
     runs-on: ubuntu-24.04
+    # Without a cache they take up to 40 minutes. A test that hangs would hold the machine for 6 hours.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: workspace tests
+            args: --workspace
+          # The encoder, converter, recorder and player comparisons need the worker feature.
+          - name: media tests
+            args: -p captare-media --features worker
     env:
       # Enough for the line numbers of a panic; the full debug info makes the cache much larger.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -52,29 +92,15 @@ jobs:
       # GStreamer: what captare-media plays, decodes and records with on Linux.
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev tesseract-ocr tesseract-ocr-eng libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          components: clippy
-      # Compiled dependencies and codecs of earlier runs on main; see "Caches" at the top.
-      - &codec-version
-        name: Codec sources' version
-        id: codecs
+      # With retries, which the checkout's own `submodules` option doesn't have.
+      - &codec-sources
+        name: Codec sources
         shell: bash
-        run: &codec-version-run |
-          # Each runner has only some of these; the last is MSVC's version.
-          tools=$({ cc --version; cmake --version; "${NASM:-nasm}" -v; cat "/c/Program Files/Microsoft Visual Studio"/*/*/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt; } 2>/dev/null || true)
-          echo "$tools"
-          echo "key=$({ git rev-parse HEAD:crates/captare-codecs HEAD:third_party/codecs; echo "$tools"; } | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-          find crates/captare-codecs third_party/codecs ! -type l -exec touch -d 2020-01-01T00:00:00Z {} +
-      - &rust-cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        run: scripts/fetch-codecs.sh
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/rust-cache
         with:
-          key: codecs-${{ steps.codecs.outputs.key }}
-          cache-workspace-crates: true
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: ${{ matrix.name }}-
       # TEST ONLY, never shipped: a reference ffmpeg that the tests comparing captare-media
       # with FFmpeg run (CAPTARE_REF_FFMPEG; they skip without it). A fixed build, checked
       # by its SHA-256. Text recognition tests need tesseract.
@@ -93,176 +119,64 @@ jobs:
           head -n 1 "$dir/version.txt"
           echo "CAPTARE_REF_FFMPEG=$dir/ffmpeg" >> "$GITHUB_ENV"
           tesseract --version
-      # TEST ONLY, never shipped or committed: FFmpeg's AAC conformance samples (its FATE
-      # suite) that the AAC decoder tests run (CAPTARE_FATE_AAC; they skip without it).
-      # Each checked by its SHA-256.
-      - &fate-aac
-        name: AAC conformance samples (test only)
-        run: |
-          set -eu
-          dir="$RUNNER_TEMP/fate-aac"
-          mkdir -p "$dir"
-          while read -r sha256 file; do
-            curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$dir/$file" "https://fate-suite.ffmpeg.org/aac/$file"
-            echo "$sha256  $dir/$file" | sha256sum -c -
-          done <<'EOF'
-          f5b3271f340162096a153a87e8b67c7e1b69f5c3198a6c6e525daa86ca548bb9 al_sbr_ps_04_new.mp4
-          19d241d01cc3490a133ade50f3dec58d2872ada855cf0d0f954102e774cd9841 al_sbr_ps_06_new.mp4
-          e98388671459a44e499e3ddbfb93ffb9bc027bb4a434dbba9ee9a918600dfebf al04_44.mp4
-          7dc63a8bbf3818af6e771ff359220ab9e0fe63fb0fad8550f55ccadb2df1a40b al04sf_48.mp4
-          cb322e5b75b3ef3a5e421f030521ed81028dc73d565f5250df3928b86c389de4 al05_44.mp4
-          c7c36aa972bea86c09bde15360866a60f014523291346857236b8ed7e0f932d1 al06_44.mp4
-          90c75d790c78c2eed70bf76d5ffa7ec1d1a04613f8e9ded6daf9f2ca30c7cc0a al07_96.mp4
-          8285a4df9afa6b54ee04f5d79e0f4f6ec9fdc2c327992f079e0ce86663d060ab al15_44.mp4
-          9d26cd8f1066385b06f6e53f6cf2c85e2d3eb72c970e1ae50f0d46d1c1a3bc18 al17_44.mp4
-          4730cf09e9b599f5376fa398e9901876b527114e08b4b857d80270375de85e21 al18_44.mp4
-          83e83c47115f443a8707412c1deb2c04ddd7258c52f38595b934ba1290767d09 am00_88.mp4
-          c2c82c447661b4e8fc1da278fffb19fc822e0fd8e0db912bfe4f7bfa2af280ae am05_44.mp4
-          8dc2c9a9f65c1fb7a6a797a4a9fd3574f4bffc1fa9d0b6e4550e9c530e4e2a76 ap05_48.mp4
-          7e7c0390c950eda21775d1a193e05ee703257bed85602884e7d30a8b3c65be90 al_sbr_cm_48_2.mp4
-          c49bf6c206e015b26f34d109693ac11e2434edebc321462c75b254d27a49ccf5 al_sbr_cm_48_5.1.mp4
-          d0b286c5f9bdb47ee1722ab64775cc507de27744c6a21143ce41fc7410cdbceb al_sbr_sr_48_2_fsaac48.mp4
-          EOF
-          echo "CAPTARE_FATE_AAC=$dir" >> "$GITHUB_ENV"
-      # The same for its AC-3 and E-AC-3 recordings (CAPTARE_FATE_AC3, 2.7 MB).
-      - name: AC-3 sample recordings (test only)
-        run: |
-          set -eu
-          dir="$RUNNER_TEMP/fate-ac3"
-          mkdir -p "$dir"
-          while read -r sha256 file; do
-            curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$dir/${file#*/}" "https://fate-suite.ffmpeg.org/$file"
-            echo "$sha256  $dir/${file#*/}" | sha256sum -c -
-          done <<'EOF'
-          16ec78e7739d0232ed369a181f87bb4965caae3c0eae0777c224a8e5f5906303 ac3/diatonis_invisible_order_anfos_ac3-small.wav
-          faa06c7b1ccbc5cf3c7897afb50004dd3d49feaa19d26bdeb03dc9bb4ec20802 ac3/millers_crossing_4.0.ac3
-          4df071457c23d1a39fe52322892bc9333921ad6dfc8f87ffa0797bdfb5101bae ac3/monsters_inc_2.0_192_small.ac3
-          74fefeef070f663378a0864beb064cf88ee1186152f7ac320984af15be2f22db ac3/monsters_inc_5.1_448_small.ac3
-          5cafaf1bd3efa7397a182bb58df0bc6e43ddd17c7720858b211298275508de72 ac3/mp3ac325-4864-small.ts
-          8256b9066a511a8b33bcb5e92cce647d56f43c3c1ef669af5975c040ba56eb10 eac3/coupling_aht.ec3
-          84f50317a49a98509bf174ace814b39860e6ab2a1d61bdbd10ada9081f2bb2b3 eac3/csi_miami_5.1_256_spx_small.eac3
-          f96b45fa4d249522cd83dea009cd528ce552ec9d947e03cdecab44652bc86ecb eac3/csi_miami_stereo_128_spx.eac3
-          adc397f12472353237f7dc8139c2223937abc23eff9cd80ac2e3471814a04c3a eac3/csi_miami_stereo_128_spx_small.eac3
-          ea095d557bd6787266f4b7276a2be818a7fbc924997748be89d9ead962a3391c eac3/matrix2_commentary1_stereo_192_small.eac3
-          3d81c22610a2602b7799ec5e59c2677e8ab23e03e4abc03c2a16b683aa3d5f0a eac3/serenity_english_5.1_1536_small.eac3
-          d698981ddc1c10e65d234dd6a02ff2b0f4c88787595c9d3e5adf7f097f2c9e50 eac3/the_great_wall_7.1.eac3
-          EOF
-          echo "CAPTARE_FATE_AC3=$dir" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/test-samples
       # The tests find the helper in the target folder: build it first.
       - run: cargo build --locked -p captare-media --features worker --bin captare-media
-      - run: cargo test --workspace --locked
-      # The encoder, converter, recorder and player comparisons need the worker feature.
-      - run: cargo test -p captare-media --features worker --locked
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy -p captare-media --features worker --all-targets --locked -- -D warnings
-      - run: sh scripts/clippy-release.sh
+      - run: cargo test ${{ matrix.args }} --locked --no-fail-fast
       # Of Captare's own crates only the codecs are worth keeping: the others change every time.
       - &trim-cache
         name: Leave Captare's own crates out of the cache
         if: github.ref == 'refs/heads/main'
         shell: bash
-        run: find target/debug/build -mindepth 1 -maxdepth 1 -name 'captare*' ! -name captare-codecs -exec rm -rf {} +
+        run: find target/*/build -mindepth 1 -maxdepth 1 -name 'captare*' ! -name captare-codecs -exec rm -rf {} +
 
-  # macOS isn't supported yet (docs/development.md): this keeps its code building and its tests
-  # passing. It runs on the maintainer's MacBook, a fresh macOS VM for each job
-  # (GitHub's own Macs are scarce), so only in the repository that has it.
-  # Pull requests from other people's forks skip it, but one can change this file and take that
-  # condition out. What keeps their code off the MacBook is the repository's setting that every
-  # outside contributor's run needs approval: read a change to this file before approving one.
-  # The media helper (captare-media's worker feature) has no macOS reader yet, so it is left
-  # out; the tests that need it skip.
-  mac-tests:
-    name: Tests (macOS)
-    if: github.repository == 'hwwilliams/captare' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, cerno-mac]
-    # About 15 minutes without a cache. A test that hangs mustn't hold the only Mac for hours.
-    timeout-minutes: 60
+  linux-lint:
+    name: Linux (lint)
+    runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
-      # The codecs need CMake and Apple's command line tools (clang); on Apple Silicon their
-      # assembly needs no NASM.
+      - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
-      # Compiled dependencies and codecs of earlier runs on main; see "Caches" at the top.
-      - *codec-version
-      - *rust-cache
-      # No reference FFmpeg here yet: the comparison tests and the text recognition test skip.
-      # The AC-3 recordings aren't fetched: their one test needs that and the media helper.
-      - *fate-aac
-      # Every crate's tests, even after one fails: a failure on a Mac is often about the Mac.
-      - run: cargo test --workspace --locked --no-fail-fast
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: sh scripts/clippy-release.sh
+      - uses: ./.github/actions/rust-cache
+      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
+      - run: cargo clippy -p captare-media --features worker --all-targets --locked --keep-going -- -D warnings
+      - run: sh scripts/clippy-release.sh --keep-going
       - *trim-cache
 
-  # Captare.app in a .dmg, to try on a Mac: never part of a release. Built and started on the
-  # same MacBook as mac-tests, under the same conditions, one after the other. Without the media
-  # helper it needs none of the codecs.
-  macos:
-    name: Package (macOS)
-    if: github.repository == 'hwwilliams/captare' && !startsWith(github.ref, 'refs/tags/') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, cerno-mac]
-    timeout-minutes: 60
+  test:
+    name: Tests (Linux)
+    needs: [linux-tests, linux-lint]
+    if: always()
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      # Compiled dependencies of earlier runs on main; see "Caches" at the top.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: packaging/macos/bundle.sh --locked
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: package-macos
-          path: target/Captare-*.dmg
-      # Copied out of the .dmg and opened as a user does. The log and a picture of the screen
-      # are kept, whatever happens.
-      - name: Starts, and takes its hotkeys
-        run: |
-          out="$RUNNER_TEMP/macos-start"
-          mkdir -p "$out" "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/app"
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" target/Captare-*.dmg
-          cp -R "$RUNNER_TEMP/dmg/Captare.app" "$RUNNER_TEMP/app/"
-          hdiutil detach "$RUNNER_TEMP/dmg"
-          app="$RUNNER_TEMP/app/Captare.app"
-          captare="$app/Contents/MacOS/captare"
-          codesign --verify --strict "$app"
-          "$captare" --version
-          open --env RUST_LOG=info,captare=debug,captare_capture=debug --stdout "$out/stdout.txt" --stderr "$out/log.txt" "$app"
-          for _ in $(seq 30); do
-            if "$captare" status; then break; fi
-            sleep 1
-          done
-          # Time to open its window, or to crash.
-          sleep 10
-          screencapture -x "$out/screen.png" || echo 'no picture of the screen'
-          "$captare" status
-          grep -F 'hotkeys started (carbon)' "$out/log.txt"
-          if grep -F 'could not be registered' "$out/log.txt"; then exit 1; fi
-          "$captare" quit
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: macos-start
-          path: ${{ runner.temp }}/macos-start
-          if-no-files-found: ignore
+      - run: test "${{ needs.linux-tests.result }} ${{ needs.linux-lint.result }}" = "success success"
 
   arch:
     name: Package (Arch)
+    needs: [changes]
+    if: needs.changes.outputs.packages == 'true'
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel rustup sudo clang cmake nasm git libxkbcommon libxkbcommon-x11 libxcb wayland vulkan-icd-loader fontconfig freetype2 xdg-desktop-portal
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - run: rustup default stable
+      # Only a release is worth the slowest optimisations (Cargo.toml's release profile): they
+      # compile each crate on one core and optimise the whole program again when linking.
+      # This comes before a cache, whose key has these settings.
+      - &quick-optimisations
+        name: Quicker optimisations, except for a release
+        if: env.RELEASE_BUILD != 'true'
+        shell: bash
+        run: |
+          echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
       # captare and captare-media.
       - run: scripts/build-release.sh --locked
       - name: makepkg
@@ -283,30 +197,41 @@ jobs:
     steps:
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - *quick-optimisations
+      # Never for a release.
+      - uses: ./.github/actions/rust-cache
+        if: env.RELEASE_BUILD != 'true'
       # captare and captare-media.
       - run: scripts/build-release.sh --locked
-      - run: cargo install cargo-deb --version 3.8.0 --locked && scripts/gen-shell-files.sh && cargo deb -p captare --no-build
+      - name: cargo-deb
+        run: |
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$RUNNER_TEMP/cargo-deb.deb" https://github.com/kornelski/cargo-deb/releases/download/v3.8.0/cargo-deb_3.8.0-1_amd64.deb
+          echo "c6bd0a4affaa232814cc615b2597457f1d44fdfe1c8ebd643f3a491a1f244040  $RUNNER_TEMP/cargo-deb.deb" | sha256sum -c -
+          sudo dpkg -i "$RUNNER_TEMP/cargo-deb.deb"
+      - run: scripts/gen-shell-files.sh && cargo deb -p captare --no-build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-deb
           path: target/debian/*.deb
+      - *trim-cache
 
   rpm:
     name: Package (Fedora)
+    needs: [changes]
+    if: needs.changes.outputs.packages == 'true'
     runs-on: ubuntu-latest
     container: fedora:latest
     steps:
       - run: dnf install -y gcc gcc-c++ clang cmake nasm git rpm-build tar desktop-file-utils pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - name: Rust
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - *quick-optimisations
       # The source tarball has the codec submodules in it (GitHub's own tag archives
       # don't): the release publishes it, and the spec and the Arch PKGBUILD build from it.
       - name: rpmbuild
@@ -333,14 +258,16 @@ jobs:
 
   appimage:
     name: Package (AppImage)
+    needs: [changes]
+    if: needs.changes.outputs.packages == 'true'
     # An old base, so the AppImage runs on every distribution with glibc 2.35 or newer.
     runs-on: ubuntu-22.04
     steps:
       - run: sudo apt-get update && sudo apt-get install -y build-essential clang pkg-config cmake nasm libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev librsvg2-bin
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - *quick-optimisations
       # captare and captare-media.
       - run: scripts/build-release.sh --locked
       - name: AppImage
@@ -362,34 +289,36 @@ jobs:
 
   flatpak:
     name: Package (Flatpak)
+    needs: [changes]
+    if: needs.changes.outputs.packages == 'true'
     runs-on: ubuntu-24.04
     steps:
-      # The SDK and a release build need more room than the runner has free.
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
       - run: sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder
       - name: Runtime and SDK
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.freedesktop.Sdk.Extension.rust-stable//26.08
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
+      # The build's sandbox gets the checkout, not this job's environment.
+      - name: Quicker optimisations, except for a release
+        if: env.RELEASE_BUILD != 'true'
+        run: printf '\n[profile.release]\nlto = "off"\ncodegen-units = 16\n' >> .cargo/config.toml
       - run: scripts/build-flatpak.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-flatpak
           path: target/Captare.flatpak
 
-  windows:
-    name: Package (Windows)
+  # The two programs of the Windows package are compiled at the same time, each on its own
+  # machine: together they take a release build 40 minutes. They are never built by one cargo
+  # command: the codecs captare-media links would end up in captare.exe.
+  windows-media:
+    name: Build (Windows, media helper)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # The codecs' assembly. CMake and the C/C++ compiler (MSVC) are part of the runner's
       # image; NASM is a fixed release, checked by its SHA-256.
@@ -418,34 +347,56 @@ jobs:
           & $nasm -v
           if ($LASTEXITCODE -ne 0) { throw "NASM doesn't run" }
           "NASM=$nasm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      # Only a release is worth the slowest optimisations (Cargo.toml's release profile): they
-      # compile each crate on one core and optimise the whole program again when linking. A run
-      # started by hand builds this package as a release does, to try it before tagging one.
-      # This comes before the cache, whose key has these settings.
-      - name: Quicker optimisations, except for a release
-        if: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
-        shell: bash
-        run: |
-          echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
-          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
-      # Compiled dependencies and codecs of earlier runs on main; see "Caches" at the top.
-      - name: Codec sources' version
-        if: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
-        id: codecs
-        shell: bash
-        run: *codec-version-run
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        # Never for a release, or a run that tries one.
-        if: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
+      - *quick-optimisations
+      # Never for a release.
+      - uses: ./.github/actions/rust-cache
+        if: env.RELEASE_BUILD != 'true'
+      - run: cargo build --release --locked -p captare-media --features worker --bin captare-media
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          key: codecs-${{ steps.codecs.outputs.key }}
-          cache-workspace-crates: true
+          name: windows-media
+          path: target/release/captare-media.exe
+          if-no-files-found: error
+      - *trim-cache
+
+  # captare.exe, and captare-console, the console launcher, installed as captare.com. Neither
+  # needs the codecs.
+  windows-app:
+    name: Build (Windows, app)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - *quick-optimisations
+      # Compiled dependencies of earlier runs on main; see "Caches" at the top.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # Never for a release.
+        if: env.RELEASE_BUILD != 'true'
+        with:
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # captare-console is the console launcher, installed as captare.com. captare-media is
-      # built on its own: built together with captare, its codecs would end up in captare.exe.
       - run: cargo build --release --locked -p captare -p captare-console
-      - run: cargo build --release --locked -p captare-media --features worker --bin captare-media
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-app
+          path: |
+            target/release/captare.exe
+            target/release/captare-console.exe
+          if-no-files-found: error
+
+  windows:
+    name: Package (Windows)
+    needs: [windows-app, windows-media]
+    runs-on: windows-latest
+    steps:
+      # The codec sources: the package has their licence texts.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - *codec-sources
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: windows-*
+          path: target/release
+          merge-multiple: true
       - name: Installer (.exe)
         run: |
           # Part of the runner's image.
@@ -462,27 +413,30 @@ jobs:
           path: |
             target/Captare-*-setup.exe
             target/Captare-*-x64.msi
-      # Of Captare's own crates only the codecs are worth keeping: the others change every time.
-      - name: Leave Captare's own crates out of the cache
-        if: github.ref == 'refs/heads/main'
-        shell: bash
-        run: find target/release/build -mindepth 1 -maxdepth 1 -name 'captare*' ! -name captare-codecs -exec rm -rf {} +
 
-  # Beside the package, not after it.
+  # As on Linux: "Tests (Windows)" has the result of both.
   windows-tests:
-    name: Tests (Windows)
+    name: Windows (${{ matrix.name }})
     runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: workspace tests
+            args: --workspace
+          - name: media tests
+            args: -p captare-media --features worker
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          submodules: recursive
+      - *codec-sources
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - *nasm
-      # Compiled dependencies and codecs of earlier runs on main; see "Caches" at the top.
-      - *codec-version
-      - *rust-cache
+      - uses: ./.github/actions/rust-cache
+        with:
+          key: ${{ matrix.name }}-
       # TEST ONLY, never shipped: a reference ffmpeg that the tests comparing captare-media
       # with FFmpeg run (CAPTARE_REF_FFMPEG; they skip without it). A fixed build, checked
       # by its SHA-256.
@@ -508,90 +462,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the reference ffmpeg doesn't run" }
           $version[0]
           "CAPTARE_REF_FFMPEG=$ff" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      # TEST ONLY, never shipped or committed: FFmpeg's AAC conformance samples (its FATE
-      # suite) that the AAC decoder tests run (CAPTARE_FATE_AAC; they skip without it).
-      # Each checked by its SHA-256.
-      - name: AAC conformance samples (test only)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ProgressPreference = 'SilentlyContinue'
-          $dir = Join-Path $env:RUNNER_TEMP 'fate-aac'
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          $files = [ordered]@{
-            'al_sbr_ps_04_new.mp4' = 'f5b3271f340162096a153a87e8b67c7e1b69f5c3198a6c6e525daa86ca548bb9'
-            'al_sbr_ps_06_new.mp4' = '19d241d01cc3490a133ade50f3dec58d2872ada855cf0d0f954102e774cd9841'
-            'al04_44.mp4' = 'e98388671459a44e499e3ddbfb93ffb9bc027bb4a434dbba9ee9a918600dfebf'
-            'al04sf_48.mp4' = '7dc63a8bbf3818af6e771ff359220ab9e0fe63fb0fad8550f55ccadb2df1a40b'
-            'al05_44.mp4' = 'cb322e5b75b3ef3a5e421f030521ed81028dc73d565f5250df3928b86c389de4'
-            'al06_44.mp4' = 'c7c36aa972bea86c09bde15360866a60f014523291346857236b8ed7e0f932d1'
-            'al07_96.mp4' = '90c75d790c78c2eed70bf76d5ffa7ec1d1a04613f8e9ded6daf9f2ca30c7cc0a'
-            'al15_44.mp4' = '8285a4df9afa6b54ee04f5d79e0f4f6ec9fdc2c327992f079e0ce86663d060ab'
-            'al17_44.mp4' = '9d26cd8f1066385b06f6e53f6cf2c85e2d3eb72c970e1ae50f0d46d1c1a3bc18'
-            'al18_44.mp4' = '4730cf09e9b599f5376fa398e9901876b527114e08b4b857d80270375de85e21'
-            'am00_88.mp4' = '83e83c47115f443a8707412c1deb2c04ddd7258c52f38595b934ba1290767d09'
-            'am05_44.mp4' = 'c2c82c447661b4e8fc1da278fffb19fc822e0fd8e0db912bfe4f7bfa2af280ae'
-            'ap05_48.mp4' = '8dc2c9a9f65c1fb7a6a797a4a9fd3574f4bffc1fa9d0b6e4550e9c530e4e2a76'
-            'al_sbr_cm_48_2.mp4' = '7e7c0390c950eda21775d1a193e05ee703257bed85602884e7d30a8b3c65be90'
-            'al_sbr_cm_48_5.1.mp4' = 'c49bf6c206e015b26f34d109693ac11e2434edebc321462c75b254d27a49ccf5'
-            'al_sbr_sr_48_2_fsaac48.mp4' = 'd0b286c5f9bdb47ee1722ab64775cc507de27744c6a21143ce41fc7410cdbceb'
-          }
-          foreach ($f in $files.Keys) {
-            $out = Join-Path $dir $f
-            Invoke-WebRequest "https://fate-suite.ffmpeg.org/aac/$f" -OutFile $out -MaximumRetryCount 3 -RetryIntervalSec 5
-            $got = (Get-FileHash $out -Algorithm SHA256).Hash
-            if ($got -ne $files[$f]) { throw "wrong checksum for ${f}: $got" }
-          }
-          "CAPTARE_FATE_AAC=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      # The same for its AC-3 and E-AC-3 recordings (CAPTARE_FATE_AC3, 2.7 MB).
-      - name: AC-3 sample recordings (test only)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ProgressPreference = 'SilentlyContinue'
-          $dir = Join-Path $env:RUNNER_TEMP 'fate-ac3'
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          $files = [ordered]@{
-            'ac3/diatonis_invisible_order_anfos_ac3-small.wav' = '16ec78e7739d0232ed369a181f87bb4965caae3c0eae0777c224a8e5f5906303'
-            'ac3/millers_crossing_4.0.ac3' = 'faa06c7b1ccbc5cf3c7897afb50004dd3d49feaa19d26bdeb03dc9bb4ec20802'
-            'ac3/monsters_inc_2.0_192_small.ac3' = '4df071457c23d1a39fe52322892bc9333921ad6dfc8f87ffa0797bdfb5101bae'
-            'ac3/monsters_inc_5.1_448_small.ac3' = '74fefeef070f663378a0864beb064cf88ee1186152f7ac320984af15be2f22db'
-            'ac3/mp3ac325-4864-small.ts' = '5cafaf1bd3efa7397a182bb58df0bc6e43ddd17c7720858b211298275508de72'
-            'eac3/coupling_aht.ec3' = '8256b9066a511a8b33bcb5e92cce647d56f43c3c1ef669af5975c040ba56eb10'
-            'eac3/csi_miami_5.1_256_spx_small.eac3' = '84f50317a49a98509bf174ace814b39860e6ab2a1d61bdbd10ada9081f2bb2b3'
-            'eac3/csi_miami_stereo_128_spx.eac3' = 'f96b45fa4d249522cd83dea009cd528ce552ec9d947e03cdecab44652bc86ecb'
-            'eac3/csi_miami_stereo_128_spx_small.eac3' = 'adc397f12472353237f7dc8139c2223937abc23eff9cd80ac2e3471814a04c3a'
-            'eac3/matrix2_commentary1_stereo_192_small.eac3' = 'ea095d557bd6787266f4b7276a2be818a7fbc924997748be89d9ead962a3391c'
-            'eac3/serenity_english_5.1_1536_small.eac3' = '3d81c22610a2602b7799ec5e59c2677e8ab23e03e4abc03c2a16b683aa3d5f0a'
-            'eac3/the_great_wall_7.1.eac3' = 'd698981ddc1c10e65d234dd6a02ff2b0f4c88787595c9d3e5adf7f097f2c9e50'
-          }
-          foreach ($f in $files.Keys) {
-            $out = Join-Path $dir (Split-Path $f -Leaf)
-            Invoke-WebRequest "https://fate-suite.ffmpeg.org/$f" -OutFile $out -MaximumRetryCount 5 -RetryIntervalSec 5
-            $got = (Get-FileHash $out -Algorithm SHA256).Hash
-            if ($got -ne $files[$f]) { throw "wrong checksum for ${f}: $got" }
-          }
-          "CAPTARE_FATE_AC3=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      # Report every failing test, not just the first crate's. The tests find the helper in
-      # the target folder: build it first.
-      - name: Tests
-        shell: pwsh
-        run: |
-          cargo build --locked -p captare-media --features worker --bin captare-media
-          if ($LASTEXITCODE -ne 0) { throw "captare-media doesn't build" }
-          cargo test --workspace --locked --no-fail-fast
-          $workspace = $LASTEXITCODE
-          # The encoder, converter, recorder and player comparisons need the worker feature.
-          cargo test -p captare-media --features worker --locked --no-fail-fast
-          if ($workspace -ne 0 -or $LASTEXITCODE -ne 0) { throw "tests failed" }
-      # Of Captare's own crates only the codecs are worth keeping: the others change every time.
+      - uses: ./.github/actions/test-samples
+      # The tests find the helper in the target folder: build it first.
+      - run: cargo build --locked -p captare-media --features worker --bin captare-media
+      - run: cargo test ${{ matrix.args }} --locked --no-fail-fast
       - *trim-cache
+
+  windows-tests-result:
+    name: Tests (Windows)
+    needs: [windows-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.windows-tests.result }}" = success
 
   # ---- Install each package on a clean system and start it ----
 
   verify-linux:
     name: Verify (${{ matrix.name }})
     needs: [arch, deb, rpm]
+    # A package that wasn't built (see "changes") has nothing to verify: its job runs, since a
+    # branch rule can ask for it by name, and does nothing.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     strategy:
@@ -600,30 +492,33 @@ jobs:
         include:
           - name: Ubuntu 22.04 .deb
             image: ubuntu:22.04
-            artifact: package-deb
+            job: deb
             install: apt-get update && apt-get install -y ./*.deb
             files: dpkg-deb -c ./*.deb
           - name: Debian 12 .deb
             image: debian:12
-            artifact: package-deb
+            job: deb
             install: apt-get update && apt-get install -y ./*.deb
             files: dpkg-deb -c ./*.deb
           - name: Fedora .rpm
             image: fedora:latest
-            artifact: package-rpm
+            job: rpm
             install: dnf install -y ./*.rpm
             files: rpm -qlp ./*.rpm
           - name: Arch package
             image: archlinux:latest
-            artifact: package-arch
+            job: arch
             install: pacman -Syu --noconfirm && pacman -U --noconfirm ./*.pkg.tar.zst
             files: tar -tf ./*.pkg.tar.zst
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs[matrix.job].result == 'success'
         with:
-          name: ${{ matrix.artifact }}
+          name: package-${{ matrix.job }}
       - run: ${{ matrix.install }}
+        if: needs[matrix.job].result == 'success'
       - name: Starts, has its files, no build paths
+        if: needs[matrix.job].result == 'success'
         run: |
           captare --version
           captare --help > /dev/null
@@ -643,6 +538,7 @@ jobs:
       # a short encode through its codecs works. The licence texts of the codecs it links
       # are in the package (counted there: container images skip installing docs).
       - name: Its own media helper works
+        if: needs[matrix.job].result == 'success'
         run: |
           /usr/lib/captare/captare-media version
           echo "$TEST_GIF" | base64 -d > /tmp/test.gif
@@ -849,217 +745,3 @@ jobs:
           if (Test-Path $lnk) { throw "Start menu shortcut left after uninstall" }
           if (Get-ItemProperty -Path $run -Name Captare -ErrorAction SilentlyContinue) { throw "still starts at sign-in after uninstall" }
           Write-Output 'installed, started and uninstalled cleanly'
-
-  # Every package must pass its install check.
-  release:
-    name: Publish release
-    if: >-
-      always() && startsWith(github.ref, 'refs/tags/v') &&
-      needs.test.result == 'success' && needs.windows-tests.result == 'success' && needs.verify-linux.result == 'success' &&
-      needs.verify-appimage.result == 'success' && needs.verify-flatpak.result == 'success' &&
-      needs.verify-windows.result == 'success' && needs.verify-windows-msi.result == 'success'
-    needs: [test, windows-tests, verify-linux, verify-appimage, verify-flatpak, verify-windows, verify-windows-msi]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: package-*
-          path: dist
-          merge-multiple: true
-      - name: The tag is the packages' version
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          ls dist
-          test -f "dist/Captare-$version-setup.exe" && test -f "dist/Captare-$version-x64.msi"
-          # The source with the codec submodules, which the Arch and Fedora packages build from.
-          test -f "dist/captare-$version-src.tar.gz"
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          path: src
-          sparse-checkout: |
-            CHANGELOG.md
-            packaging/update-signing.pub
-            packaging/update-signing-mldsa.pub
-            tools/release-sign
-          sparse-checkout-cone-mode: false
-      # The signed SHA256SUMS.txt lists every file of the release.
-      - name: Checksums
-        run: |
-          set -eu
-          cd dist
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          ls -la
-      # Captare's updater installs only releases whose SHA256SUMS.txt is signed with this
-      # key (Ed25519; the app has the public half, packaging/update-signing.pub). Without
-      # the secret nothing is published: an unsigned release would be refused anyway.
-      - name: Sign checksums
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: |
-          set -eu
-          if [ -z "$UPDATE_SIGNING_KEY" ]; then echo "::error::the UPDATE_SIGNING_KEY secret is missing"; exit 1; fi
-          umask 077
-          key="$RUNNER_TEMP/update-signing.pem"
-          trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
-          pub=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | od -An -tx1 -v | tr -d ' \n')
-          if [ "$pub" != "$(tr -d ' \n' < src/packaging/update-signing.pub)" ]; then echo "::error::UPDATE_SIGNING_KEY doesn't match packaging/update-signing.pub"; exit 1; fi
-          openssl pkeyutl -sign -rawin -inkey "$key" -in dist/SHA256SUMS.txt -out "$RUNNER_TEMP/sums.sig"
-          od -An -tx1 -v "$RUNNER_TEMP/sums.sig" | tr -d ' \n' > dist/SHA256SUMS.txt.sig
-          openssl pkeyutl -verify -rawin -pubin -inkey <(openssl pkey -in "$key" -pubout) -in dist/SHA256SUMS.txt -sigfile "$RUNNER_TEMP/sums.sig"
-      # The post-quantum half: ML-DSA-65 over the same file. The updater requires both
-      # signatures (packaging/update-signing-mldsa.pub). The runner's openssl has no ML-DSA,
-      # so tools/release-sign (aws-lc, never shipped) signs.
-      - name: Sign checksums (post-quantum)
-        env:
-          UPDATE_SIGNING_KEY_MLDSA: ${{ secrets.UPDATE_SIGNING_KEY_MLDSA }}
-        run: |
-          set -eu
-          if [ -z "$UPDATE_SIGNING_KEY_MLDSA" ]; then echo "::error::the UPDATE_SIGNING_KEY_MLDSA secret is missing"; exit 1; fi
-          cargo build --release --locked --manifest-path src/tools/release-sign/Cargo.toml --target-dir "$RUNNER_TEMP/release-sign"
-          sign="$RUNNER_TEMP/release-sign/release/release-sign"
-          umask 077
-          seed="$RUNNER_TEMP/update-signing-mldsa.seed"
-          trap 'rm -f "$seed"' EXIT
-          printf '%s\n' "$UPDATE_SIGNING_KEY_MLDSA" > "$seed"
-          if [ "$("$sign" public "$seed")" != "$(tr -d ' \r\n' < src/packaging/update-signing-mldsa.pub)" ]; then echo "::error::UPDATE_SIGNING_KEY_MLDSA doesn't match packaging/update-signing-mldsa.pub"; exit 1; fi
-          "$sign" sign "$seed" dist/SHA256SUMS.txt > dist/SHA256SUMS.txt.mldsa.sig
-          "$sign" verify src/packaging/update-signing-mldsa.pub dist/SHA256SUMS.txt dist/SHA256SUMS.txt.mldsa.sig
-      # The version's section of CHANGELOG.md (a test checks that there is one).
-      - name: Release notes
-        run: |
-          set -eu
-          version="${GITHUB_REF_NAME#v}"
-          awk -v v="$version" '/^## /{on = ($2 == v); next} on' src/CHANGELOG.md > notes.md
-          if ! grep -q '^- ' notes.md; then echo "::error::CHANGELOG.md has nothing about $version"; exit 1; fi
-          printf '\n**Full changelog**: https://github.com/%s/blob/%s/CHANGELOG.md\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
-          cat notes.md
-      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
-        with:
-          files: dist/*
-          body_path: notes.md
-
-  # After a release is published: every package is scanned by VirusTotal, one at a time (the
-  # free API allows 4 requests a minute). Each scan is a deployment of the VirusTotal
-  # environment that links to its report, and a row of the "VirusTotal" table at the end of
-  # the release notes (the scans run one at a time, so each job edits the notes alone). Needs the
-  # VT_API_KEY repository secret; without it nothing is scanned. A file VirusTotal already
-  # knows (same SHA-256) isn't sent again. Detections don't fail the job: the report shows them.
-  virustotal-key:
-    name: VirusTotal key
-    if: always() && needs.release.result == 'success'
-    needs: [release]
-    runs-on: ubuntu-latest
-    outputs:
-      set: ${{ steps.key.outputs.set }}
-    steps:
-      - id: key
-        env:
-          VT_API_KEY: ${{ secrets.VT_API_KEY }}
-        run: |
-          if [ -n "$VT_API_KEY" ]; then echo set=true >> "$GITHUB_OUTPUT"; else echo "::warning::no VT_API_KEY secret: the packages are not scanned by VirusTotal"; fi
-
-  virustotal:
-    name: VirusTotal (${{ matrix.package }})
-    if: always() && needs.virustotal-key.outputs.set == 'true'
-    needs: [virustotal-key]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - { package: Windows installer, file: "Captare-VERSION-setup.exe" }
-          - { package: Windows .msi, file: "Captare-VERSION-x64.msi" }
-          - { package: AppImage, file: "Captare-x86_64.AppImage" }
-          - { package: Flatpak, file: "Captare.flatpak" }
-          - { package: Debian / Ubuntu, file: "captare_VERSION-1_amd64.deb" }
-          - { package: Fedora, file: "captare-VERSION-1.*.x86_64.rpm" }
-          - { package: Arch, file: "captare-VERSION-1-x86_64.pkg.tar.zst" }
-    environment:
-      name: VirusTotal
-      url: ${{ steps.scan.outputs.url }}
-    steps:
-      - name: Download
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FILE: ${{ matrix.file }}
-        run: |
-          set -eu
-          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -D dist -p "${FILE//VERSION/${GITHUB_REF_NAME#v}}"
-          ls -la dist
-          test "$(ls dist | wc -l)" = 1
-      - name: Scan
-        id: scan
-        env:
-          VT_API_KEY: ${{ secrets.VT_API_KEY }}
-        run: |
-          set -eu
-          file=$(ls dist/*); name=$(basename "$file")
-          sha=$(sha256sum "$file" | cut -d' ' -f1)
-          # One request to the API; waits a minute and tries again when over the limit.
-          vt() {
-            for try in 1 2 3 4 5; do
-              code=$(curl -sS -o "$RUNNER_TEMP/vt.json" -w '%{http_code}' -H "x-apikey: $VT_API_KEY" "$@") || code=000
-              case $code in 429|000|5??) sleep 60;; *) echo "$code"; return;; esac
-            done
-            echo "$code"
-          }
-          url="https://www.virustotal.com/gui/file/$sha/detection"
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          if [ "$(vt "https://www.virustotal.com/api/v3/files/$sha")" = 200 ] && [ "$(jq -r '.data.attributes.last_analysis_date // empty' "$RUNNER_TEMP/vt.json")" != "" ]; then
-            echo "VirusTotal knows $name already"
-          else
-            # Files over 32 MB go to an upload address of their own.
-            upload=https://www.virustotal.com/api/v3/files
-            if [ "$(stat -c %s "$file")" -gt 33554432 ]; then
-              test "$(vt https://www.virustotal.com/api/v3/files/upload_url)" = 200
-              upload=$(jq -r .data "$RUNNER_TEMP/vt.json")
-            fi
-            code=$(vt -F "file=@$file" "$upload")
-            if [ "$code" != 200 ]; then echo "::error::VirusTotal didn't take $name (HTTP $code)"; cat "$RUNNER_TEMP/vt.json"; exit 1; fi
-            analysis=$(jq -r .data.id "$RUNNER_TEMP/vt.json")
-            # The scan takes a few minutes; asked every 30 s, at most 20 minutes.
-            for i in $(seq 1 40); do
-              sleep 30
-              if [ "$(vt "https://www.virustotal.com/api/v3/analyses/$analysis")" = 200 ] && [ "$(jq -r .data.attributes.status "$RUNNER_TEMP/vt.json")" = completed ]; then break; fi
-              if [ "$i" = 40 ]; then echo "::warning::the scan of $name hasn't finished yet; the report will show it: $url"; fi
-            done
-            vt "https://www.virustotal.com/api/v3/files/$sha" > /dev/null
-          fi
-          stats=$(jq -r '.data.attributes.last_analysis_stats // empty | "\(.malicious) malicious, \(.suspicious) suspicious, \(.undetected) undetected, \(.harmless) harmless"' "$RUNNER_TEMP/vt.json" 2>/dev/null || true)
-          flagged=$(jq -r '.data.attributes.last_analysis_stats // empty | "\(.malicious + .suspicious) of \(.malicious + .suspicious + .undetected + .harmless) engines flagged it"' "$RUNNER_TEMP/vt.json" 2>/dev/null || true)
-          echo "$name: ${stats:-scan still running} - $url"
-          printf '### %s\n\n%s\n\n[VirusTotal report](%s)\n' "$name" "${stats:-The scan is still running.}" "$url" >> "$GITHUB_STEP_SUMMARY"
-          echo "result=${flagged:-The scan is still running}" >> "$GITHUB_OUTPUT"
-      - name: Add to the release notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGE: ${{ matrix.package }}
-          RESULT: ${{ steps.scan.outputs.result }}
-          URL: ${{ steps.scan.outputs.url }}
-        run: |
-          set -eu
-          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json body -q .body > notes.md
-          if ! grep -q '^## VirusTotal$' notes.md; then
-            printf '\n\n## VirusTotal\n\nEvery package, scanned after the release was published.\n\n| Package | Result | Report |\n|---|---|---|\n' >> notes.md
-          fi
-          # A rerun replaces the package's row instead of adding a second one.
-          grep -vF "| $PACKAGE |" notes.md > notes.new || true
-          # The notes come back with or without line breaks at the end. End them with exactly
-          # one, so the new row joins the table, and drop blank lines found between two rows
-          # (a blank line splits a Markdown table; 0.1.27's notes had them).
-          awk '{ sub(/\r$/, ""); l[NR] = $0 }
-               END {
-                 n = NR; while (n > 0 && l[n] == "") n--
-                 for (i = 1; i <= n; i++)
-                   if (!(l[i] == "" && l[i - 1] ~ /^\|/ && l[i + 1] ~ /^\|/)) print l[i]
-               }' notes.new > notes.out
-          printf '| %s | %s | [VirusTotal](%s) |\n' "$PACKAGE" "$RESULT" "$URL" >> notes.out
-          gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --notes-file notes.out

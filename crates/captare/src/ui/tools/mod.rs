@@ -21,8 +21,12 @@ use crate::ui::widgets::*;
 
 mod actions;
 mod body;
+pub(crate) use body::index_folder;
 mod color_picker;
+mod recognized;
+pub use recognized::open_recognized;
 mod monitor_test;
+pub(crate) mod options;
 
 pub use actions::*;
 pub use monitor_test::monitor_test;
@@ -44,6 +48,7 @@ pub enum Tool {
     DirectoryIndexer,
     ClipboardViewer,
     TextResult,
+    Recognized,
 }
 
 impl Tool {
@@ -64,6 +69,7 @@ impl Tool {
             Tool::DirectoryIndexer => tr("Directory Indexer"),
             Tool::ClipboardViewer => tr("Clipboard Viewer"),
             Tool::TextResult => tr("Result"),
+            Tool::Recognized => tr("Recognized Text"),
         }
     }
     fn size(self) -> (f32, f32) {
@@ -71,8 +77,10 @@ impl Tool {
             Tool::DropZone => (320.0, 240.0),
             Tool::ColorPicker => (560.0, 470.0),
             Tool::QrCode => (520.0, 560.0),
+            Tool::Recognized => (980.0, 600.0),
             Tool::UploadText | Tool::TextResult | Tool::ClipboardViewer => (620.0, 480.0),
-            Tool::Combiner | Tool::VideoConverter | Tool::VideoThumbnailer => (620.0, 520.0),
+            Tool::Combiner | Tool::VideoConverter => (620.0, 520.0),
+            Tool::VideoThumbnailer | Tool::DirectoryIndexer => (620.0, 640.0),
             _ => (560.0, 420.0),
         }
     }
@@ -91,18 +99,22 @@ struct S {
     image: Option<Arc<RenderImage>>,
     stale: crate::ui::tools_more::Stale,
     image_raw: Option<Arc<RgbaImage>>,
+    recognized: recognized::Recognized,
     /// What the Clipboard Viewer shows.
     clipboard: Option<captare_capture::clipboard::ClipboardContent>,
     color: Option<Color>,
     hsv: (f32, f32, f32),
-    vertical: bool,
+    /// Colors picked, typed or copied before, newest first.
+    recent_colors: Vec<Color>,
     algorithm: usize,
     preset: usize,
-    index_format: usize,
+    video: VideoQuality,
     rows: u32,
     cols: u32,
-    count: u32,
-    width: u32,
+    /// Hash Checker: compare with a second file, and that file with its hash.
+    two_files: bool,
+    second: Option<PathBuf>,
+    second_hash: String,
     title: String,
     sv_bounds: Bounds<gpui::Pixels>,
     hue_bounds: Bounds<gpui::Pixels>,
@@ -117,6 +129,7 @@ impl S {
         self.progress = None;
         self.status.clear();
         self.result.clear();
+        self.second_hash.clear();
     }
 
     /// Show the code of a text, or nothing when there is none.
@@ -137,6 +150,7 @@ impl Drop for ToolView {
 pub struct ToolView {
     tool: Tool,
     s: S,
+    o: options::Options,
     text: Entity<EditableTextState>,
     /// The workflow whose task settings (destinations, after-upload tasks) the window's
     /// uploads and links use: the one of the hotkey that opened it, if any.
@@ -145,6 +159,14 @@ pub struct ToolView {
 
 pub fn open(tool: Tool, cx: &mut App) {
     open_with(tool, |_| {}, cx);
+}
+
+/// Open `tool` with `files` loaded.
+pub fn open_files(tool: Tool, mut files: Vec<PathBuf>, cx: &mut App) {
+    if !matches!(tool, Tool::Combiner | Tool::Thumbnailer) {
+        files.truncate(1);
+    }
+    open_with(tool, move |v| v.s.files = files, cx);
 }
 
 /// Open an upload tool for a workflow's hotkey: its uploads use that workflow.
@@ -160,7 +182,8 @@ fn open_with(tool: Tool, init: impl FnOnce(&mut ToolView) + 'static, cx: &mut Ap
         cx.new(|cx| {
             let mut v = ToolView {
                 tool,
-                s: S { rows: 2, cols: 2, count: 12, width: 256, hsv: (210.0, 0.7, 0.9), ..Default::default() },
+                s: S { rows: 2, cols: 2, hsv: (210.0, 0.7, 0.9), ..Default::default() },
+                o: options::Options::load(),
                 text: cx.new(|cx| EditableTextState::new(StringStorage::default(), cx)),
                 workflow: None,
             };
@@ -168,7 +191,11 @@ fn open_with(tool: Tool, init: impl FnOnce(&mut ToolView) + 'static, cx: &mut Ap
                 cx.observe(&v.text, |v: &mut ToolView, _, cx| v.update_qr(cx)).detach();
             }
             if tool == Tool::ColorPicker {
-                v.s.color = Some(Color::from_hsv(v.s.hsv.0, v.s.hsv.1, v.s.hsv.2));
+                v.s.recent_colors = color_picker::recent();
+                match v.s.recent_colors.first().copied() {
+                    Some(c) => v.set_color(c),
+                    None => v.s.color = Some(Color::from_hsv(v.s.hsv.0, v.s.hsv.1, v.s.hsv.2)),
+                }
             }
             if tool == Tool::ClipboardViewer {
                 v.refresh_clipboard(cx);
@@ -186,7 +213,7 @@ fn open_with(tool: Tool, init: impl FnOnce(&mut ToolView) + 'static, cx: &mut Ap
                 v.text.update(cx, |s, cx| s.emplace(&t, cx));
             }
             if let Some(i) = crate::debug_hooks::parse::<usize>(crate::debug_hooks::OPTION) {
-                (v.s.algorithm, v.s.preset, v.s.index_format) = (i.min(Algorithm::all().len() - 1), i.min(captare_tools::video::ConvertPreset::all().len() - 1), i.min(3));
+                (v.s.algorithm, v.s.preset, v.o.index.format) = (i.min(Algorithm::all().len() - 1), i.min(captare_tools::video::ConvertPreset::all().len() - 1), i.min(3));
             }
             if crate::debug_hooks::flag(crate::debug_hooks::RUN) {
                 cx.spawn(async move |this, cx| this.update(cx, |v, cx| v.run_main(cx))).detach();
@@ -209,6 +236,21 @@ pub fn open_text_result(title: &str, text: String, cx: &mut App) {
         },
         cx,
     );
+}
+
+/// The Video Converter's options besides the format.
+#[derive(Clone, Copy, PartialEq)]
+struct VideoQuality {
+    /// As a CRF: less is better.
+    quality: u32,
+    width: Option<u32>,
+    fps: Option<u32>,
+}
+
+impl Default for VideoQuality {
+    fn default() -> Self {
+        VideoQuality { quality: 23, width: None, fps: None }
+    }
 }
 
 pub fn open_qr(text: String, cx: &mut App) {
@@ -517,9 +559,17 @@ fn extension_for(bytes: &[u8], content_type: Option<&str>) -> Option<&'static st
 }
 
 /// Download `url` into a private temporary folder (kept for an hour).
-pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSettings, cancel: &AtomicBool) -> anyhow::Result<PathBuf> {
+/// When `public_only` is true, loopback, private and link-local hosts (and DNS names that
+/// resolve to them) are refused, so a link from a browser or clipboard can't send local
+/// resources to an upload host.
+pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSettings, cancel: &AtomicBool, public_only: bool) -> anyhow::Result<PathBuf> {
+    use std::io::{Read, Write};
     const MAX: u64 = 200 * 1024 * 1024;
+    let has_proxy = settings.proxy.as_deref().is_some_and(|p| !p.trim().is_empty());
     let mut current = captare_upload::http::validate_url(url, settings.allow_insecure_http)?;
+    if public_only {
+        captare_upload::http::check_public(&current, has_proxy)?;
+    }
     // Honour the user's proxy like every other request (a proxy/Tor user must not leak
     // their address through this tool).
     let proxy = match settings.proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
@@ -528,7 +578,7 @@ pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSetting
     };
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
-        .timeout_global(Some(std::time::Duration::from_secs(settings.timeout_secs.max(10))))
+        .timeout_recv_body(Some(std::time::Duration::from_secs(settings.timeout_secs.max(10))))
         .timeout_connect(Some(std::time::Duration::from_secs(20)))
         // Every hop is checked by validate_url / check_redirect (also allows local http).
         .https_only(false)
@@ -544,39 +594,98 @@ pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSetting
         if (300..400).contains(&status) {
             let loc = resp.headers().get("location").and_then(|v| v.to_str().ok()).ok_or_else(|| anyhow::anyhow!("redirect without location"))?;
             current = captare_upload::http::check_redirect(&current, loc, settings.allow_insecure_http)?;
+            if public_only {
+                captare_upload::http::check_public(&current, has_proxy)?;
+            }
             continue;
         }
         if !(200..300).contains(&status) {
             anyhow::bail!("server returned HTTP {status}");
         }
         let name = current.path_segments().and_then(|mut s| s.next_back().map(|x| x.to_string())).filter(|n| !n.is_empty()).unwrap_or_else(|| "download".into());
-        let mut name = captare_core::fsutil::sanitize_file_name(&percent_decode(&name));
+        let name = captare_core::fsutil::sanitize_file_name(&percent_decode(&name));
         let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
+        let dir = captare_core::paths::runtime_dir().join("downloads");
+        captare_core::fsutil::ensure_private_dir(&dir)?;
+        remove_old_downloads(&dir);
+        let temp_path = dir.join(format!(".part-{}", uuid::Uuid::new_v4()));
+        struct TempGuard(Option<PathBuf>);
+        impl Drop for TempGuard {
+            fn drop(&mut self) {
+                if let Some(p) = self.0.take() {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let mut guard = TempGuard(Some(temp_path.clone()));
+        let mut temp = std::fs::File::create_new(&temp_path)?;
         let mut body = resp.into_body().into_with_config().limit(MAX).reader();
-        let (mut bytes, mut part) = (Vec::new(), [0u8; 64 * 1024]);
+        let (mut head, mut written, mut part) = (Vec::with_capacity(64), 0u64, [0u8; 64 * 1024]);
         loop {
             if cancel.load(Ordering::Relaxed) {
                 anyhow::bail!("cancelled");
             }
-            match std::io::Read::read(&mut body, &mut part)? {
+            match body.read(&mut part)? {
                 0 => break,
-                n => bytes.extend_from_slice(&part[..n]),
+                n => {
+                    if head.len() < 64 {
+                        let take = (64 - head.len()).min(n);
+                        head.extend_from_slice(&part[..take]);
+                    }
+                    temp.write_all(&part[..n])?;
+                    written += n as u64;
+                }
             }
         }
-        log::debug!("{}downloaded {} bytes ({})", crate::trail::current(), bytes.len(), content_type.as_deref().unwrap_or("no type"));
-        // A name without an extension ("…/image?id=3") gets one from the content, so the
-        // file is routed to the right destination (image host vs file host).
-        if std::path::Path::new(&name).extension().is_none()
-            && let Some(ext) = extension_for(&bytes, content_type.as_deref())
+        temp.flush()?;
+        drop(temp);
+        let mut final_name = name;
+        if std::path::Path::new(&final_name).extension().is_none()
+            && let Some(ext) = extension_for(&head, content_type.as_deref())
         {
-            name = format!("{name}.{ext}");
+            final_name = format!("{final_name}.{ext}");
         }
-        let dir = captare_core::paths::runtime_dir().join("downloads");
-        captare_core::fsutil::ensure_private_dir(&dir)?;
-        remove_old_downloads(&dir);
-        return Ok(captare_core::fsutil::write_unique(&dir.join(name), &bytes)?);
+        let dest = unique_download_path(&dir, &final_name);
+        std::fs::rename(&temp_path, &dest)?;
+        guard.0 = None;
+        log::debug!("{}downloaded {written} bytes ({})", crate::trail::current(), content_type.as_deref().unwrap_or("no type"));
+        return Ok(dest);
     }
     anyhow::bail!("too many redirects")
+}
+
+/// Pick a non-existing path inside `dir` for `name`.
+fn unique_download_path(dir: &std::path::Path, name: &str) -> PathBuf {
+    let candidate = dir.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let p = std::path::Path::new(name);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "download".into());
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    for i in 2..10_000 {
+        let next = dir.join(format!("{stem}_{i}{ext}"));
+        if !next.exists() {
+            return next;
+        }
+    }
+    dir.join(format!("{stem}_{}{ext}", uuid::Uuid::new_v4()))
+}
+
+/// Write `bytes` into the folder of [`download`]. A name without an extension
+/// ("…/image?id=3") gets one from the content, so the file is routed to the right
+/// destination (image host vs file host).
+pub(crate) fn keep_download(name: &str, bytes: &[u8], content_type: Option<&str>) -> anyhow::Result<PathBuf> {
+    let mut name = name.to_string();
+    if std::path::Path::new(&name).extension().is_none()
+        && let Some(ext) = extension_for(bytes, content_type)
+    {
+        name = format!("{name}.{ext}");
+    }
+    let dir = captare_core::paths::runtime_dir().join("downloads");
+    captare_core::fsutil::ensure_private_dir(&dir)?;
+    remove_old_downloads(&dir);
+    Ok(captare_core::fsutil::write_unique(&dir.join(name), bytes)?)
 }
 
 /// Downloads are only kept until their upload is done; on Windows and macOS the folder

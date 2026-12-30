@@ -104,6 +104,7 @@ pub struct Frame {
 pub struct Encoder {
     raw: *mut Raw,
     csp: Csp,
+    width: u32,
     height: u32,
     /// SPS + PPS, Annex B.
     headers: Vec<u8>,
@@ -150,7 +151,7 @@ impl Encoder {
             // SAFETY: the shim wrote a NUL-terminated message.
             bail!("{}", unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
         }
-        let mut enc = Encoder { raw, csp: s.csp, height: s.height, headers: Vec::new(), sei: None };
+        let mut enc = Encoder { raw, csp: s.csp, width: s.width, height: s.height, headers: Vec::new(), sei: None };
         let (mut ps, mut ps_len, mut sei, mut sei_len) = (std::ptr::null_mut(), 0, std::ptr::null_mut(), 0);
         // SAFETY: valid handle and out pointers; the buffers are freed below.
         if unsafe { cx264_headers(raw, &mut ps, &mut ps_len, &mut sei, &mut sei_len) } < 0 {
@@ -194,9 +195,19 @@ impl Encoder {
         if planes.len() < n || strides.len() < n {
             bail!("x264: {n} planes needed");
         }
+        let cw = self.width.div_ceil(2) as usize;
         for (i, (p, s)) in planes.iter().zip(strides).take(n).enumerate() {
-            let rows = if i == 0 || self.csp == Csp::I444 { self.height as usize } else { self.height.div_ceil(2) as usize };
-            if p.len() < s * rows.saturating_sub(1) {
+            let (row_bytes, rows) = match (self.csp, i) {
+                (_, 0) => (self.width as usize, self.height as usize),
+                (Csp::I444, _) => (self.width as usize, self.height as usize),
+                (Csp::Nv12, _) => (cw * 2, self.height.div_ceil(2) as usize),
+                (Csp::I420, _) => (cw, self.height.div_ceil(2) as usize),
+            };
+            if *s < row_bytes || *s > i32::MAX as usize {
+                bail!("x264: bad stride {s} for plane {i}");
+            }
+            let needed = s.checked_mul(rows.saturating_sub(1)).and_then(|v| v.checked_add(row_bytes)).ok_or_else(|| anyhow::anyhow!("x264: plane {i} size overflow"))?;
+            if p.len() < needed {
                 bail!("x264: plane {i} is too small");
             }
         }

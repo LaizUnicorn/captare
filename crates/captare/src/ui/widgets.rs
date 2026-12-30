@@ -53,7 +53,7 @@ pub fn icon_button(name: &'static str, tooltip: &'static str, theme: &Theme) -> 
 /// Every button click in the log, by what the button says (its English label, so the log
 /// reads the same in every language).
 fn log_click(what: &str) {
-    log::info!("{}clicked: {what}", crate::trail::current());
+    did!("clicked: {what}");
 }
 
 /// Redraw `cx`'s view once the frame being drawn is done. For code that runs while
@@ -88,7 +88,11 @@ fn div_icon_button(name: &'static str, id: ElementId, theme: &Theme) -> Stateful
 
 /// Tool-palette toggle button (selected state uses the accent).
 pub fn tool_button(name: &'static str, tooltip: &'static str, selected: bool, theme: &Theme) -> Stateful<Div> {
-    let b = icon_button(name, tooltip, theme);
+    selectable(icon_button(name, tooltip, theme), selected, theme)
+}
+
+/// The look of a toggle button (the accent when it is on).
+pub fn selectable(b: Stateful<Div>, selected: bool, theme: &Theme) -> Stateful<Div> {
     if selected { b.bg(theme.selection_bg()).border_1().border_color(with_alpha(theme.accent, 0.7)) } else { b }
 }
 
@@ -585,6 +589,10 @@ pub fn edited_search_field(key: ElementId, current: &str, what: &str, window: &m
     (follow(&key, &state, current, window, cx), el)
 }
 
+pub fn follow_field(key: &ElementId, state: &gpui::Entity<EditableTextState>, current: &str, window: &mut Window, cx: &mut App) -> Option<String> {
+    follow(key, state, current, window, cx)
+}
+
 /// What was typed into the field `key`, when it differs from `current`; a `current` that
 /// changed elsewhere goes into the field.
 fn follow(key: &ElementId, state: &gpui::Entity<EditableTextState>, current: &str, window: &mut Window, cx: &mut App) -> Option<String> {
@@ -718,7 +726,7 @@ pub fn soft_wrap(s: &str) -> String {
 /// `None` for names without a usual extension (links, "notes", "archive.2026-12-19 backup").
 pub fn file_type(name: &str) -> Option<String> {
     let (stem, ext) = name.rsplit_once('.')?;
-    let usual = !stem.is_empty() && !name.contains(['/', '\\']) && (1..=5).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphanumeric()) && ext.bytes().any(|b| b.is_ascii_alphabetic());
+    let usual = !stem.is_empty() && !name.contains(['/', '\\']) && ((1..=5).contains(&ext.len()) || ["webloc", "desktop"].iter().any(|k| ext.eq_ignore_ascii_case(k))) && ext.bytes().all(|b| b.is_ascii_alphanumeric()) && ext.bytes().any(|b| b.is_ascii_alphabetic());
     usual.then(|| ext.to_ascii_uppercase())
 }
 
@@ -764,6 +772,8 @@ mod tests {
             ("a.b c", None),
             ("https://example.com/a.png", None),
             ("a.verylong", None),
+            ("example.com_x.webloc", Some("WEBLOC")),
+            ("example.com_x.desktop", Some("DESKTOP")),
             ("a.", None),
         ] {
             assert_eq!(file_type(name).as_deref(), want, "{name}");

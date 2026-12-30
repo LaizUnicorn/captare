@@ -11,6 +11,9 @@ use super::*;
 use crate::state::AppState;
 use crate::ui::widgets::*;
 
+/// Windows, where Captare does by itself what KWin does on KDE.
+const WIN: bool = cfg!(windows);
+
 fn is_kde() -> bool {
     cfg!(target_os = "linux") && captare_capture::desktop() == captare_capture::Desktop::Kde
 }
@@ -67,6 +70,46 @@ const TOGGLE_SCRIPT: &str = r#"
   report(res);
 })();
 "#;
+
+/// The same for the window in front.
+const TOGGLE_ACTIVE_SCRIPT: &str = r#"
+(function () {
+  var what = @WHAT@, w = workspace.windowList ? workspace.activeWindow : workspace.activeClient;
+  if (!w || !w.normalWindow || w.pid === @PID@) return report(null);
+  if (what === "border") w.noBorder = !w.noBorder; else w.keepAbove = !w.keepAbove;
+  report(describe(w));
+})();
+"#;
+
+/// Brings the window of `@PID@` to the front, unless another program is full screen.
+#[cfg(target_os = "linux")]
+const ACTIVATE_SCRIPT: &str = r#"
+(function () {
+  var list = allWindows(), six = !!workspace.windowList;
+  var front = six ? workspace.activeWindow : workspace.activeClient;
+  if (front && front.fullScreen && front.pid !== @PID@) return report(false);
+  for (var i = 0; i < list.length; i++) {
+    var w = list[i];
+    if (w.pid !== @PID@ || !w.normalWindow) continue;
+    if (six) workspace.activeWindow = w; else workspace.activeClient = w;
+    return report(true);
+  }
+  report(false);
+})();
+"#;
+
+/// On KDE Plasma, put Captare's window in front and give it the focus: after an update no
+/// click or launcher opened it, and KWin would only mark it in the task bar.
+#[cfg(target_os = "linux")]
+pub fn activate_own_window() {
+    if !is_kde() {
+        return;
+    }
+    match dbus::run_script(&ACTIVATE_SCRIPT.replace("@PID@", &std::process::id().to_string())) {
+        Ok(r) => log::debug!("KWin put the window in front: {r}"),
+        Err(e) => log::warn!("KWin did not put the window in front: {e:#}"),
+    }
+}
 
 #[cfg(target_os = "linux")]
 mod dbus {
@@ -203,6 +246,8 @@ pub(super) struct WindowsView {
     selected: Option<String>,
     status: String,
     busy: bool,
+    /// Windows: a window without its border leaves the taskbar free.
+    keep_taskbar: bool,
 }
 
 pub(super) fn open_borderless(cx: &mut App) {
@@ -221,8 +266,8 @@ fn open_windows(mode: WinMode, cx: &mut App) {
     let opts = window_options(title, w, h, (560.0, 380.0), cx);
     let res = crate::ui::window::open(cx, opts, move |_, cx| {
         cx.new(|cx| {
-            let mut v = WindowsView { mode, windows: vec![], extras: HashMap::new(), selected: None, status: String::new(), busy: false };
-            if mode == WinMode::Inspect || is_kde() {
+            let mut v = WindowsView { mode, windows: vec![], extras: HashMap::new(), selected: None, status: String::new(), busy: false, keep_taskbar: false };
+            if mode == WinMode::Inspect || is_kde() || WIN {
                 v.refresh(cx);
             }
             v
@@ -231,6 +276,57 @@ fn open_windows(mode: WinMode, cx: &mut App) {
     if let Err(e) = res {
         log::error!("cannot open {title}: {e:#}");
     }
+}
+
+/// What Windows tells about a window, in KWin's words.
+fn own_frame(id: &str) -> Option<KwinWindow> {
+    let (no_border, keep_above) = captare_capture::window_frame(id)?;
+    Some(KwinWindow { id: id.to_string(), no_border, keep_above, ..Default::default() })
+}
+
+/// Switch the border (`"border"`) or staying above the others (`"above"`) of the window in
+/// front, for a hotkey; says what it did.
+pub fn toggle_active_window(what: &'static str, cx: &mut App) {
+    if !WIN && !is_kde() {
+        return crate::pipeline::notify_text(tr("Only on Windows and KDE Plasma"), "", cx);
+    }
+    let cap = AppState::get(cx).capturer.clone();
+    cx.spawn(async move |cx| {
+        let r = cx.background_spawn(async move { if WIN { toggle_front(what, &cap) } else { toggle_front_kwin(what) } }).await;
+        cx.update(|cx| match r {
+            Ok(Some(w)) => crate::pipeline::notify_text(changed(what, &w), "", cx),
+            Ok(None) => crate::pipeline::notify_text(tr("No window is in front"), "", cx),
+            Err(e) => crate::pipeline::error(tr("Cannot change the window"), &e, cx),
+        });
+    })
+    .detach();
+}
+
+fn toggle_front(what: &str, cap: &std::sync::Mutex<Option<captare_capture::Capturer>>) -> anyhow::Result<Option<KwinWindow>> {
+    let windows = match cap.lock().map_err(|_| anyhow::anyhow!("the screen capture is unavailable"))?.as_ref() {
+        Some(c) => c.windows()?,
+        None => return Ok(None),
+    };
+    let own = Some(std::process::id());
+    let Some(w) = windows.into_iter().find(|w| w.active && w.pid != own && !matches!(w.title.as_str(), "Taskbar" | "Program Manager")) else { return Ok(None) };
+    let k = own_frame(&w.id).unwrap_or_default();
+    if what == "border" { captare_capture::set_borderless(&w.id, !k.no_border, false)? } else { captare_capture::set_above(&w.id, !k.keep_above)? }
+    Ok(own_frame(&w.id))
+}
+
+fn toggle_front_kwin(what: &str) -> anyhow::Result<Option<KwinWindow>> {
+    let script = TOGGLE_ACTIVE_SCRIPT.replace("@WHAT@", &serde_json::to_string(what)?).replace("@PID@", &std::process::id().to_string());
+    Ok(serde_json::from_str(&dbus::run_script(&script)?)?)
+}
+
+fn changed(what: &str, w: &KwinWindow) -> String {
+    match what {
+        "border" if w.no_border => tr("Border hidden"),
+        "border" => tr("Border shown"),
+        _ if w.keep_above => tr("Keep above on"),
+        _ => tr("Keep above off"),
+    }
+    .to_string()
 }
 
 impl WindowsView {
@@ -255,7 +351,7 @@ impl WindowsView {
                             HashMap::new()
                         })
                     } else {
-                        HashMap::new()
+                        windows.iter().filter(|_| WIN).filter_map(|w| own_frame(&w.id).map(|k| (w.id.clone(), k))).collect()
                     };
                     Ok::<_, anyhow::Error>((windows, extras))
                 })
@@ -303,6 +399,23 @@ impl WindowsView {
         let Some(id) = self.selected.clone() else {
             return;
         };
+        if WIN {
+            let k = self.extras.get(&id).cloned().unwrap_or_default();
+            let done = if what == "border" { captare_capture::set_borderless(&id, !k.no_border, self.keep_taskbar) } else { captare_capture::set_above(&id, !k.keep_above) };
+            self.status = match done {
+                Ok(()) => {
+                    let now = own_frame(&id).unwrap_or_default();
+                    let s = changed(what, &now);
+                    self.extras.insert(id, now);
+                    s
+                }
+                Err(e) => {
+                    crate::trail::error("cannot change the window", &e);
+                    trf!("Failed: {error}", error = format!("{e:#}"))
+                }
+            };
+            return cx.notify();
+        }
         let script = match toggle_script(&id, what) {
             Ok(s) => s,
             Err(e) => {
@@ -319,12 +432,7 @@ impl WindowsView {
                 v.busy = false;
                 match r.and_then(|json| Ok(serde_json::from_str::<Option<KwinWindow>>(&json)?)) {
                     Ok(Some(w)) => {
-                        v.status = match what {
-                            "border" => {
-                                if w.no_border { tr("Border hidden") } else { tr("Border shown") }.to_string()
-                            }
-                            _ => if w.keep_above { tr("Keep above on") } else { tr("Keep above off") }.to_string(),
-                        };
+                        v.status = changed(what, &w);
                         v.extras.insert(w.id.clone(), w);
                     }
                     Ok(None) => v.status = tr("That window no longer exists").into(),
@@ -350,7 +458,7 @@ impl WindowsView {
             (tr("Active"), if w.active { tr("Yes") } else { tr("No") }.into()),
             (tr("Window ID"), w.id.clone()),
         ];
-        if let Some(k) = self.extras.get(&w.id) {
+        if let Some(k) = self.extras.get(&w.id).filter(|_| !WIN) {
             let yes = |b: bool| if b { tr("Yes") } else { tr("No") }.to_string();
             v.extend([
                 (tr("Resource Class"), k.resource_class.clone()),
@@ -423,7 +531,7 @@ impl WindowsView {
     fn render_root(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
         let t = Theme::get(cx).clone();
         let kde = is_kde();
-        if self.mode == WinMode::Borderless && !kde {
+        if self.mode == WinMode::Borderless && !kde && !WIN {
             return window_root(&t).child(
                 div().p_4().child(
                     card(Some(tr("KWin Only")), &t)
@@ -505,7 +613,18 @@ impl WindowsView {
                                         .on_click(cx.listener(|v, _, _, cx| v.toggle("above", cx))),
                                     ),
                             )
-                            .child(muted(tr("Windows that draw their own title bar (client-side decorations) have no KWin border to remove."), &t))
+                            .when(WIN, |d| {
+                                d.child(row(
+                                    tr("Keep the Taskbar Free"),
+                                    Some(tr("A window without its border fills the monitor, or all but the taskbar. Show Border puts it back as it was, while Captare runs")),
+                                    switch("keep-taskbar", self.keep_taskbar, &t).on_click(cx.listener(|v, _, _, cx| {
+                                        v.keep_taskbar = !v.keep_taskbar;
+                                        cx.notify();
+                                    })),
+                                    &t,
+                                ))
+                            })
+                            .when(!WIN, |d| d.child(muted(tr("Windows that draw their own title bar (client-side decorations) have no KWin border to remove."), &t)))
                     })
                     .child(table)
                     .when(self.mode == WinMode::Inspect, |d| {
@@ -573,7 +692,7 @@ pub(super) struct MouseHighlighter {
 }
 
 pub(super) fn open_mouse_highlighter(cx: &mut App) {
-    let opts = window_options(tr("Mouse Highlighter"), 460.0, 340.0, (380.0, 280.0), cx);
+    let opts = if WIN { window_options(tr("Mouse Highlighter"), 560.0, 640.0, (460.0, 360.0), cx) } else { window_options(tr("Mouse Highlighter"), 460.0, 340.0, (380.0, 280.0), cx) };
     let res = crate::ui::window::open(cx, opts, |_, cx| {
         cx.new(|cx| {
             let mut v = MouseHighlighter { state: [None, None], status: String::new(), busy: false };
@@ -657,6 +776,10 @@ impl Render for MouseHighlighter {
 impl MouseHighlighter {
     fn render_root(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + gpui::Styled + use<> {
         let t = Theme::get(cx).clone();
+        if WIN {
+            let body = div().id("mouse-marks").flex_1().min_h_0().p_4().flex().flex_col().gap_3().child(self.own(&t, cx));
+            return window_root(&t).child(crate::ui::scroll::scrolls("mouse-bar", body)).children(status_bar(&self.status, self.busy, &t));
+        }
         let body = if !is_kde() {
             card(Some(tr("KWin Only")), &t).child(muted(tr("The mouse highlighter uses KWin's built-in effects and is only available on KDE Plasma."), &t))
         } else {
@@ -670,6 +793,110 @@ impl MouseHighlighter {
                 .child(muted(tr("Effects are enabled for this session only; System Settings › Desktop Effects is not changed."), &t))
         };
         window_root(&t).child(div().flex_1().p_4().child(body)).children(status_bar(&self.status, self.busy, &t))
+    }
+}
+
+/// Colors to choose from.
+const MARKS: [[u8; 3]; 8] = [[54, 169, 225], [89, 184, 106], [242, 193, 78], [235, 87, 87], [242, 153, 74], [155, 81, 224], [255, 255, 255], [40, 40, 40]];
+
+fn marks(c: &captare_core::config::MouseHighlighter) -> captare_capture::MouseMarks {
+    captare_capture::MouseMarks {
+        rings: c.rings,
+        buttons: [0, 1, 2].map(|i| c.buttons[i].then_some(c.colors[i])),
+        spot: c.spot.then_some(c.spot_color),
+        size: c.size.clamp(10, 300),
+        millis: c.millis.clamp(100, 5000),
+    }
+}
+
+/// On for this recording only (it wasn't on already).
+static FOR_RECORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn the highlighter on with a recording when that is set, and off again after it.
+pub fn mark_mouse_while_recording(on: bool, cx: &App) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let c = &AppState::config(cx).mouse_highlighter;
+    let r = if on && WIN && c.while_recording && !captare_capture::marking_mouse() {
+        FOR_RECORDING.store(true, SeqCst);
+        captare_capture::mark_mouse(Some(marks(c)))
+    } else if !on && FOR_RECORDING.swap(false, SeqCst) {
+        captare_capture::mark_mouse(None)
+    } else {
+        return;
+    };
+    crate::trail::failed("cannot switch the mouse highlighter", r);
+}
+
+impl MouseHighlighter {
+    fn set_own(&mut self, on: bool, cx: &mut Context<Self>) {
+        FOR_RECORDING.store(false, std::sync::atomic::Ordering::SeqCst);
+        let m = marks(&AppState::config(cx).mouse_highlighter);
+        self.status = match captare_capture::mark_mouse(on.then_some(m)) {
+            Ok(()) => String::new(),
+            Err(e) => {
+                crate::trail::error("cannot switch the mouse highlighter", &e);
+                trf!("Failed: {error}", error = format!("{e:#}"))
+            }
+        };
+        cx.notify();
+    }
+
+    fn edit(&mut self, f: impl FnOnce(&mut captare_core::config::MouseHighlighter), cx: &mut Context<Self>) {
+        f(&mut AppState::get_mut(cx).config.mouse_highlighter);
+        crate::ui::main_window::save_soon(cx);
+        if captare_capture::marking_mouse() {
+            crate::trail::failed("cannot change the mouse highlighter", captare_capture::mark_mouse(Some(marks(&AppState::config(cx).mouse_highlighter))));
+        }
+        cx.notify();
+    }
+
+    /// A row of colors, and the switch that shows this mark; 3: the spot.
+    fn mark_row(&self, i: usize, title: &'static str, on: bool, now: [u8; 3], t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let colors = div().flex().gap_1().children(MARKS.into_iter().enumerate().map(|(n, c)| {
+            let rgba = gpui::rgb(u32::from_be_bytes([0, c[0], c[1], c[2]]));
+            color_swatch(ElementId::Name(format!("mark-{i}-{n}").into()), rgba, 18.0, c == now, if c == now { t.accent } else { t.border })
+                .cursor_pointer()
+                .on_click(cx.listener(move |v, _, _, cx| v.edit(|m| if i < 3 { m.colors[i] = c } else { m.spot_color = c }, cx)))
+        }));
+        let toggle = switch(ElementId::Name(format!("mark-{i}").into()), on, t).on_click(cx.listener(move |v, _, _, cx| v.edit(|m| if i < 3 { m.buttons[i] = !on } else { m.spot = !on }, cx)));
+        row(title, None, div().flex().items_center().gap_3().when(on, |d| d.child(colors)).child(toggle), t)
+    }
+
+    /// The settings of Captare's own highlighter.
+    fn own(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let c = AppState::config(cx).mouse_highlighter.clone();
+        let on = captare_capture::marking_mouse();
+        let me = cx.entity();
+        let style = segmented("mark-style", &[(true, tr("Rings")), (false, tr("Dots"))], &c.rings, move |v, cx| me.update(cx, |m, cx| m.edit(|s| s.rings = v, cx)), t);
+        let size = stepper("mark-size", format!("{} px", c.size), 60.0, false, t, cx, |v: &mut Self, dir, shift, cx| {
+            v.edit(|m| m.size = (m.size as i64 + dir * if shift { 50 } else { 10 }).clamp(10, 300) as u32, cx)
+        });
+        let time = stepper("mark-time", format!("{:.1} s", c.millis as f32 / 1000.0), 60.0, false, t, cx, |v: &mut Self, dir, shift, cx| {
+            v.edit(|m| m.millis = (m.millis as i64 + dir * if shift { 1000 } else { 100 }).clamp(100, 5000) as u32, cx)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                card(None, t)
+                    .child(row(tr("Highlight the Mouse"), Some(tr("Everywhere, until you turn it off or quit Captare. Screenshots and recordings show it")), switch("marks-on", on, t).on_click(cx.listener(move |v, _, _, cx| v.set_own(!on, cx))), t))
+                    .child(row(
+                        tr("On While Recording"),
+                        Some(tr("Turns on with every screen recording, and off after it")),
+                        switch("marks-rec", c.while_recording, t).on_click(cx.listener(|v, _, _, cx| v.edit(|m| m.while_recording = !m.while_recording, cx))),
+                        t,
+                    )),
+            )
+            .child(
+                card(Some(tr("Clicks")), t)
+                    .child(row(tr("Style"), None, style, t))
+                    .child(self.mark_row(0, tr("Left Button"), c.buttons[0], c.colors[0], t, cx))
+                    .child(self.mark_row(1, tr("Right Button"), c.buttons[1], c.colors[1], t, cx))
+                    .child(self.mark_row(2, tr("Middle Button"), c.buttons[2], c.colors[2], t, cx))
+                    .child(row(tr("Stays For"), None, time, t)),
+            )
+            .child(card(Some(tr("Pointer")), t).child(self.mark_row(3, tr("Spot Under the Pointer"), c.spot, c.spot_color, t, cx)).child(row(tr("Size"), None, size, t)))
     }
 }
 

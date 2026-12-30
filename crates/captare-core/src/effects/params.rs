@@ -72,6 +72,7 @@ impl ImageEffect {
     pub fn name(&self) -> &'static str {
         use ImageEffect::*;
         match self {
+            More { effect, .. } => MoreEffect::find(effect).map_or("Unknown Effect", |e| e.name),
             Resize { .. } => "Resize",
             Scale { .. } => "Scale",
             Rotate { .. } => "Rotate",
@@ -144,6 +145,8 @@ impl ImageEffect {
             MedianFilter { .. } => "Median",
             UnsharpMask { .. } => "Unsharp Mask",
             WindowFrame { .. } => "Window Frame",
+            DrawLine { .. } => "Draw Line",
+            DrawShape { .. } => "Draw Shape",
             InnerShadow { .. } => "Inner Shadow",
             EdgeFeather { .. } => "Feather Edges",
             GradientOverlay { .. } => "Gradient Overlay",
@@ -154,11 +157,12 @@ impl ImageEffect {
     pub fn category(&self) -> &'static str {
         use ImageEffect::*;
         match self {
+            More { effect, .. } => MoreEffect::find(effect).map_or("Filters", |e| e.category),
             Resize { .. } | Scale { .. } | Rotate { .. } | FlipHorizontal | FlipVertical | Crop { .. } | AutoCrop { .. }
             | RoundedCorners { .. } | Canvas { .. } | ForceProportions { .. } | Skew { .. } => "Manipulations",
             Border { .. } | Padding { .. } | DrawBorder { .. } | Background { .. } | BackgroundGradient { .. }
             | DrawBackgroundImage { .. } | DrawCheckerboard { .. } | Watermark { .. } | WatermarkImage { .. }
-            | DrawImage { .. } | DrawText { .. } | DrawTextEx { .. } | DrawParticles { .. } | WindowFrame { .. } | InnerShadow { .. }
+            | DrawImage { .. } | DrawText { .. } | DrawTextEx { .. } | DrawParticles { .. } | DrawLine { .. } | DrawShape { .. } | WindowFrame { .. } | InnerShadow { .. }
             | EdgeFeather { .. } | GradientOverlay { .. } => "Drawings",
             Alpha { .. } | BlackWhite | Brightness { .. } | Colorize { .. } | Contrast { .. } | Gamma { .. } | Grayscale
             | Hue { .. } | Invert | MatrixColor { .. } | Polaroid | ReplaceColor { .. } | Saturation { .. }
@@ -172,6 +176,7 @@ impl ImageEffect {
     pub fn params(&self) -> Vec<ParamInfo> {
         use ImageEffect::*;
         match self {
+            More { effect, .. } => MoreEffect::find(effect).map_or_else(Vec::new, |e| e.params.iter().map(|(p, _)| p.clone()).collect()),
             Resize { .. } => vec![
                 int("width", "Width (0 = keep aspect)", 0, 32768),
                 int("height", "Height (0 = keep aspect)", 0, 32768),
@@ -426,7 +431,34 @@ impl ImageEffect {
             MotionBlur { .. } => vec![int("distance", "Distance", 1, 500), float("angle", "Angle", 0.0, 360.0, 5.0)],
             MedianFilter { .. } => vec![int("radius", "Radius", 1, 10)],
             UnsharpMask { .. } => vec![float("radius", "Radius", 0.5, 100.0, 0.5), float("amount", "Amount", 0.0, 5.0, 0.1), int("threshold", "Threshold", 0, 255)],
-            WindowFrame { .. } => vec![choice("style", "Style", &["mac", "windows"]), boolean("dark", "Dark")],
+            WindowFrame { .. } => vec![
+                choice("style", "Style", &["mac", "windows"]),
+                boolean("dark", "Dark"),
+                text("title", "Title"),
+                int("corner_radius", "Corner Radius (0 = auto)", 0, 200),
+                int("shadow_size", "Shadow Size", 0, 200),
+                int("padding", "Padding", 0, 500),
+            ],
+            DrawLine { .. } => vec![
+                int("x1", "Start X", -10_000, 10_000),
+                int("y1", "Start Y", -10_000, 10_000),
+                int("x2", "End X", -10_000, 10_000),
+                int("y2", "End Y", -10_000, 10_000),
+                int("width", "Width", 1, 200),
+                color("color", "Color"),
+                choice("dash_style", "Dash Style", &["solid", "dash", "dot", "dash_dot"]),
+            ],
+            DrawShape { .. } => vec![
+                choice("shape", "Shape", &["rectangle", "ellipse"]),
+                int("x", "X", -10_000, 10_000),
+                int("y", "Y", -10_000, 10_000),
+                int("width", "Width", 1, 10_000),
+                int("height", "Height", 1, 10_000),
+                int("stroke_width", "Border Width", 0, 200),
+                color("stroke_color", "Border Color"),
+                color("fill_color", "Fill Color"),
+                int("corner_radius", "Corner Radius", 0, 500),
+            ],
             InnerShadow { .. } => vec![int("size", "Size", 1, 500), color("color", "Color")],
             EdgeFeather { .. } => vec![int("size", "Size", 1, 500)],
             GradientOverlay { .. } => vec![color("from", "From"), color("to", "To"), float("angle", "Angle", 0.0, 360.0, 5.0)],
@@ -435,6 +467,9 @@ impl ImageEffect {
 
     /// Current value of a field (see [`ImageEffect::params`]); `Null` if unknown.
     pub fn get_param(&self, key: &str) -> serde_json::Value {
+        if let ImageEffect::More { effect, values } = self {
+            return MoreEffect::find(effect).and_then(|e| e.get(values, key)).unwrap_or_default();
+        }
         serde_json::to_value(self).ok().and_then(|v| v.get(key).cloned()).unwrap_or(serde_json::Value::Null)
     }
 
@@ -443,6 +478,9 @@ impl ImageEffect {
     pub fn set_param(&mut self, key: &str, value: serde_json::Value) -> bool {
         if key == "type" {
             return false;
+        }
+        if let ImageEffect::More { effect, values } = self {
+            return MoreEffect::find(effect).is_some_and(|e| e.set(values, key, &value));
         }
         let Ok(mut v) = serde_json::to_value(&*self) else { return false };
         let Some(obj) = v.as_object_mut() else { return false };

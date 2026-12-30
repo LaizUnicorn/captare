@@ -106,7 +106,7 @@ pub fn sps_format(sps: &[u8]) -> Result<(u32, u32, u32)> {
                 let (mut last, mut next) = (8i32, 8i32);
                 for _ in 0..if i < 6 { 16 } else { 64 } {
                     if next != 0 {
-                        next = (last + g.se()) & 0xff;
+                        next = last.wrapping_add(g.se()) & 0xff;
                     }
                     last = if next == 0 { last } else { next };
                 }

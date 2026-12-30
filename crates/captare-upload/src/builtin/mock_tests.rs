@@ -94,6 +94,42 @@ fn imgur_anonymous() {
 }
 
 #[test]
+fn anonymous_uploads_leave_the_account_out() {
+    let (base, rx) = serve(6, |r| match r.path.as_str() {
+        "/3/image" => Reply::ok(r#"{"success":true,"data":{"id":"x","deletehash":"DH","link":"https://i.imgur.com/x.png"}}"#),
+        "/user/api.php" => Reply::ok("https://files.catbox.moe/abc.png"),
+        "/upload" => Reply::ok(r#"{"error":false,"image":"https://i.vgy.me/a.png"}"#),
+        "/up" => Reply::ok(r#"{"link":"https://img.fish/a"}"#),
+        "/api/api_post.php" => Reply::ok("https://pastebin.com/AbCd1234"),
+        _ => Reply::ok(r#"{"secret_key":"sk","metadata_key":"mk"}"#),
+    });
+    let mut env = env_with(
+        &base,
+        &[("album", "AbC12"), ("username", "me")],
+        &[
+            ("imgur.client_id", "CID"), ("imgur.access_token", "ACCOUNT"), ("catbox.userhash", "ACCOUNT"), ("vgyme.user_key", "ACCOUNT"), ("imgfish.api_key", "ACCOUNT"),
+            ("pastebin.dev_key", "DK"), ("pastebin.password", "ACCOUNT"), ("pastebin.user_key", "ACCOUNT"), ("onetimesecret.api_key", "ACCOUNT"),
+        ],
+    );
+    env.options.insert("anonymous".into(), true.into());
+    for id in ["imgur", "catbox", "vgyme", "imgfish", "pastebin", "onetimesecret"] {
+        let u = Registry::new(vec![]).get(id).unwrap();
+        assert!(u.fields().iter().any(|f| f.key == "anonymous"), "{id}");
+        let r = run(id, &env, &if u.kinds().contains(&crate::DataKind::Text) { text() } else { png() }).unwrap();
+        // What only an account can do isn't offered.
+        assert!(!r.handle.contains_key("account"), "{id}");
+        let req = rx.recv().unwrap();
+        assert!(!String::from_utf8_lossy(&req.body).contains("ACCOUNT"), "{id}");
+        match id {
+            "imgur" => assert_eq!(req.header("authorization"), Some("Client-ID CID")),
+            _ => assert!(req.header("authorization").is_none() && req.header("x-api-key").is_none(), "{id}"),
+        }
+    }
+    env.options.insert("privacy".into(), "private".into());
+    assert!(run("pastebin", &env, &text()).unwrap_err().to_string().contains("need an account"));
+}
+
+#[test]
 fn imgur_error_and_account() {
     let (base, rx) = serve(2, |r| {
         if r.header("authorization") == Some("Bearer AT") {
@@ -105,10 +141,12 @@ fn imgur_error_and_account() {
     let env = env_with(&base, &[], &[("imgur.client_id", "CID")]);
     let e = run("imgur", &env, &png()).unwrap_err().to_string();
     assert!(e.contains("File type invalid"), "{e}");
-    let env = env_with(&base, &[("direct_link", "false")], &[("imgur.client_id", "CID"), ("imgur.access_token", "AT")]);
+    let env = env_with(&base, &[("direct_link", "false"), ("album", "https://imgur.com/a/my-shots-AbC12")], &[("imgur.client_id", "CID"), ("imgur.access_token", "AT")]);
     assert_eq!(run("imgur", &env, &png()).unwrap().url.as_deref(), Some("https://imgur.com/x"));
     rx.recv().unwrap();
-    assert_eq!(rx.recv().unwrap().header("authorization"), Some("Bearer AT"));
+    let req = rx.recv().unwrap();
+    assert_eq!(req.header("authorization"), Some("Bearer AT"));
+    assert_eq!(text_part(&parts(&req), "album"), "AbC12");
 }
 
 #[test]
@@ -956,7 +994,16 @@ fn failed_share_link_is_still_an_upload() {
 #[test]
 fn refreshed_tokens_survive_a_failed_upload() {
     let _alone = crate::browse::TAKES_UPDATED.lock().unwrap_or_else(|e| e.into_inner());
-    let (base, rx) = serve(3, |r| if r.path == "/token" { Reply::ok(r#"{"access_token":"NEW","refresh_token":"R2","expires_in":3600}"#) } else { fail(500) });
+    let during = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = during.clone();
+    let (base, rx) = serve(3, move |r| {
+        if r.path == "/token" {
+            return Reply::ok(r#"{"access_token":"NEW","refresh_token":"R2","expires_in":3600}"#);
+        }
+        // The upload still runs: quitting now must not lose the new tokens.
+        seen.lock().unwrap().extend(crate::browse::take_updated_secrets());
+        fail(500)
+    });
     let id = "box@Refresh test";
     let mut reg = crate::Registry::new(vec![]);
     reg.add_accounts([id]);
@@ -972,7 +1019,7 @@ fn refreshed_tokens_survive_a_failed_upload() {
     let got: Vec<_> = rx.try_iter().collect();
     assert_eq!(got.iter().filter(|r| r.path == "/token").count(), 1);
     assert!(got.iter().filter(|r| r.path != "/token").all(|r| r.header("authorization") == Some("Bearer NEW")));
-    let saved = crate::browse::take_updated_secrets();
+    let saved = during.lock().unwrap().clone();
     assert!(saved.contains(&(key("refresh_token"), "R2".into())), "{saved:?}");
 }
 

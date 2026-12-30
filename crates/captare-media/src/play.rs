@@ -37,10 +37,13 @@ fn visible(v: &VideoInfo, p: Picture, pts: i64) -> Result<VideoFrame> {
     };
     let (w, h) = (v.width as usize & !1, v.height as usize & !1);
     let (stride, ox, oy) = (v.stride as usize, v.offset_x as usize & !1, v.offset_y as usize & !1);
-    let uv_at = stride * v.coded_height as usize;
-    if w == 0 || h == 0 || data.len() < uv_at + stride * (oy / 2 + h / 2) {
+    let coded_h = v.coded_height as usize;
+    let uv_at = stride.checked_mul(coded_h);
+    let end = uv_at.and_then(|u| stride.checked_mul(oy / 2 + h / 2).and_then(|r| u.checked_add(r)));
+    if w == 0 || h == 0 || ox.saturating_add(w) > stride || oy.saturating_add(h) > coded_h || end.is_none_or(|e| data.len() < e) {
         bail!("a picture smaller than its stream says");
     }
+    let uv_at = uv_at.unwrap_or(0);
     let mut y = Vec::with_capacity(w * h);
     for r in 0..h {
         let s = (oy + r) * stride + ox;

@@ -8,6 +8,7 @@
 mod bgremove;
 mod gif;
 mod kwin_tools;
+mod network;
 mod photo;
 mod pixel;
 mod video;
@@ -35,6 +36,7 @@ pub enum MoreTool {
     RemoteStorageBrowser,
     BorderlessWindow,
     InspectWindow,
+    NetworkMonitor,
     MouseHighlighter,
 }
 
@@ -56,6 +58,7 @@ pub fn open_file(tool: MoreTool, file: Option<PathBuf>, cx: &mut App) {
         MoreTool::VideoPlayer => video::open(file, cx),
         MoreTool::BorderlessWindow => kwin_tools::open_borderless(cx),
         MoreTool::InspectWindow => kwin_tools::open_inspect(cx),
+        MoreTool::NetworkMonitor => network::open(cx),
         MoreTool::MouseHighlighter => kwin_tools::open_mouse_highlighter(cx),
     }
 }
@@ -66,6 +69,9 @@ pub fn photo_editor_for(image: image::RgbaImage, cx: &mut App) -> futures::chann
 }
 
 pub use crate::ui::tools_remote::analyze_image;
+#[cfg(target_os = "linux")]
+pub use kwin_tools::activate_own_window;
+pub use kwin_tools::{mark_mouse_while_recording, toggle_active_window};
 
 // ---------------------------------------------------------------------------------------
 // Shared helpers.
@@ -286,7 +292,7 @@ fn slider_row<V: 'static>(
         .flex_col()
         .gap_0p5()
         .py_1()
-        .child(div().flex().justify_between().gap_2().text_sm().child(div().min_w_0().truncate().text_color(t.text).child(label)).child(div().flex_none().text_color(t.text_muted).font_family("monospace").child(shown)))
+        .child(div().flex().justify_between().gap_2().text_sm().child(div().min_w_0().truncate().text_color(t.text).child(label)).child(div().flex_none().text_color(t.text_muted).font_family(crate::theme::mono_font()).child(shown)))
         .child(slider(id, value, min, max, step, t, cx, on_change))
 }
 

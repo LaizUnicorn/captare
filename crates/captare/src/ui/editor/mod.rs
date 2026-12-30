@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use captare_core::effects::Rgba as CRgba;
-use captare_image::annotate::{ArrowHead, BorderStyle, CursorType, Document, Handle, ImageFilter, Point as IPoint, Shape, ShapeKind, StepStyle, Style, TextAlign, Turn, VAlign};
+use captare_image::annotate::{ArrowHead, ArrowStyle, BorderStyle, CursorType, Document, Handle, ImageFilter, Point as IPoint, Shape, ShapeKind, StepStyle, Style, TextAlign, Turn, VAlign};
 use futures::channel::oneshot;
 use gpui::Focusable as _;
 use gpui::{
@@ -35,6 +35,7 @@ mod menus;
 mod output;
 mod panels;
 mod prefs;
+mod recent;
 mod render;
 mod selection;
 
@@ -115,6 +116,25 @@ impl Tool {
 
     fn by_key(key: &str) -> Option<Tool> {
         Tool::ALL.iter().flatten().find(|(.., k)| *k == key).map(|(t, ..)| *t)
+    }
+
+    /// Its key with the user's own shortcuts in force.
+    fn key_in(self, keys: &std::collections::BTreeMap<String, String>) -> &str {
+        keys.get(self.key()).map_or(self.key(), |k| k.as_str())
+    }
+
+    fn by_key_in(key: &str, keys: &std::collections::BTreeMap<String, String>) -> Option<Tool> {
+        Tool::ALL.iter().flatten().map(|(t, ..)| *t).find(|t| t.key_in(keys) == key)
+    }
+
+    /// The tooltip with the key it has now ("Crop Image (C)").
+    fn tip(self, keys: &std::collections::BTreeMap<String, String>) -> gpui::SharedString {
+        let tip = Tool::ALL.iter().flatten().find(|(t, ..)| *t == self).map_or("", |(_, _, tip, _)| tr(tip));
+        let key = self.key_in(keys);
+        match tip.rfind(['(', '（']) {
+            Some(i) if key != self.key() => format!("{} ({})", tip[..i].trim_end(), key.to_uppercase()).into(),
+            _ => tip.into(),
+        }
     }
 
     /// Tools that draw a shape by dragging.
@@ -232,9 +252,13 @@ enum ImageOp {
     InnerShadow,
     /// The effect browser (catalogue, settings, live preview) on the flattened image.
     EffectsWindow,
+    /// Flatten all annotations onto the base image (undoable).
+    Flatten,
     ClearCrop,
     /// Apply the effect preset at this index of the app's effect presets.
     Preset(usize),
+    /// Apply the inline Background Settings sidebar.
+    BgShowcase { pad: u32, radius: u32, shadow: f32, from: CRgba, to: CRgba },
 }
 
 #[derive(Clone)]
@@ -257,6 +281,9 @@ enum Drag {
     Pan { last: gpui::Point<Pixels> },
     Marquee { start: IPoint, end: IPoint, additive: bool },
     Crop { start: IPoint, end: IPoint },
+    /// The box of a crop not applied yet, moved (`edges` 0, 0) or by its edges: -1 the
+    /// left or top one, 1 the right or bottom one.
+    CropBox { from: (IPoint, IPoint), edges: (i8, i8), grab: IPoint },
     CutOut { start: IPoint, end: IPoint },
     Clone { start: IPoint, end: IPoint },
 }
@@ -266,6 +293,8 @@ enum Dialog {
     ImageSize,
     CanvasSize,
     NewImage,
+    Recent,
+    Shortcuts,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -319,6 +348,13 @@ pub struct Editor {
     fit: bool,
     pan: (f32, f32),
     drag: Option<Drag>,
+    /// The crop drawn and not applied yet: its top left and bottom right.
+    crop_box: Option<(IPoint, IPoint)>,
+    /// Where the picture shown belongs in the grown canvas (left, top, width, height),
+    /// until the grown one is rendered.
+    shown_at: Option<[f32; 4]>,
+    /// The tool that gets the next key pressed as its shortcut.
+    key_for: Option<Tool>,
     text_edit: Option<(Option<usize>, IPoint, Entity<EditableTextState>)>,
     done: Option<oneshot::Sender<Edited>>,
     /// The picture as it was last copied, until it is saved.
@@ -345,6 +381,16 @@ pub struct Editor {
     fonts: Option<Arc<Vec<String>>>,
     dialog_keep_ratio: bool,
     dialog_color: CRgba,
+    /// What the Recent Images dialog lists.
+    recent: Vec<PathBuf>,
+    /// Toggleable chrome (`Ctrl+H`) for distraction-free viewing/editing.
+    show_toolbars: bool,
+    /// Inline Background Settings sidebar (ShareX ImageEditor parity).
+    show_bg_panel: bool,
+    bg_pad: u32,
+    bg_radius: u32,
+    bg_shadow: f32,
+    bg_preset: usize,
 }
 
 /// Distance of a selected shape's rotation handle above its top edge, screen px.
@@ -383,6 +429,9 @@ impl Editor {
             fit: prefs.zoom_to_fit,
             pan: (0.0, 0.0),
             drag: None,
+            crop_box: None,
+            shown_at: None,
+            key_for: None,
             text_edit: None,
             done,
             copied: None,
@@ -399,6 +448,13 @@ impl Editor {
             fonts: None,
             dialog_keep_ratio: true,
             dialog_color: CRgba::TRANSPARENT,
+            recent: Vec::new(),
+            show_toolbars: true,
+            show_bg_panel: false,
+            bg_pad: 48,
+            bg_radius: 12,
+            bg_shadow: 24.0,
+            bg_preset: 0,
             prefs,
         };
         e.rerender(cx);
@@ -424,10 +480,13 @@ impl Editor {
                     self.load_fonts(cx);
                     self.menu = Some(Menu::Font);
                 }
+                "emoji-menu" => self.menu = Some(Menu::Emoji(IPoint { x: 60.0, y: 60.0 })),
                 "shadow-menu" => self.menu = Some(Menu::Shadow),
                 "image-size" => self.open_dialog(Dialog::ImageSize),
                 "canvas-size" => self.open_dialog(Dialog::CanvasSize),
                 "new-image" => self.open_dialog(Dialog::NewImage),
+                "recent" => self.open_dialog(Dialog::Recent),
+                "shortcuts" => self.open_dialog(Dialog::Shortcuts),
                 "grid" => self.prefs.show_grid = true,
                 "sample" => self.debug_sample(cx),
                 key => {
@@ -629,6 +688,9 @@ pub fn open(image: RgbaImage, mode: EditorMode, cx: &mut App) -> oneshot::Receiv
         EditorMode::Pipeline => "a capture".into(),
         EditorMode::Untitled => "a new image".into(),
     };
+    if let EditorMode::File(p) = &mode {
+        recent::add(p.clone(), cx);
+    }
     log::info!("{}editor opens {what} ({}×{})", crate::trail::current(), image.width(), image.height());
     let prefs = Prefs::load();
     crate::ui::placement::follow(&crate::ui::window::title(tr("Editor")), prefs.start_mode == StartMode::PreviousState);
@@ -710,6 +772,21 @@ pub fn open_file(path: PathBuf, cx: &mut App) {
         cx.update(|cx| match img {
             Ok(img) => {
                 drop(open(img, EditorMode::File(path), cx));
+            }
+            Err(e) => crate::pipeline::error(tr("Cannot open image"), &e, cx),
+        });
+    })
+    .detach();
+}
+
+/// Open an image as an untitled copy so Save / Done prompts Save As instead of overwriting
+/// a backup or saving into Captare's temporary scratch cache.
+pub fn open_copy(path: PathBuf, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let img = cx.background_spawn(async move { captare_image::encode::open(&path) }).await;
+        cx.update(|cx| match img {
+            Ok(img) => {
+                drop(open(img, EditorMode::Untitled, cx));
             }
             Err(e) => crate::pipeline::error(tr("Cannot open image"), &e, cx),
         });

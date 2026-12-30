@@ -100,6 +100,7 @@ pub(super) fn watermark_text(img: RgbaImage, text: &str, color: Rgba, size: f32,
     from_pixmap(&pm)
 }
 
+
 pub(super) fn watermark_image(img: RgbaImage, path: &str, anchor: Anchor, margin: u32, opacity: f32) -> RgbaImage {
     if path.is_empty() {
         return img;
@@ -124,6 +125,7 @@ pub(super) fn watermark_image(img: RgbaImage, path: &str, anchor: Anchor, margin
     pm.draw_pixmap(x.round() as i32, y.round() as i32, mpm.as_ref(), &paint, Transform::identity(), None);
     from_pixmap(&pm)
 }
+
 
 /// Linear gradient shader across a `w`×`h` box.
 pub(crate) fn gradient_shader(g: &Gradient, x: f32, y: f32, w: f32, h: f32) -> Option<Shader<'static>> {
@@ -183,6 +185,7 @@ pub(super) fn draw_border(img: &RgbaImage, kind: BorderType, size: u32, dash: Da
     pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
     from_pixmap(&pm)
 }
+
 
 pub(super) fn load_image(path: &str) -> Option<RgbaImage> {
     if path.trim().is_empty() {
@@ -305,6 +308,7 @@ pub(super) fn draw_image(
     from_pixmap(&pm)
 }
 
+
 /// ShareX "Text watermark": text in an optional rounded, bordered background box.
 pub(super) fn draw_text(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
     let ImageEffect::DrawText {
@@ -373,6 +377,7 @@ pub(super) fn draw_text(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
     from_pixmap(&pm)
 }
 
+
 /// ShareX "Text (extended)": large text with gradient fill, outline, shadow and angle.
 pub(super) fn draw_text_ex(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
     let ImageEffect::DrawTextEx {
@@ -439,6 +444,7 @@ pub(super) fn draw_text_ex(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
     pm.fill_path(&path, &paint, FillRule::Winding, t, None);
     from_pixmap(&pm)
 }
+
 
 /// ShareX "Particles": scatter images from a folder (or soft dots) over the image.
 pub(super) fn particles(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
@@ -568,4 +574,85 @@ pub(super) fn particles(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
     };
     let _ = &mut out;
     from_pixmap(&out)
+}
+
+/// Draw a straight line at fixed coordinates.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_line(img: RgbaImage, x1: i32, y1: i32, x2: i32, y2: i32, width: u32, color: Rgba, dash_style: DashStyle) -> RgbaImage {
+    if width == 0 || color.0[3] == 0 {
+        return img;
+    }
+    let Some(mut pm) = to_pixmap(&img) else { return img };
+    let mut pb = PathBuilder::new();
+    pb.move_to(x1 as f32, y1 as f32);
+    pb.line_to(x2 as f32, y2 as f32);
+    let Some(path) = pb.finish() else { return img };
+    let mut paint = Paint { anti_alias: true, ..Default::default() };
+    paint.set_color(skia_color(color));
+    let w = (width.min(200)) as f32;
+    let stroke = Stroke { width: w, dash: dash_for(dash_style, w), line_cap: tiny_skia::LineCap::Round, ..Default::default() };
+    pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    from_pixmap(&pm)
+}
+
+
+/// Draw a rectangle or ellipse at fixed coordinates.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_shape(
+    img: RgbaImage,
+    shape: captare_core::effects::DrawShapeKind,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    stroke_width: u32,
+    stroke_color: Rgba,
+    fill_color: Rgba,
+    corner_radius: u32,
+) -> RgbaImage {
+    if width == 0 || height == 0 {
+        return img;
+    }
+    let Some(mut pm) = to_pixmap(&img) else { return img };
+    let (fx, fy, fw, fh) = (x as f32, y as f32, width.min(10_000) as f32, height.min(10_000) as f32);
+    let path = match shape {
+        captare_core::effects::DrawShapeKind::Rectangle => rounded_rect(fx, fy, fw, fh, corner_radius as f32),
+        captare_core::effects::DrawShapeKind::Ellipse => {
+            PathBuilder::from_oval(tiny_skia::Rect::from_xywh(fx, fy, fw, fh).unwrap_or(tiny_skia::Rect::from_xywh(0.0, 0.0, 1.0, 1.0).expect("non-empty")))
+        }
+    };
+    let Some(path) = path else { return img };
+    if fill_color.0[3] > 0 {
+        let mut paint = Paint { anti_alias: true, ..Default::default() };
+        paint.set_color(skia_color(fill_color));
+        pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+    if stroke_width > 0 && stroke_color.0[3] > 0 {
+        let mut paint = Paint { anti_alias: true, ..Default::default() };
+        paint.set_color(skia_color(stroke_color));
+        let stroke = Stroke { width: stroke_width.min(200) as f32, ..Default::default() };
+        pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
+    from_pixmap(&pm)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use captare_core::effects::DrawShapeKind;
+
+    #[test]
+    fn draw_line_and_shape_render() {
+        let base = RgbaImage::from_pixel(100, 100, Px([0, 0, 0, 255]));
+        let lined = draw_line(base.clone(), 0, 50, 100, 50, 6, Rgba::RED, DashStyle::Solid);
+        assert!(lined.get_pixel(50, 50)[0] > 200);
+        assert_eq!(lined.get_pixel(50, 10)[0], 0);
+        let rect = draw_shape(base.clone(), DrawShapeKind::Rectangle, 20, 20, 40, 40, 4, Rgba::WHITE, Rgba::RED, 0);
+        assert!(rect.get_pixel(40, 40)[0] > 200);
+        assert!(rect.get_pixel(20, 40)[1] > 200);
+        let ell = draw_shape(base, DrawShapeKind::Ellipse, 20, 20, 40, 40, 0, Rgba::TRANSPARENT, Rgba::RED, 0);
+        assert!(ell.get_pixel(40, 40)[0] > 200);
+        assert_eq!(ell.get_pixel(21, 21)[0], 0);
+    }
 }

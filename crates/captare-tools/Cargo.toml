@@ -22,6 +22,7 @@ blake3 = { workspace = true, features = ["pure"] }
 crc32fast.workspace = true
 hex.workspace = true
 uuid.workspace = true
+url.workspace = true
 notify = "8"
 subtle = "2"
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256", "compress"] }
@@ -44,7 +45,14 @@ tempfile.workspace = true
 windows = { version = "0.61", features = [
     "Win32_Media",
     "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_NetworkManagement_IpHelper",
     "Win32_Foundation",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
     "Win32_System_WinRT",
     "Foundation",
     "Foundation_Collections",
@@ -53,3 +61,6 @@ windows = { version = "0.61", features = [
     "Media_Ocr",
     "Storage_Streams",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true

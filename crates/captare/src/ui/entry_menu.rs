@@ -74,12 +74,20 @@ fn existing(e: &HistoryEntry) -> Option<PathBuf> {
     e.file_path.clone().filter(|p| p.is_file())
 }
 
-fn files(entries: &[HistoryEntry]) -> Vec<PathBuf> {
+/// The thumbnail that "Save Thumbnail to File" put beside an entry's file.
+fn thumbnail(e: &HistoryEntry, cx: &App) -> Option<PathBuf> {
+    let file = existing(e)?;
+    let t = pipeline::thumbnail_file(&file, &AppState::config(cx).output.thumbnail_suffix);
+    (t != file && t.is_file()).then_some(t)
+}
+
+/// The files of `entries` that are there.
+pub fn files(entries: &[HistoryEntry]) -> Vec<PathBuf> {
     entries.iter().filter_map(existing).collect()
 }
 
 /// A picture Captare can open (not a drawing like SVG).
-fn is_picture(p: &Path) -> bool {
+pub fn is_picture(p: &Path) -> bool {
     let mime = mime_for_path(p);
     mime.starts_with("image/") && mime != "image/svg+xml"
 }
@@ -95,7 +103,8 @@ fn is_gif(p: &Path) -> bool {
 /// A text file small enough for the clipboard.
 fn is_text(e: &HistoryEntry, p: &Path) -> bool {
     let mime = mime_for_path(p);
-    let text = e.kind == EntryKind::Text || mime.starts_with("text/") || matches!(mime, "application/json" | "application/xml");
+    let document = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("docx") || x.eq_ignore_ascii_case("rtf"));
+    let text = (e.kind == EntryKind::Text && !document) || mime.starts_with("text/") || matches!(mime, "application/json" | "application/xml");
     text && std::fs::metadata(p).is_ok_and(|m| m.len() <= 4 << 20)
 }
 
@@ -126,6 +135,11 @@ fn vars(e: &HistoryEntry) -> ResultVars {
         file_name: Some(e.file_name.clone()).filter(|n| !n.is_empty()),
         upload_time: Some(e.created),
     }
+}
+
+/// Recognize the text in a picture file.
+pub(crate) fn recognize_file(p: PathBuf, cx: &mut App) {
+    process(move || captare_image::encode::open(&p), Some(vec![AfterCaptureTask::PerformOcr]), cx)
 }
 
 /// Run work off the UI thread; a failure is shown.
@@ -211,7 +225,8 @@ pub fn run(key: Key, entries: &[HistoryEntry], cx: &mut App) -> bool {
     let first = &entries[0];
     let send = |c: Command, cx: &App| AppState::get(cx).commands.send(c);
     match key {
-        Key::Open => match (existing(first), first.best_url()) {
+        // A link's file is a shortcut to it, which not every system can open.
+        Key::Open => match (existing(first).filter(|_| first.kind != EntryKind::Url || first.best_url().is_none()), first.best_url()) {
             (Some(path), _) => send(Command::OpenPath { path }, cx),
             (None, Some(u)) => send(Command::OpenUrl { url: u.to_string() }, cx),
             (None, None) => {}
@@ -262,7 +277,7 @@ fn download(e: HistoryEntry, cx: &mut App) {
     cx.spawn(async move |cx| {
         let r = cx
             .background_spawn(async move {
-                let temp = crate::ui::tools::download(&url, &config.upload, &std::sync::atomic::AtomicBool::new(false))?;
+                let temp = crate::ui::tools::download(&url, &config.upload, &std::sync::atomic::AtomicBool::new(false), false)?;
                 let keep = || -> anyhow::Result<PathBuf> {
                     let name = temp.file_name().ok_or_else(|| anyhow::anyhow!("the download has no name"))?.to_owned();
                     // Beside the captures of today: their folder, the download's own name.
@@ -423,6 +438,12 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
             open.extend(by_key(Key::Open, tr("File"), "open"));
             open.extend(by_key(Key::OpenFolder, tr("Folder"), "folder"));
         }
+        if let Some(p) = thumbnail(e, cx) {
+            open.push(MenuItem::action(tr("Thumbnail File"), move |_, cx| {
+                let p = p.clone();
+                background(tr("Cannot open the file"), move || captare_capture::portal::open_path(&p), cx)
+            }).icon("image"));
+        }
         if !open.is_empty() {
             out.push(MenuItem::submenu(tr("Open"), open).icon("open"));
         }
@@ -431,8 +452,13 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
         }
     }
     out.push(MenuItem::submenu(tr("Copy"), copy_items(&es, &by_key, cx)).icon("copy"));
+    if let Some(e) = &one {
+        let text = |label: &'static str, ic: &'static str, text: Option<String>| text.map(|s| MenuItem::action(label, move |_, cx| crate::ui::tools::open_text_result(label, s.clone(), cx)).icon(ic));
+        out.extend(text(tr("Show Upload Error"), "alert", crate::unsent::errors(Some(e.id))));
+        out.extend(text(tr("Show Response"), "text", pipeline::answer_of(e.id)));
+    }
     // Greyed out while "Disable Uploads" is on.
-    let uploads_on = !AppState::config(cx).upload.disabled;
+    let uploads_on = !AppState::config(cx).upload.off();
     out.extend(by_key(Key::Upload, if one.is_some() { tr("Upload File") } else { tr("Upload Files") }, "upload").map(|i| i.enabled(uploads_on)));
     out.extend(by_key(Key::Download, tr("Download"), "save"));
 
@@ -496,7 +522,7 @@ pub fn items(entries: Vec<HistoryEntry>, manage: Vec<MenuItem>, delete: Vec<Menu
             out.push(
                 MenuItem::action(tr("Recognize Text (OCR)"), move |_, cx| {
                     let p = p2.clone();
-                    process(move || captare_image::encode::open(&p), Some(vec![AfterCaptureTask::PerformOcr]), cx)
+                    recognize_file(p, cx)
                 })
                 .icon("ocr"),
             );
@@ -561,7 +587,7 @@ fn link_items(e: &HistoryEntry, url: &str, out: &mut Vec<MenuItem>, cx: &App) {
             .into_iter()
             .map(|u| {
                 let (id, url, service) = (e.id, url.to_string(), u.id());
-                MenuItem::action(u.name(), move |_, cx| shorten(id, url.clone(), service.clone(), cx)).enabled(!st.config.upload.disabled)
+                MenuItem::action(u.name(), move |_, cx| shorten(id, url.clone(), service.clone(), cx)).enabled(!st.config.upload.off())
             })
             .collect();
         out.push(MenuItem::submenu(tr("Shorten URL"), items).icon("link"));
@@ -631,6 +657,12 @@ fn copy_items(es: &Rc<[HistoryEntry]>, by_key: &dyn Fn(Key, &str, &'static str) 
                 captare_capture::clipboard::set_text(format!("{w} x {h}"))
             };
             contents.push(MenuItem::action(tr("Image Dimensions"), move |_, cx| background(tr("Copying failed"), size.clone(), cx)).icon("ruler"));
+        }
+        if let Some(p) = thumbnail(e, cx) {
+            contents.push(MenuItem::action(tr("Thumbnail File"), move |_, cx| {
+                let p = p.clone();
+                background(tr("Copying failed"), move || captare_capture::clipboard::set_files(vec![p]), cx)
+            }).icon("image"));
         }
         if is_text(e, &p) {
             let text = move || captare_capture::clipboard::set_text(String::from_utf8_lossy(&std::fs::read(&p)?).into_owned());

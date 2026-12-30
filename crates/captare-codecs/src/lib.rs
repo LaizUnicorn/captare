@@ -15,4 +15,7 @@ pub use picture::Picture;
 
 /// The largest picture the HEVC and AV1 decoders take, as their highest levels do: a broken
 /// file can claim any size.
+#[cfg(not(feature = "fuzzing"))]
 const MAX_PIXELS: u32 = 16384 * 8704;
+#[cfg(feature = "fuzzing")]
+const MAX_PIXELS: u32 = 1024 * 1024;

@@ -8,6 +8,10 @@ description = "The video and sound codecs Captare links in (x264, x265, libvpx, 
 links = "captare_codecs"
 build = "build/main.rs"
 
+[features]
+# Only for the fuzz tests in fuzz/: smaller limits, so that a run is quick and stays in memory.
+fuzzing = []
+
 [dependencies]
 anyhow.workspace = true
 log.workspace = true

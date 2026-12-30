@@ -1,5 +1,5 @@
 //! Custom uploader settings: the `.sxcu` uploaders in the uploaders folder, with
-//! import, a JSON editor, a test upload, export, delete and "use as destination", plus
+//! import, an editor (a form or the JSON), a test upload, export, delete and "use as destination", plus
 //! a step-by-step guide, a syntax reference and templates.
 
 use std::sync::Arc;
@@ -8,6 +8,7 @@ use captare_upload::sxcu::{self, CustomUploader, Template};
 use captare_upload::{UploadContext, UploadData, UploadResult};
 use gpui_ce_elements::editable_text::{EditableTextState, StringStorage, text_area};
 
+use super::custom_uploader_form::Draft;
 use crate::i18n::n_;
 use crate::ui::main_window::*;
 use crate::ui::motion;
@@ -26,6 +27,8 @@ struct Editing {
     path: Option<PathBuf>,
     initial: String,
     generation: u64,
+    /// The form, instead of the JSON.
+    draft: Option<Draft>,
 }
 
 #[derive(Clone)]
@@ -53,6 +56,10 @@ pub(in crate::ui::main_window) struct CustomState {
 }
 
 impl CustomState {
+    pub(super) fn draft_mut(&mut self) -> Option<&mut Draft> {
+        self.editing.as_mut()?.draft.as_mut()
+    }
+
     /// Re-read the folder next time the page is shown.
     pub(in crate::ui::main_window) fn invalidate(&mut self) {
         self.rows = None;
@@ -92,11 +99,9 @@ pub(in crate::ui::main_window) fn reload_registry(renamed: Option<(String, Optio
         AppState::update_config(cx, |c| {
             c.task.fallbacks.lists_mut().into_iter().for_each(fix_list);
             fix_list(&mut c.archive.destinations);
-            // Backups follow a rename (and a removed account goes to the service's first one).
-            if let Some(n) = &new
-                && c.backup.destination.as_deref() == Some(old.as_str())
-            {
-                c.backup.destination = Some(n.clone());
+            // Backups follow a rename, and a deleted uploader clears the backup destination.
+            if c.backup.destination.as_deref() == Some(old.as_str()) {
+                c.backup.destination = new.clone();
             }
             for w in c.workflows.iter_mut() {
                 if let Some(t) = &mut w.task {
@@ -104,12 +109,15 @@ pub(in crate::ui::main_window) fn reload_registry(renamed: Option<(String, Optio
                 }
             }
             fix(&mut c.share_service, &captare_core::Config::default().share_service);
+            // A file type whose uploader is gone goes to the usual destination again.
+            c.task.by_type.iter_mut().for_each(|r| fix(&mut r.destination, ""));
             fix(&mut c.task.image_destination, &defaults.image_destination);
             fix(&mut c.task.text_destination, &defaults.text_destination);
             fix(&mut c.task.file_destination, &defaults.file_destination);
             fix(&mut c.task.url_shortener, &defaults.url_shortener);
             for w in c.workflows.iter_mut() {
                 if let Some(t) = &mut w.task {
+                    t.by_type.iter_mut().for_each(|r| fix(&mut r.destination, ""));
                     fix(&mut t.image_destination, &defaults.image_destination);
                     fix(&mut t.text_destination, &defaults.text_destination);
                     fix(&mut t.file_destination, &defaults.file_destination);
@@ -125,7 +133,9 @@ fn test_data(u: &CustomUploader) -> anyhow::Result<UploadData> {
     let kinds = u.destination_kinds();
     if kinds.contains(&DataKind::Image) || kinds.contains(&DataKind::File) {
         let png = captare_image::encode::encode_png(&crate::icon::draw(64, false))?;
-        let path = captare_core::paths::runtime_dir().join("captare-uploader-test.png");
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = captare_core::paths::runtime_dir().join(format!("captare-uploader-test-{}-{n}.png", std::process::id()));
         captare_core::fsutil::ensure_private_dir(path.parent().unwrap_or(std::path::Path::new("/tmp")))?;
         captare_core::fsutil::atomic_write(&path, &png, 0o600)?;
         Ok(UploadData::File { path, name: "captare-test.png".into(), mime: "image/png".into() })
@@ -251,7 +261,30 @@ impl MainWindow {
 
     fn edit_custom(&mut self, path: Option<PathBuf>, initial: String, cx: &mut Context<Self>) {
         self.custom.generation += 1;
-        self.custom.editing = Some(Editing { path, initial, generation: self.custom.generation });
+        // A file with a mistake in it can only be shown as it is.
+        let draft = sxcu::parse(&initial).ok().map(Draft::new);
+        self.custom.editing = Some(Editing { path, initial, generation: self.custom.generation, draft });
+        self.custom.status = None;
+        cx.notify();
+    }
+
+    /// Between the form and the JSON (`json`: as it is now); what was changed goes along.
+    fn switch_editor(&mut self, form: bool, json: &str, cx: &mut Context<Self>) {
+        let Some(ed) = self.custom.editing.as_mut().filter(|e| e.draft.is_some() != form) else { return };
+        if form {
+            match sxcu::parse(json) {
+                Ok(u) => ed.draft = Some(Draft::new(u)),
+                Err(e) => {
+                    self.custom.status = Some(Status::Err(format!("{e:#}")));
+                    return cx.notify();
+                }
+            }
+        } else if let Some(d) = ed.draft.take() {
+            ed.initial = sxcu::export(&d.uploader());
+        }
+        // New fields, which start from what is there now.
+        self.custom.generation += 1;
+        ed.generation = self.custom.generation;
         self.custom.status = None;
         cx.notify();
     }
@@ -608,7 +641,7 @@ impl MainWindow {
             for (i, (label, val)) in rows.into_iter().enumerate() {
                 // URLs wrap inside the card; the raw response scrolls in a capped box.
                 // gpui only wraps at word boundaries, so long URL tokens get soft breaks.
-                let value = div().flex_1().min_w_0().font_family("monospace").child(soft_wrap(&val));
+                let value = div().flex_1().min_w_0().font_family(crate::theme::mono_font()).child(soft_wrap(&val));
                 let value = if label == "Response" || label == "ShareX" {
                     value.id(ElementId::Name(format!("cu-status-{i}").into())).max_h(px(160.0)).map(|d| crate::ui::scroll::scrolls(("cu-status", i), d)).into_any_element()
                 } else {
@@ -623,13 +656,32 @@ impl MainWindow {
             let key = ElementId::Name(format!("cu-json-{}", ed.generation).into());
             let init = ed.initial.clone();
             let state = EditableTextState::use_keyed_init(key, window, cx, move |_, _| StringStorage::from(init));
-            let (s_save, s_test) = (state.clone(), state.clone());
-            let s_insert = state.clone();
+            let s_insert = ed.draft.is_none().then(|| state.clone());
+            // What is in the editor now (read live from `mw.custom.editing` so recent form
+            // edits made after render aren't lost).
+            let now = {
+                let state = state.clone();
+                move |mw: &MainWindow, cx: &App| {
+                    mw.custom
+                        .editing
+                        .as_ref()
+                        .and_then(|e| e.draft.as_ref())
+                        .map_or_else(|| state.read(cx).as_str().to_string(), |d| sxcu::export(&d.uploader()))
+                }
+            };
+            let (now_save, now_test) = (now.clone(), now.clone());
             let syntax_open = self.custom.syntax_open;
             let syntax_fold = motion::fold("cu-syntax-fold", syntax_open, window, cx);
-            card(Some(if ed.path.is_some() { tr("Edit Custom Uploader") } else { tr("New Custom Uploader") }), t)
-                .child(muted(tr("The file is ShareX's .sxcu format: what you save here also works in ShareX, and ShareX files work here."), t))
-                .child(
+            let me = cx.entity();
+            let modes = segmented("cu-mode", &[(true, tr("Form")), (false, tr("JSON"))], &ed.draft.is_some(), move |form, cx| {
+                me.update(cx, |mw, cx| {
+                    let json = now(mw, cx);
+                    mw.switch_editor(form, &json, cx);
+                });
+            }, t);
+            let fields = if ed.draft.is_some() {
+                self.uploader_form(ed.generation, t, window, cx)
+            } else {
                     // The frame carries border and padding; the text area inside clips and
                     // scrolls, so long unbroken values (tokens, URLs) stop at the padding
                     // instead of running into the border.
@@ -654,9 +706,13 @@ impl MainWindow {
                                 .overflow_scroll()
                                 .text_xs()
                                 .text_color(t.text)
-                                .font_family("monospace"),
-                        ),
-                )
+                                .font_family(crate::theme::mono_font()),
+                        )
+            };
+            card(Some(if ed.path.is_some() { tr("Edit Custom Uploader") } else { tr("New Custom Uploader") }), t)
+                .child(muted(tr("The file is ShareX's .sxcu format: what you save here also works in ShareX, and ShareX files work here."), t))
+                .child(div().flex().pb_1().child(modes))
+                .child(fields)
                 .child(
                     div()
                         .flex()
@@ -664,10 +720,10 @@ impl MainWindow {
                         .pt_2()
                         .flex_wrap()
                         .child(button("cu-save", tr("Save"), ButtonKind::Primary, t).on_click(cx.listener(move |mw, _, _, cx| {
-                            let json = s_save.read(cx).as_str().to_string();
+                            let json = now_save(mw, cx);
                             mw.save_custom(json, cx);
                         })))
-                        .child(button("cu-test-draft", tr("Test"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| match sxcu::parse(s_test.read(cx).as_str()) {
+                        .child(button("cu-test-draft", tr("Test"), ButtonKind::Normal, t).on_click(cx.listener(move |mw, _, _, cx| match sxcu::parse(&now_test(mw, cx)) {
                             Ok(u) => mw.test_custom(u, cx),
                             Err(e) => {
                                 crate::trail::error("custom uploader not tested", &sxcu::without_quotes(&e));
@@ -783,7 +839,7 @@ impl MainWindow {
         };
         let para = |text: &str| div().min_w_0().text_sm().text_color(t.text_muted).pl(px(30.0)).child(soft_wrap(text));
         let bullet = |text: &str| div().flex().gap_2().min_w_0().pl(px(30.0)).text_sm().text_color(t.text_muted).child(div().flex_none().child("•")).child(div().flex_1().min_w_0().child(soft_wrap(text)));
-        let code_chip = |s: &str| div().flex_none().px_1().rounded_sm().bg(t.bg_alt).text_color(t.text).font_family("monospace").text_xs().child(s.to_string());
+        let code_chip = |s: &str| div().flex_none().px_1().rounded_sm().bg(t.bg_alt).text_color(t.text).font_family(crate::theme::mono_font()).text_xs().child(s.to_string());
 
         let mut c = div().flex().flex_col().gap_1().min_w_0().child(div().min_w_0().text_sm().text_color(t.text_muted).pt_1().child(tr(
             "A custom uploader tells Captare where to send a file and where to find the link in the service's answer. Captare uses ShareX's .sxcu format, so configs made for ShareX work here and the other way round.",
@@ -819,14 +875,14 @@ impl MainWindow {
         c = c.child(step(2, tr("Fill In the Fields"))).child(para(tr("Use New or New from Template, then edit the JSON:"))).child(table);
 
         let example = GUIDE_EXAMPLE;
-        let mut code = div().id("cu-guide-example").flex().flex_col().min_w_0().max_w_full().p_3().rounded(px(t.radius)).bg(t.bg_alt).border_1().border_color(t.border).overflow_x_scroll().font_family("monospace").text_xs().text_color(t.text);
+        let mut code = div().id("cu-guide-example").flex().flex_col().min_w_0().max_w_full().p_3().rounded(px(t.radius)).bg(t.bg_alt).border_1().border_color(t.border).overflow_x_scroll().font_family(crate::theme::mono_font()).text_xs().text_color(t.text);
         for line in example.lines() {
             code = code.child(div().whitespace_nowrap().child(if line.is_empty() { " ".to_string() } else { line.to_string() }));
         }
         c = c
             .child(step(3, tr("Example")))
             .child(para(tr("An image host that reads the file from a form field named image, needs an API key header, and answers with JSON such as:")))
-            .child(div().pl(px(30.0)).min_w_0().child(div().id("cu-guide-response").min_w_0().p_2().rounded(px(t.radius)).bg(t.bg_alt).overflow_x_scroll().font_family("monospace").text_xs().whitespace_nowrap().child(GUIDE_RESPONSE)))
+            .child(div().pl(px(30.0)).min_w_0().child(div().id("cu-guide-response").min_w_0().p_2().rounded(px(t.radius)).bg(t.bg_alt).overflow_x_scroll().font_family(crate::theme::mono_font()).text_xs().whitespace_nowrap().child(GUIDE_RESPONSE)))
             .child(div().pl(px(30.0)).min_w_0().child(code))
             .child(bullet(tr("Headers sends your API key with every upload.")))
             .child(bullet(tr("FileFormName is the form field the service reads the file from.")))
@@ -879,7 +935,8 @@ fn template_text(t: Template) -> (&'static str, &'static str) {
 }
 
 /// The syntax reference under the editor: click a function to insert it at the caret.
-fn syntax_help(state: gpui::Entity<EditableTextState>, t: &Theme, cx: &mut Context<MainWindow>) -> gpui::Div {
+/// `state`: where a click puts it; without one it is copied.
+fn syntax_help(state: Option<gpui::Entity<EditableTextState>>, t: &Theme, cx: &mut Context<MainWindow>) -> gpui::Div {
     let items: [(&str, &str); 14] = [
         ("{response}", tr("The whole answer.")),
         ("{responseurl}", tr("The final address, after redirects.")),
@@ -916,15 +973,18 @@ fn syntax_help(state: gpui::Entity<EditableTextState>, t: &Theme, cx: &mut Conte
                         .rounded_sm()
                         .bg(t.bg_alt)
                         .text_color(t.accent)
-                        .font_family("monospace")
+                        .font_family(crate::theme::mono_font())
                         .text_xs()
                         .truncate()
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .tooltip(text_tooltip(tr("Insert at the cursor")))
+                        .tooltip(text_tooltip(if st.is_some() { tr("Insert at the cursor") } else { tr("Copy") }))
                         .child(token)
                         .on_click(cx.listener(move |_, _, window, cx| {
-                            st.update(cx, |s, cx| gpui::EntityInputHandler::replace_text_in_range(s, None, token, window, cx));
+                            match &st {
+                                Some(st) => st.update(cx, |s, cx| gpui::EntityInputHandler::replace_text_in_range(s, None, token, window, cx)),
+                                None => cx.write_to_clipboard(gpui::ClipboardItem::new_string(token.to_string())),
+                            }
                         })),
                 ))
                 .child(div().flex_1().min_w(px(160.0)).text_xs().text_color(t.text_muted).child(soft_wrap(desc))),
@@ -937,7 +997,7 @@ fn syntax_help(state: gpui::Entity<EditableTextState>, t: &Theme, cx: &mut Conte
             .gap_x_2()
             .items_start()
             .min_w_0()
-            .child(div().w(px(220.0)).max_w_full().flex_none().flex().child(div().min_w_0().px_1().rounded_sm().bg(t.bg_alt).font_family("monospace").text_xs().truncate().child(token.to_string())))
+            .child(div().w(px(220.0)).max_w_full().flex_none().flex().child(div().min_w_0().px_1().rounded_sm().bg(t.bg_alt).font_family(crate::theme::mono_font()).text_xs().truncate().child(token.to_string())))
             .child(div().flex_1().min_w(px(160.0)).text_xs().text_color(t.text_muted).child(soft_wrap(desc)))
     };
     div()

@@ -67,6 +67,19 @@ pub fn combine(images: &[RgbaImage], orientation: Orientation, align: Align, spa
     Ok(out)
 }
 
+/// [`combine`] that starts a new row (or column) after every `wrap` images; 0: never.
+pub fn combine_wrapped(images: &[RgbaImage], orientation: Orientation, align: Align, spacing: u32, wrap: u32, background: Rgba) -> anyhow::Result<RgbaImage> {
+    if wrap == 0 || images.len() <= wrap as usize {
+        return combine(images, orientation, align, spacing, background);
+    }
+    let lines = images.chunks(wrap as usize).map(|c| combine(c, orientation, align, spacing, background)).collect::<anyhow::Result<Vec<_>>>()?;
+    let across = match orientation {
+        Orientation::Horizontal => Orientation::Vertical,
+        Orientation::Vertical => Orientation::Horizontal,
+    };
+    combine(&lines, across, Align::Start, spacing, background)
+}
+
 /// Split into a `rows`×`cols` grid (row-major). Remainder pixels go to the last row/column.
 pub fn split(img: &RgbaImage, rows: u32, cols: u32) -> Vec<RgbaImage> {
     let (w, h) = img.dimensions();
@@ -342,6 +355,12 @@ mod tests {
         let long = vec![RgbaImage::new(2, 10_000); 4];
         assert!(combine(&long, Orientation::Vertical, Align::Start, 0, Rgba::WHITE).is_err());
         assert_eq!(combine(&long[..3], Orientation::Vertical, Align::Start, 0, Rgba::WHITE).unwrap().dimensions(), (2, 30_000));
+
+        let tile = vec![RgbaImage::from_pixel(10, 5, Px([9, 9, 9, 255])); 5];
+        let grid = combine_wrapped(&tile, Orientation::Horizontal, Align::Start, 2, 2, Rgba::WHITE).unwrap();
+        assert_eq!(grid.dimensions(), (22, 19));
+        assert_eq!(grid.get_pixel(21, 18).0, [255; 4]);
+        assert_eq!(combine_wrapped(&tile, Orientation::Vertical, Align::Start, 0, 0, Rgba::WHITE).unwrap().dimensions(), (10, 25));
 
         let img = RgbaImage::new(10, 7);
         let parts = split(&img, 2, 3);

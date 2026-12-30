@@ -1206,10 +1206,11 @@ dependencies = [
 
 [[package]]
 name = "captare"
-version = "0.1.33"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "base64 0.22.1",
  "captare-capture",
  "captare-core",
  "captare-image",
@@ -1228,6 +1229,7 @@ dependencies = [
  "futures",
  "gpui-ce",
  "gpui_ce_elements",
+ "gpui_ce_linux",
  "gpui_ce_platform",
  "gpui_ce_wgpu",
  "gpui_ce_windows",
@@ -1240,6 +1242,7 @@ dependencies = [
  "log",
  "rand 0.9.5",
  "raw-window-handle",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1257,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "captare-capture"
-version = "0.1.33"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1291,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "captare-codecs"
-version = "0.1.33"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "cc",
@@ -1301,14 +1304,14 @@ dependencies = [
 
 [[package]]
 name = "captare-console"
-version = "0.1.33"
+version = "0.1.47"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "captare-core"
-version = "0.1.33"
+version = "0.1.47"
 dependencies = [
  "blake3",
  "chrono",
@@ -1332,7 +1335,7 @@ dependencies = [
 
 [[package]]
 name = "captare-image"
-version = "0.1.33"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1351,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "captare-media"
-version = "0.1.33"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "captare-codecs",
@@ -1368,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "captare-tools"
-version = "0.1.33"
+version = "0.1.47"
 dependencies = [
  "age",
  "anyhow",
@@ -1382,6 +1385,7 @@ dependencies = [
  "flate2",
  "hex",
  "image",
+ "libc",
  "log",
  "lz4_flex",
  "lzma-rust2",
@@ -1397,6 +1401,7 @@ dependencies = [
  "subtle",
  "tar",
  "tempfile",
+ "url",
  "uuid",
  "windows 0.61.3",
  "zeroize",
@@ -1406,8 +1411,9 @@ dependencies = [
 
 [[package]]
 name = "captare-upload"
-version = "0.1.33"
+version = "0.1.47"
 dependencies = [
+ "aes 0.8.4",
  "aes-gcm 0.10.3",
  "anyhow",
  "base64 0.22.1",
@@ -1422,6 +1428,7 @@ dependencies = [
  "lettre",
  "log",
  "md-5 0.10.6",
+ "num-bigint 0.4.8",
  "pbkdf2 0.12.2",
  "quick-xml 0.42.0",
  "rand 0.9.5",

@@ -30,12 +30,15 @@ pub(crate) struct X11Hotkeys {
     tx: mpsc::Sender<Cmd>,
     /// Wakes the hotkey thread for a command (it sleeps until a key or a command).
     wake: Arc<crate::util::WakePipe>,
+    ended: super::Ended,
 }
 
 impl Drop for X11Hotkeys {
     fn drop(&mut self) {
         let _ = self.tx.send(Cmd::Stop);
         self.wake.wake();
+        // The next registration may want the same keys.
+        self.ended.wait();
     }
 }
 
@@ -47,14 +50,16 @@ impl X11Hotkeys {
         let (ready_tx, ready_rx) = mpsc::channel();
         let wake = Arc::new(crate::util::WakePipe::new().context("creating the hotkey thread's wake-up pipe")?);
         let woken = wake.clone();
+        let (running, ended) = super::Ended::new();
         std::thread::Builder::new().name("captare-x11-hotkeys".into()).spawn(move || {
+            let _running = running;
             let mut grabs = HashMap::new();
             let r = grab_all(&conn, root, &bindings, &mut grabs);
             let _ = ready_tx.send(r);
             event_loop(conn, root, grabs, cb, rx, &woken);
         })?;
         ready_rx.recv().map_err(|_| anyhow!("hotkey thread died"))??;
-        Ok(X11Hotkeys { tx, wake })
+        Ok(X11Hotkeys { tx, wake, ended })
     }
 
     pub fn rebind(&self, bindings: Vec<Binding>) -> Result<()> {
@@ -146,7 +151,8 @@ fn ungrab_all(conn: &RustConnection, root: Window, grabs: &mut Grabs) {
             let _ = conn.ungrab_key(code, root, ModMask::from(mods | ign));
         }
     }
-    let _ = conn.flush();
+    // Answered once the server has let go of the keys.
+    let _ = conn.get_input_focus().map(|c| c.reply());
 }
 
 fn event_loop(conn: RustConnection, root: Window, mut grabs: Grabs, cb: Callback, rx: mpsc::Receiver<Cmd>, wake: &crate::util::WakePipe) {

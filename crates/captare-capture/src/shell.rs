@@ -109,6 +109,18 @@ pub fn supported() -> bool {
     cfg!(windows)
 }
 
+/// Make the key `path` under HKCU, with `value` as its default value.
+#[cfg(windows)]
+pub fn write_key(path: &str, value: &str) -> Result<()> {
+    imp::write_at(path, &[("", value)])
+}
+
+/// Take the key `path` under HKCU away; one that is not there is fine.
+#[cfg(windows)]
+pub fn delete_key(path: &str) -> Result<()> {
+    imp::delete_at(path)
+}
+
 // Only the Windows code writes these.
 #[cfg(windows)]
 const UPLOAD_KEY: &str = "*\\shell\\Captare.Upload";
@@ -194,13 +206,14 @@ mod imp {
     }
 
     pub fn delete(places: &Places, sub: &str) -> Result<()> {
+        delete_at(&full(places, sub).to_string())
+    }
+
+    /// [`delete`] for a whole path under HKCU.
+    pub fn delete_at(path: &str) -> Result<()> {
         // SAFETY: deletes a key tree under HKCU; a missing key is fine.
-        let r = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &full(places, sub)) };
-        if r.is_ok() || r.0 == 2 {
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!("deleting {sub}: error {}", r.0))
-        }
+        let r = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(path)) };
+        if r.is_ok() || r.0 == 2 { Ok(()) } else { Err(anyhow::anyhow!("deleting {path}: error {}", r.0)) }
     }
 
     /// Whether the key at `path` under HKCU has the value `name`; `None` when it can't be read.

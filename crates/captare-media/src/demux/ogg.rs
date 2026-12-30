@@ -300,7 +300,7 @@ impl Ogg {
             back *= 4;
         };
         let l = &mut self.links[i];
-        l.samples = end.map_or(0, |e| (e as i64 - l.lead as i64 - l.begin).max(0) as u64);
+        l.samples = end.map_or(0, |e| (e as i64).saturating_sub(l.lead as i64).saturating_sub(l.begin).max(0) as u64);
         self.reset();
         self.whole = true;
         Ok(())
@@ -390,7 +390,7 @@ impl Ogg {
             }
         }
         // The last page may end before its packets do; any other says where they do.
-        let by_page = p.granule.map(|g| g as i64 - l.lead as i64 - sum);
+        let by_page = p.granule.map(|g| (g as i64).saturating_sub(l.lead as i64).saturating_sub(sum));
         let from = match self.next {
             Some(n) if p.last => n,
             None if p.last && begins => -(if l.sizes.is_some() { out.get(1).map_or(sum, |o| o.1) } else { l.lead as i64 }),
@@ -408,7 +408,7 @@ impl Ogg {
         self.reset();
         self.now = self.links.iter().rposition(|l| l.from <= secs).unwrap_or(0);
         let l = &self.links[self.now];
-        let sample = ((secs - l.from).max(0.0) * l.rate as f64) as u64 + l.lead as u64 + l.begin as u64;
+        let sample = (((secs - l.from).max(0.0) * l.rate as f64) as u64).saturating_add(l.lead as u64).saturating_add(l.begin as u64);
         let (mut lo, mut hi) = (l.start, l.stop);
         while hi - lo > PAGE as u64 {
             let mid = lo + (hi - lo) / 2;
