@@ -7870,6 +7870,9 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "未配置 AI 图像分析：请在“工具 → 分析图像…”中设置 API 密钥"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "Amazon Bedrock 已移除。请在“工具 → 分析图像”的“提供商”中选择其他提供商。"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "正在加载图像…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10905,11 +10908,6 @@
 # Analyze Image: AI providers
 "API key (only if your server asks for one)" = "API 密钥（仅在服务器要求时填写）"
 
-"AWS Region" = "AWS 区域"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Access Key" = "访问密钥"
-
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Add Custom Provider" = "添加自定义提供商"
 
@@ -10956,9 +10954,6 @@
 "Other Providers" = "其他提供商"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Paste your secret access key" = "粘贴您的私有访问密钥"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "隐私：仅当您点击“分析”时，图片和提示词才会发送给已配置的提供商，此前绝不发送。"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10974,16 +10969,10 @@
 "Remove Provider" = "移除提供商"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Session Token (only for temporary keys)" = "会话令牌（仅用于临时密钥）"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Set the address in the settings below first (nothing has been sent)" = "请先在下方设置中填写地址（尚未发送任何内容）"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Show Models" = "显示模型"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Sign In With" = "登录方式"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "请使用您为部署指定的名称。以下是能读取图片的模型的常用名称。"

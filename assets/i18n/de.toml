@@ -7869,6 +7869,9 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "KI-Bildanalyse ist nicht eingerichtet: Legen Sie einen API-Schlüssel unter Werkzeuge → Bild analysieren… fest"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "Amazon Bedrock wurde entfernt. Wählen Sie unter Werkzeuge → Bild analysieren bei „Anbieter“ einen anderen aus."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "Bild wird geladen…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10904,11 +10907,6 @@
 # Analyze Image: AI providers
 "API key (only if your server asks for one)" = "API-Schlüssel (nur wenn Ihr Server einen verlangt)"
 
-"AWS Region" = "AWS-Region"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Access Key" = "Zugriffsschlüssel"
-
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Add Custom Provider" = "Eigenen Anbieter hinzufügen"
 
@@ -10955,9 +10953,6 @@
 "Other Providers" = "Andere Anbieter"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Paste your secret access key" = "Geheimen Zugriffsschlüssel einfügen"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "Datenschutz: Bild und Prompt werden an den eingerichteten Anbieter gesendet, wenn Sie auf „Analysieren“ klicken, nie vorher."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10973,16 +10968,10 @@
 "Remove Provider" = "Anbieter entfernen"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Session Token (only for temporary keys)" = "Sitzungstoken (nur für temporäre Schlüssel)"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Set the address in the settings below first (nothing has been sent)" = "Legen Sie zuerst unten in den Einstellungen die Adresse fest (es wurde nichts gesendet)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Show Models" = "Modelle anzeigen"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Sign In With" = "Anmelden mit"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "Verwenden Sie den Namen, den Sie Ihrer Bereitstellung gegeben haben. Dies sind die üblichen Namen der Modelle, die Bilder lesen können."

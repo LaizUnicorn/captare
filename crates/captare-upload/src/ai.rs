@@ -81,33 +81,18 @@ pub fn prepare_image(png: &[u8]) -> Result<Prepared> {
 #[derive(Clone, Default)]
 pub struct Credentials {
     pub api_key: String,
-    /// Amazon Web Services, when it isn't used with an API key.
-    pub access_key: String,
-    pub secret_key: String,
-    /// Only with temporary access keys.
-    pub session_token: String,
 }
 
 impl Credentials {
     /// The saved ones of the provider in use.
     pub fn saved(settings: &AiSettings, secrets: &Secrets) -> Credentials {
-        let id = settings.provider.as_str();
-        let get = |field: &str| secrets.get(&providers::secret(id, field)).unwrap_or_default().to_string();
-        if uses_access_key(settings) {
-            Credentials { access_key: get("access_key"), secret_key: get("secret_key"), session_token: get("session_token"), ..Default::default() }
-        } else {
-            Credentials { api_key: settings.api_key(secrets, id).unwrap_or_default().to_string(), ..Default::default() }
-        }
+        Credentials { api_key: settings.api_key(secrets, &settings.provider).unwrap_or_default().to_string() }
     }
 
     /// Whether they are all there is to sign in to the provider.
-    pub fn complete(&self, settings: &AiSettings) -> bool {
-        if uses_access_key(settings) { !self.access_key.trim().is_empty() && !self.secret_key.trim().is_empty() } else { !self.api_key.trim().is_empty() }
+    pub fn complete(&self) -> bool {
+        !self.api_key.trim().is_empty()
     }
-}
-
-fn uses_access_key(settings: &AiSettings) -> bool {
-    settings.provider == providers::AWS && settings.aws_access_key
 }
 
 /// Whether the provider can be asked without an API key: a server on this computer or in
@@ -171,7 +156,7 @@ struct Client<'a> {
     settings: &'a AiSettings,
     keys: &'a Credentials,
     name: String,
-    /// Without a slash at the end. Empty for Amazon Bedrock unless one was set.
+    /// Without a slash at the end.
     base: String,
     host: Option<String>,
     http: Http,
@@ -180,15 +165,16 @@ struct Client<'a> {
 impl<'a> Client<'a> {
     fn new(settings: &'a AiSettings, keys: &'a Credentials, http: &UploadSettings) -> Result<Client<'a>> {
         let name = settings.provider_name(&settings.provider);
-        if !keys.complete(settings) && !key_is_optional(settings) {
-            if uses_access_key(settings) {
-                bail!("no access key configured for {name}");
-            }
+        // Before anything else: an address saved for it must get no request.
+        if settings.provider_removed() {
+            bail!("{name} is no longer supported, choose another provider");
+        }
+        if !keys.complete() && !key_is_optional(settings) {
             bail!("no API key configured for image analysis");
         }
-        captare_core::logs::hide_values([keys.api_key.trim(), keys.access_key.trim(), keys.secret_key.trim(), keys.session_token.trim()].into_iter().filter(|k| !k.is_empty()));
+        captare_core::logs::hide_values([keys.api_key.trim()].into_iter().filter(|k| !k.is_empty()));
         let base = if settings.base_url.trim().is_empty() { AiSettings::default_base_url(&settings.provider) } else { settings.base_url.trim() };
-        if base.is_empty() && settings.format() != Format::Converse {
+        if base.is_empty() {
             bail!("no address configured for {name}");
         }
         let (base, host) = local_address(base.trim_end_matches('/'), look_up);
@@ -255,39 +241,6 @@ impl<'a> Client<'a> {
         self.base.strip_suffix("/v1").unwrap_or(&self.base).to_string()
     }
 
-    /// A request to Amazon Bedrock, signed or with the API key. `service` is the first part
-    /// of its host name, `path` starts with a slash and has no encoded characters.
-    fn bedrock(&self, service: &str, path: &[&str], query: &[(&str, &str)], body: Option<&Value>) -> Result<Request> {
-        let region = self.settings.aws_region.trim();
-        if region.is_empty() || !region.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
-            bail!("{region:?} is not an AWS region (they look like us-east-1)");
-        }
-        let origin = if self.base.is_empty() { format!("https://{service}.{region}.amazonaws.com") } else { self.base.clone() };
-        let path: String = path.iter().map(|p| format!("/{}", sigv4::uri_encode(p, false))).collect();
-        let q: Vec<String> = query.iter().map(|(k, v)| format!("{}={}", sigv4::uri_encode(k, false), sigv4::uri_encode(v, false))).collect();
-        let url = format!("{origin}{path}{}{}", if q.is_empty() { "" } else { "?" }, q.join("&"));
-        let bytes = body.map(|b| b.to_string().into_bytes()).unwrap_or_default();
-        let req = if body.is_some() { Request::post(&url).header("Content-Type", "application/json").body(crate::http::Body::Bytes(bytes.clone())) } else { Request::get(&url) };
-        if !uses_access_key(self.settings) {
-            return Ok(self.bearer(req));
-        }
-        let parsed = Url::parse(&url)?;
-        let host = parsed.host_str().unwrap_or_default().to_string() + &parsed.port().map(|p| format!(":{p}")).unwrap_or_default();
-        let now = chrono::Utc::now();
-        let date = now.format("%Y%m%dT%H%M%SZ").to_string();
-        let token = self.keys.session_token.trim();
-        let mut signed = vec![("host", host.as_str()), ("x-amz-date", date.as_str())];
-        if !token.is_empty() {
-            signed.push(("x-amz-security-token", token));
-        }
-        let creds = sigv4::Credentials { access_key: self.keys.access_key.trim(), secret_key: self.keys.secret_key.trim(), region, service: "bedrock" };
-        let method = if body.is_some() { "POST" } else { "GET" };
-        // Every service but S3 signs the path encoded once more than it is sent.
-        let auth = sigv4::authorization(&creds, method, &sigv4::uri_encode(&path, true), query, &signed, &sigv4::sha256_hex(&bytes), now);
-        let req = req.header("x-amz-date", date.clone()).header("Authorization", auth);
-        Ok(if token.is_empty() { req } else { req.header("x-amz-security-token", token) })
-    }
-
     fn question(&self, format: Format, model: &str, prompt: &str, img: &Image, limit: Limit) -> Result<Request> {
         let data_url = || format!("data:{};base64,{}", img.mime, img.base64);
         let max = limit.tokens;
@@ -350,19 +303,6 @@ impl<'a> Client<'a> {
                 let model = sigv4::uri_encode(model.strip_prefix("models/").unwrap_or(model), false);
                 self.google(Request::post(format!("{}/v1beta/models/{model}:generateContent", self.base))).json(&body)
             }
-            Format::Converse => {
-                let body = json!({
-                    "messages": [{
-                        "role": "user",
-                        "content": [
-                            {"image": {"format": img.mime.trim_start_matches("image/"), "source": {"bytes": img.base64}}},
-                            {"text": prompt},
-                        ],
-                    }],
-                    "inferenceConfig": {"maxTokens": max},
-                });
-                self.bedrock("bedrock-runtime", &["model", model, "converse"], &[], Some(&body))?
-            }
         })
     }
 
@@ -377,7 +317,7 @@ impl<'a> Client<'a> {
         let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
         let (name, status) = (&self.name, resp.status);
         let what = match status {
-            _ if has(&["api key not valid", "api_key_invalid", "invalid api key", "incorrect api key", "security token included in the request is invalid"]) => format!("{name} does not accept the API key"),
+            _ if has(&["api key not valid", "api_key_invalid", "invalid api key", "incorrect api key"]) => format!("{name} does not accept the API key"),
             401 => format!("{name} does not accept the API key"),
             402 => format!("the {name} account has no credit left"),
             403 => format!("{name} does not allow this key to use the model {model:?}"),
@@ -436,7 +376,7 @@ fn thinks(settings: &AiSettings, model: &str) -> bool {
     match settings.provider.as_str() {
         providers::OPENAI | AiSettings::ANTHROPIC | providers::GOOGLE | providers::META | providers::XAI | providers::DEEPSEEK => true,
         // Some of their models refuse a limit that is higher than their own.
-        providers::AWS | providers::MICROSOFT => ["claude-", "gpt-5", "gpt-6", "grok", "kimi", "muse", "nova-2"].iter().any(|t| m.contains(t)),
+        providers::MICROSOFT => ["claude-", "gpt-5", "gpt-6", "grok", "kimi", "muse", "nova-2"].iter().any(|t| m.contains(t)),
         _ => false,
     }
 }
@@ -458,7 +398,7 @@ pub fn describe_image(settings: &AiSettings, keys: &Credentials, http_settings: 
     log::info!(
         "asking {} ({}) with model {model}: {}x{} {} of {} bytes, prompt of {} characters, at most {} tokens",
         settings.provider,
-        if client.base.is_empty() { settings.aws_region.clone() } else { crate::http::redact_url(&client.base) },
+        crate::http::redact_url(&client.base),
         img.width,
         img.height,
         img.mime,
@@ -583,12 +523,6 @@ impl Answer {
                 why: str("/candidates/0/finishMessage"),
                 tokens: (num("/usageMetadata/promptTokenCount"), num("/usageMetadata/candidatesTokenCount")),
             },
-            Format::Converse => Answer {
-                text: parts(&v["output"]["message"]["content"], "").join("\n"),
-                end: str("/stopReason"),
-                why: String::new(),
-                tokens: (num("/usage/inputTokens"), num("/usage/outputTokens")),
-            },
         };
         a.text = a.text.trim().to_string();
         a
@@ -599,7 +533,7 @@ impl Answer {
     }
 
     fn refused(&self) -> bool {
-        let known = ["refusal", "content_filter", "content_filtered", "guardrail_intervened", "SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "RECITATION", "SPII"];
+        let known = ["refusal", "content_filter", "SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "RECITATION", "SPII"];
         known.contains(&self.end.as_str()) || self.end.starts_with("blocked") || !self.why.is_empty()
     }
 }
@@ -613,7 +547,7 @@ mod tests {
     use crate::mock::{insecure_settings, serve, Reply};
 
     fn key(k: &str) -> Credentials {
-        Credentials { api_key: k.into(), ..Default::default() }
+        Credentials { api_key: k.into() }
     }
 
     fn png(w: u32, h: u32) -> Vec<u8> {

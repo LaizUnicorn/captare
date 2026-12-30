@@ -8258,6 +8258,9 @@
 "Open in Default Player" = "Open in Default Player"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "AI image analysis is not configured: set an API key in Tools → Analyze Image…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -8377,35 +8380,11 @@
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Provider" = "Provider"
 
-# crates/captare/src/ui/tools_remote/analyze.rs, captare-upload: uploader setting (Destination Settings)
-"API Key" = "API Key"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Access Key" = "Access Key"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"AWS Region" = "AWS Region"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Sign In With" = "Sign In With"
-
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Base URL" = "Base URL"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "•••••••• (stored - type to replace)" = "•••••••• (stored - type to replace)"
-
-# crates/captare/src/ui/tools_remote/analyze.rs, captare-upload: uploader setting (Destination Settings)
-"Access Key ID" = "Access Key ID"
-
-# crates/captare/src/ui/tools_remote/analyze.rs, captare-upload: uploader setting (Destination Settings)
-"Secret Access Key" = "Secret Access Key"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Paste your secret access key" = "Paste your secret access key"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Session Token (only for temporary keys)" = "Session Token (only for temporary keys)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "API key (only if your server asks for one)" = "API key (only if your server asks for one)"
@@ -10796,6 +10775,9 @@
 "URL Prefix for Relative Results" = "URL Prefix for Relative Results"
 
 # captare-upload: uploader setting (Destination Settings)
+"API Key" = "API Key"
+
+# captare-upload: uploader setting (Destination Settings)
 "Expiration (seconds, 60-15552000, optional)" = "Expiration (seconds, 60-15552000, optional)"
 
 # captare-upload: uploader setting (Destination Settings)
@@ -10902,6 +10884,12 @@
 
 # captare-upload: uploader setting (Destination Settings)
 "Bucket" = "Bucket"
+
+# captare-upload: uploader setting (Destination Settings)
+"Access Key ID" = "Access Key ID"
+
+# captare-upload: uploader setting (Destination Settings)
+"Secret Access Key" = "Secret Access Key"
 
 # captare-upload: uploader setting (Destination Settings)
 "Object Path" = "Object Path"

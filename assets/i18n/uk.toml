@@ -7870,6 +7870,9 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "ШІ-аналіз зображень не налаштовано: задайте ключ API в Інструменти → Аналіз зображення…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "Amazon Bedrock вилучено. Виберіть іншого в полі «Провайдер» в Інструменти → Аналіз зображення."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "Завантаження зображення…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10905,11 +10908,6 @@
 # Analyze Image: AI providers
 "API key (only if your server asks for one)" = "Ключ API (лише якщо сервер його вимагає)"
 
-"AWS Region" = "Регіон AWS"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Access Key" = "Ключ доступу"
-
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Add Custom Provider" = "Додати власного провайдера"
 
@@ -10956,9 +10954,6 @@
 "Other Providers" = "Інші провайдери"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Paste your secret access key" = "Вставте секретний ключ доступу"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "Конфіденційність: зображення та промпт надсилаються налаштованому провайдеру, коли ви натискаєте «Аналізувати», і ніколи раніше."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10974,16 +10969,10 @@
 "Remove Provider" = "Вилучити провайдера"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Session Token (only for temporary keys)" = "Токен сеансу (лише для тимчасових ключів)"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Set the address in the settings below first (nothing has been sent)" = "Спершу вкажіть адресу в налаштуваннях нижче (нічого не надіслано)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Show Models" = "Показати моделі"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Sign In With" = "Спосіб входу"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "Використовуйте назву, яку ви дали своєму розгортанню. Це звичайні назви моделей, які вміють читати зображення."

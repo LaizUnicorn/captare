@@ -12,7 +12,7 @@ fn png() -> Vec<u8> {
 }
 
 fn key(k: &str) -> Credentials {
-    Credentials { api_key: k.into(), ..Default::default() }
+    Credentials { api_key: k.into() }
 }
 
 fn settings(provider: &str, base: &str, model: &str) -> AiSettings {
@@ -104,42 +104,6 @@ fn microsoft_finds_the_right_interface() {
     assert!(describe_image(&settings(MICROSOFT, "", "m"), &k, &insecure_settings(), &png(), "").unwrap_err().to_string().contains("no address"));
 }
 
-const CONVERSE: &str = r#"{"output":{"message":{"content":[{"reasoningContent":{"reasoningText":{"text":"hm"}}},{"text":"Hi"}]}},"stopReason":"end_turn","usage":{"inputTokens":3,"outputTokens":1}}"#;
-
-#[test]
-fn amazon_with_an_api_key() {
-    let (out, r) = ask(AWS, "", "global.amazon.nova-2-lite-v1:0", CONVERSE);
-    assert_eq!(out.unwrap(), "Hi");
-    assert_eq!((r.path.as_str(), r.header("authorization")), ("/model/global.amazon.nova-2-lite-v1%3A0/converse", Some("Bearer k-1")));
-    let v = body(&r);
-    assert_eq!(v["inferenceConfig"]["maxTokens"], 8800);
-    let c = &v["messages"][0]["content"];
-    assert_eq!((&c[0]["image"]["format"], &c[1]["text"]), (&json!("png"), &json!("What?")));
-    assert!(c[0]["image"]["source"]["bytes"].as_str().unwrap().starts_with("iVBOR"));
-}
-
-#[test]
-fn amazon_with_an_access_key() {
-    let (base, rx) = serve(1, |_| Reply::ok(CONVERSE));
-    let s = AiSettings { aws_access_key: true, aws_region: "eu-west-1".into(), ..settings(AWS, &base, "amazon.nova-lite-v1:0") };
-    let keys = Credentials { access_key: "AK".into(), secret_key: "SK".into(), session_token: "ST".into(), ..Default::default() };
-    assert_eq!(describe_image(&s, &keys, &insecure_settings(), &png(), "").unwrap(), "Hi");
-    let r = rx.recv().unwrap();
-    // The server's side of the signature, from what arrived.
-    let date = r.header("x-amz-date").unwrap();
-    let now = chrono::NaiveDateTime::parse_from_str(date, "%Y%m%dT%H%M%SZ").unwrap().and_utc();
-    let creds = sigv4::Credentials { access_key: "AK", secret_key: "SK", region: "eu-west-1", service: "bedrock" };
-    let headers = [("host", r.header("host").unwrap()), ("x-amz-date", date), ("x-amz-security-token", "ST")];
-    let expected = sigv4::authorization(&creds, "POST", "/model/amazon.nova-lite-v1%253A0/converse", &[], &headers, &sigv4::sha256_hex(&r.body), now);
-    assert_eq!(r.header("authorization"), Some(expected.as_str()));
-    assert_eq!(r.header("x-amz-security-token"), Some("ST"));
-    assert_eq!(body(&r)["inferenceConfig"]["maxTokens"], 800);
-    // Half of the key, or an odd region: nothing is sent.
-    assert!(describe_image(&s, &key("unused"), &insecure_settings(), &png(), "").unwrap_err().to_string().contains("no access key"));
-    let s = AiSettings { aws_region: "x.evil.example/".into(), base_url: String::new(), ..s };
-    assert!(describe_image(&s, &keys, &insecure_settings(), &png(), "").unwrap_err().to_string().contains("not an AWS region"));
-}
-
 #[test]
 fn the_real_addresses_are_https_and_right() {
     let url = |p: &str| {
@@ -154,7 +118,6 @@ fn the_real_addresses_are_https_and_right() {
     assert_eq!(url(GOOGLE), "https://generativelanguage.googleapis.com/v1beta/models/m:generateContent");
     assert_eq!(url(NVIDIA), "https://integrate.api.nvidia.com/v1/chat/completions");
     assert_eq!(url(META), "https://api.meta.ai/v1/chat/completions");
-    assert_eq!(url(AWS), "https://bedrock-runtime.us-east-1.amazonaws.com/model/m/converse");
     assert_eq!(url(XAI), "https://api.grok.com/v1/responses");
     assert_eq!(url(MISTRAL), "https://api.mistral.ai/v1/chat/completions");
     assert_eq!(url(DEEPSEEK), "https://api.deepseek.com/chat/completions");
@@ -183,7 +146,7 @@ fn errors_say_what_to_do() {
     }
     // The ones that say it in their own way.
     assert!(fail(GOOGLE, 400, r#"{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}"#).contains("does not accept the API key"));
-    assert!(fail(AWS, 400, r#"{"message":"The provided model identifier is invalid."}"#).contains("does not have the model"));
+    assert!(fail(OPENROUTER, 400, r#"{"message":"The provided model identifier is invalid."}"#).contains("does not have the model"));
     assert!(fail(DEEPSEEK, 402, r#"{"error":{"message":"Insufficient Balance"}}"#).contains("no credit"));
     assert!(fail(OPENAI, 429, r#"{"error":{"message":"You exceeded your current quota, please check your plan"}}"#).contains("quota"));
     assert!(fail(XAI, 400, r#"{"code":"x","error":"Image input is not supported by this model"}"#).contains("can't read pictures"));
@@ -276,16 +239,19 @@ fn names_in_the_local_network() {
 fn saved_credentials() {
     let mut secrets = Secrets::default();
     secrets.set("ai.api_key", "old");
-    secrets.set("ai.aws.api_key", "bedrock");
-    secrets.set("ai.aws.access_key", "AK");
     let s = AiSettings::default();
     assert_eq!(Credentials::saved(&s, &secrets).api_key, "old");
-    let mut s = settings(AWS, "", "m");
-    let k = Credentials::saved(&s, &secrets);
-    assert!(k.complete(&s) && k.api_key == "bedrock" && k.access_key.is_empty());
-    s.aws_access_key = true;
-    let k = Credentials::saved(&s, &secrets);
-    assert!(!k.complete(&s) && k.api_key.is_empty());
-    secrets.set("ai.aws.secret_key", "SK");
-    assert!(Credentials::saved(&s, &secrets).complete(&s));
+    secrets.set("ai.google.api_key", "g");
+    assert_eq!(Credentials::saved(&settings(GOOGLE, "", "m"), &secrets).api_key, "g");
+}
+
+#[test]
+fn settings_that_name_bedrock_send_nothing() {
+    let (base, rx) = serve(1, |_| Reply::ok(CHAT));
+    // Also not to an address that was set for it, with the key saved for it.
+    let s = settings(REMOVED_AWS, &base, "amazon.nova-lite-v1:0");
+    let gone = "Amazon Bedrock is no longer supported, choose another provider";
+    assert_eq!(describe_image(&s, &key("k"), &insecure_settings(), &png(), "").unwrap_err().to_string(), gone);
+    assert_eq!(models::list(&s, &key("k"), &insecure_settings()).unwrap_err().to_string(), gone);
+    assert!(rx.recv_timeout(std::time::Duration::from_millis(100)).is_err(), "a request went out");
 }

@@ -200,69 +200,6 @@ pub fn built_in(provider: &str) -> &'static [&'static str] {
         ],
         // https://dev.meta.ai
         providers::META => &["muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0"],
-        // https://docs.aws.amazon.com/bedrock/latest/userguide (the model cards)
-        providers::AWS => &[
-            "global.anthropic.claude-fable-5-2",
-            "global.anthropic.claude-opus-5-6",
-            "global.anthropic.claude-sonnet-5-6",
-            "global.anthropic.claude-haiku-5-5",
-            "global.anthropic.claude-fable-5-1",
-            "global.anthropic.claude-fable-5",
-            "global.anthropic.claude-opus-5-5",
-            "global.anthropic.claude-opus-5",
-            "global.anthropic.claude-opus-4-8",
-            "global.anthropic.claude-opus-4-7",
-            "global.anthropic.claude-opus-4-6-v1",
-            "global.anthropic.claude-opus-4-5-20251101-v1:0",
-            "us.anthropic.claude-opus-4-1-20250805-v1:0",
-            "global.anthropic.claude-sonnet-5-5",
-            "global.anthropic.claude-sonnet-5",
-            "global.anthropic.claude-sonnet-4-6",
-            "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
-            "global.anthropic.claude-haiku-4-5-20251001-v1:0",
-            "global.anthropic.claude-mythos-5-2",
-            "global.anthropic.claude-mythos-5-1",
-            "global.openai.gpt-6.3-astra",
-            "global.openai.gpt-6.2-astra",
-            "global.openai.gpt-6.2-sol",
-            "global.openai.gpt-6.1-sol",
-            "global.openai.gpt-6.1-terra",
-            "global.openai.gpt-6-astra",
-            "global.openai.gpt-6-sol",
-            "global.openai.gpt-6-luna",
-            "global.openai.gpt-5.6-sol",
-            "global.openai.gpt-5.6-terra",
-            "global.openai.gpt-5.6-luna",
-            "global.openai.gpt-5.6-cyber",
-            "global.openai.gpt-5.5",
-            "global.openai.gpt-5.4",
-            "global.openai.gpt-daybreak-blue-6-sol",
-            "global.openai.gpt-daybreak-blue-6-luna",
-            "global.openai.gpt-daybreak-blue-5.6-sol",
-            "global.amazon.nova-2-lite-v1:0",
-            "amazon.nova-pro-v1:0",
-            "amazon.nova-lite-v1:0",
-            "global.xai.grok-4.7",
-            "global.xai.grok-4.6",
-            "global.zai.glm-5.4",
-            "global.moonshotai.kimi-k3.1",
-            "global.moonshotai.kimi-k3",
-            "moonshotai.kimi-k2.5",
-            "mistral.mistral-large-3-675b-instruct",
-            "mistral.magistral-small-2509",
-            "us.mistral.pixtral-large-2502-v1:0",
-            "mistral.ministral-3-14b-instruct",
-            "mistral.ministral-3-8b-instruct",
-            "mistral.ministral-3-3b-instruct",
-            "qwen.qwen3-vl-235b-a22b",
-            "writer.palmyra-vision-7b",
-            "nvidia.nemotron-nano-12b-v2",
-            "google.gemma-3-27b-it",
-            "google.gemma-3-12b-it",
-            "google.gemma-3-4b-it",
-            "us.meta.llama4-maverick-17b-instruct-v1:0",
-            "us.meta.llama4-scout-17b-instruct-v1:0",
-        ],
         // https://docs.x.ai
         providers::XAI => &["grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20-multi-agent-0309", "grok-4.20-0309-reasoning", "grok-4.20-0309-non-reasoning"],
         // https://docs.mistral.ai
@@ -337,7 +274,6 @@ pub fn list(settings: &AiSettings, keys: &Credentials, http: &UploadSettings) ->
     let mut client = Client::new(settings, keys, &http)?;
     client.http = Http::new(&UploadSettings { allow_insecure_http: false, ..http })?;
     let mut found = match settings.format() {
-        Format::Converse => client.bedrock_models()?,
         Format::Gemini => client.google_models()?,
         Format::Messages => client.anthropic_models()?,
         _ if settings.provider == providers::XAI => client.xai_models()?,
@@ -435,40 +371,6 @@ impl Client<'_> {
         let list = v["models"].as_array().ok_or_else(|| anyhow!("{} has no list of its models at this address", self.name))?;
         Ok(list.iter().filter(|m| has(&m["input_modalities"], "image") && has(&m["output_modalities"], "text")).filter_map(|m| Some(Model::new(m["id"].as_str()?, ""))).collect())
     }
-
-    /// Many of Amazon's models are only reached through an "inference profile", whose id
-    /// is the model's with the area in front (`global.`, `us.`, …).
-    fn bedrock_models(&self) -> Result<Vec<Model>> {
-        let v = self.ask(self.bedrock("bedrock", &["foundation-models"], &[("byOutputModality", "TEXT")], None)?)?;
-        let summaries = v["modelSummaries"].as_array().ok_or_else(|| anyhow!("{} has no list of its models at this address", self.name))?;
-        let profiles = self.bedrock("bedrock", &["inference-profiles"], &[("maxResults", "1000")], None).and_then(|r| self.ask(r)).unwrap_or_else(|e| {
-            log::warn!("no list of inference profiles: {e:#}");
-            Value::Null
-        });
-        let mut through: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for p in profiles["inferenceProfileSummaries"].as_array().into_iter().flatten() {
-            let Some(id) = p["inferenceProfileId"].as_str() else { continue };
-            for model in p["models"].as_array().into_iter().flatten().filter_map(|m| m["modelArn"].as_str()?.rsplit('/').next()) {
-                let ids = through.entry(model).or_default();
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-        }
-        let has = |list: &Value, what: &str| list.as_array().is_some_and(|a| a.iter().any(|x| x == what));
-        let mut out = Vec::new();
-        for m in summaries.iter().filter(|m| has(&m["inputModalities"], "IMAGE") && has(&m["outputModalities"], "TEXT")) {
-            let Some(id) = m["modelId"].as_str() else { continue };
-            let name = format!("{} {}", m["providerName"].as_str().unwrap_or_default(), m["modelName"].as_str().unwrap_or_default());
-            let ids = through.get(id).map(Vec::as_slice).unwrap_or_default();
-            if let Some(best) = ids.iter().find(|p| p.starts_with("global.")).or(ids.first()) {
-                out.push(Model::new(best, &name));
-            } else if has(&m["inferenceTypesSupported"], "ON_DEMAND") {
-                out.push(Model::new(id, &name));
-            }
-        }
-        Ok(out)
-    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -488,7 +390,7 @@ fn read_cache(file: &Path) -> BTreeMap<String, Kept> {
 
 /// The list belongs to the provider at that address and API format, not to what it was asked with.
 fn cache_key(settings: &AiSettings) -> String {
-    let place = if settings.format() == Format::Converse { settings.aws_region.trim() } else { settings.base_url.trim().trim_end_matches('/') };
+    let place = settings.base_url.trim().trim_end_matches('/');
     format!("{} {:?} {place}", settings.provider, settings.format())
 }
 

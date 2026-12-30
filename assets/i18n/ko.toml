@@ -7855,6 +7855,9 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "AI 이미지 분석이 구성되지 않았습니다: 도구 → 이미지 분석…에서 API 키를 설정하세요"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "Amazon Bedrock은 제거되었습니다. 도구 → 이미지 분석의 '공급자'에서 다른 공급자를 선택하세요."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "이미지 불러오는 중…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10890,11 +10893,6 @@
 # Analyze Image: AI providers
 "API key (only if your server asks for one)" = "API 키(서버에서 요구하는 경우에만)"
 
-"AWS Region" = "AWS 리전"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Access Key" = "액세스 키"
-
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Add Custom Provider" = "사용자 지정 공급자 추가"
 
@@ -10941,9 +10939,6 @@
 "Other Providers" = "기타 공급자"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Paste your secret access key" = "비밀 액세스 키를 붙여넣으세요"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "개인정보: 이미지와 프롬프트는 분석을 클릭할 때만 설정된 공급자에게 전송되며 그 전에는 전송되지 않습니다."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10959,16 +10954,10 @@
 "Remove Provider" = "공급자 제거"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Session Token (only for temporary keys)" = "세션 토큰(임시 키에만 필요)"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Set the address in the settings below first (nothing has been sent)" = "먼저 아래 설정에서 주소를 지정하세요(아무것도 전송되지 않았습니다)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Show Models" = "모델 표시"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Sign In With" = "로그인 방법"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "배포에 지정한 이름을 사용하세요. 다음은 이미지를 읽을 수 있는 모델의 일반적인 이름입니다."

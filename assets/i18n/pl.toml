@@ -7855,6 +7855,9 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "Analiza obrazu przez AI nie jest skonfigurowana: ustaw klucz API w Narzędzia → Analizuj obraz…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "Usunięto Amazon Bedrock. Wybierz innego w polu „Dostawca” w Narzędzia → Analizuj obraz."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "Wczytywanie obrazu…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10890,11 +10893,6 @@
 # Analyze Image: AI providers
 "API key (only if your server asks for one)" = "Klucz API (tylko jeśli serwer go wymaga)"
 
-"AWS Region" = "Region AWS"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Access Key" = "Klucz dostępu"
-
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Add Custom Provider" = "Dodaj własnego dostawcę"
 
@@ -10941,9 +10939,6 @@
 "Other Providers" = "Inni dostawcy"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Paste your secret access key" = "Wklej swój tajny klucz dostępu"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "Prywatność: obraz i prompt są wysyłane do skonfigurowanego dostawcy po kliknięciu Analizuj, nigdy wcześniej."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10959,16 +10954,10 @@
 "Remove Provider" = "Usuń dostawcę"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Session Token (only for temporary keys)" = "Token sesji (tylko dla kluczy tymczasowych)"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Set the address in the settings below first (nothing has been sent)" = "Najpierw ustaw adres w ustawieniach poniżej (nic nie zostało wysłane)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Show Models" = "Pokaż modele"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Sign In With" = "Zaloguj za pomocą"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "Użyj nazwy nadanej swojemu wdrożeniu. To zwykłe nazwy modeli, które potrafią czytać obrazy."

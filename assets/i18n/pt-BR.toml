@@ -7870,6 +7870,9 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "A análise de imagens por IA não está configurada: defina uma chave de API em Ferramentas → Analisar imagem…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image." = "O Amazon Bedrock foi removido. Escolha outro em “Provedor”, em Ferramentas → Analisar imagem."
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "Carregando imagem…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10905,11 +10908,6 @@
 # Analyze Image: AI providers
 "API key (only if your server asks for one)" = "Chave de API (somente se o servidor pedir)"
 
-"AWS Region" = "Região da AWS"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Access Key" = "Chave de acesso"
-
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Add Custom Provider" = "Adicionar provedor personalizado"
 
@@ -10956,9 +10954,6 @@
 "Other Providers" = "Outros provedores"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Paste your secret access key" = "Cole sua chave de acesso secreta"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "Privacidade: a imagem e o prompt são enviados ao provedor configurado quando você clica em Analisar, nunca antes."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10974,16 +10969,10 @@
 "Remove Provider" = "Remover provedor"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Session Token (only for temporary keys)" = "Token de sessão (somente para chaves temporárias)"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Set the address in the settings below first (nothing has been sent)" = "Defina primeiro o endereço nas configurações abaixo (nada foi enviado)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Show Models" = "Mostrar modelos"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Sign In With" = "Entrar com"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "Use o nome que você deu à sua implantação. Estes são os nomes usuais dos modelos que conseguem ler imagens."
