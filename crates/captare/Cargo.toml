@@ -57,11 +57,9 @@ tempfile.workspace = true
 rusqlite.workspace = true
 captare-upload = { workspace = true, features = ["test-util"] }
 
-# The renderer choice (CPU Only) goes straight to the vendored backends (third_party/).
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-gpui_ce_wgpu = "0.3.0"
-
 [target.'cfg(target_os = "linux")'.dependencies]
+# The renderer choice (CPU Only) goes straight to the vendored backends (third_party/).
+gpui_ce_wgpu = "0.3.0"
 gpui_ce_linux = { version = "0.3.0", default-features = false }
 ksni = { workspace = true, features = ["blocking"] }
 # XEmbed tray icon for X11 panels without StatusNotifierItem (already used by captare-capture).

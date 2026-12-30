@@ -231,24 +231,6 @@ mod lock {
     }
 }
 
-#[cfg(not(any(unix, windows)))]
-mod lock {
-    use std::fs::File;
-    use std::path::Path;
-
-    pub fn acquire(_path: &Path) -> std::io::Result<Option<File>> {
-        Ok(None)
-    }
-
-    pub fn acquire_blocking(_path: &Path) -> std::io::Result<File> {
-        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "instance locking unsupported"))
-    }
-
-    pub fn holder(_path: &Path) -> Option<u32> {
-        None
-    }
-}
-
 /// Pid of the running instance, if one holds the instance lock. On Windows it can be the
 /// previous instance's for a moment after a new one took the lock.
 pub fn running_pid() -> Option<u32> {
