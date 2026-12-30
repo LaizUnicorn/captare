@@ -77,7 +77,7 @@ fn decode_rgba(ff: &Path, file: &Path) -> Vec<u8> {
 
 /// Prints the GIF's blocks (for a diff when the bytes differ).
 fn gif_blocks(d: &[u8]) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out = vec![format!("screen {:?}", &d[..13])];
     let mut p = 13;
     if d[10] & 0x80 != 0 {
         p += 3 * (1 << ((d[10] & 7) + 1));
@@ -87,11 +87,16 @@ fn gif_blocks(d: &[u8]) -> Vec<String> {
             0x21 => {
                 let lab = d[p + 1];
                 p += 2;
+                let start = p;
                 if lab == 0xf9 {
                     out.push(format!("gce flags {} delay {} trans {}", d[p + 1], u16::from_le_bytes([d[p + 2], d[p + 3]]), d[p + 4]));
                 }
                 while d[p] != 0 {
                     p += d[p] as usize + 1;
+                }
+                // the application extension holds the loop count
+                if lab == 0xff {
+                    out.push(format!("app {:?}", &d[start..p]));
                 }
                 p += 1;
             }
@@ -178,7 +183,7 @@ fn check_gif_within(ff: &Path, name: &str, clip: &Clip, colours: Option<(u8, usi
     let layout = |blocks: &[String]| {
         blocks.iter().map(|b| b.strip_suffix(" bytes").map_or(b.as_str(), |b| b.rsplit_once(' ').unwrap().0).to_string()).collect::<Vec<_>>()
     };
-    assert_eq!(layout(&bo), layout(&br), "gif {name}: frames, delays or rectangles");
+    assert_eq!(layout(&bo), layout(&br), "gif {name}: screen, loop, frames, delays or rectangles");
     assert_eq!(da.len(), db.len(), "gif {name}: decoded length");
     let (mut differing, mut largest) = (0, 0);
     for (a, b) in da.as_chunks::<4>().0.iter().zip(db.as_chunks::<4>().0) {

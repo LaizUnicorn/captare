@@ -272,3 +272,16 @@ fn sort_refs(r: &mut [ColorRef], axis: u8) {
     }
     r.sort_by_key(|c| key(c, axis));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_colours_keep_their_order() {
+        // `color` is the place each one came in at
+        let mut refs: Vec<ColorRef> = (0..64).map(|i| ColorRef { color: i, lab: Lab { l: (i % 3) as i32, a: 0, b: 0 }, count: 1 }).collect();
+        sort_refs(&mut refs, 0);
+        assert!(refs.windows(2).all(|w| (w[0].lab.l, w[0].color) < (w[1].lab.l, w[1].color)));
+    }
+}
