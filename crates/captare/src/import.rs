@@ -176,20 +176,13 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
                 all.other |= r.other;
                 all.unchecked |= r.unchecked;
             }
-            let (heading, message) = if flagged.len() == 1 {
-                let message = if all.only_unchecked() {
-                    tr("It could not be checked, so a location or other private data could be uploaded with it. Your original files are not changed.").to_string()
-                } else {
-                    trf!("It contains {metadata} that would be uploaded with it. Your original files are not changed.", metadata = summary(&all))
-                };
-                (tr("Remove metadata from this image?").to_string(), message)
-            } else {
-                let message = if all.only_unchecked() {
-                    tr("They could not be checked, so a location or other private data could be uploaded with them. Your original files are not changed.").to_string()
-                } else {
-                    trf!("They contain {metadata} that would be uploaded with them. Your original files are not changed.", metadata = summary(&all))
-                };
-                (trn!("Remove metadata from {n} image?", "Remove metadata from {n} images?", flagged.len()), message)
+            let one = flagged.len() == 1;
+            let heading = if one { tr("Remove metadata from this image?").to_string() } else { trn!("Remove metadata from {n} image?", "Remove metadata from {n} images?", flagged.len()) };
+            let message = match (one, all.only_unchecked()) {
+                (true, true) => tr("It could not be checked, so a location or other private data could be uploaded with it. Your original files are not changed.").to_string(),
+                (true, false) => trf!("It contains {metadata} that would be uploaded with it. Your original files are not changed.", metadata = summary(&all)),
+                (false, true) => tr("They could not be checked, so a location or other private data could be uploaded with them. Your original files are not changed.").to_string(),
+                (false, false) => trf!("They contain {metadata} that would be uploaded with them. Your original files are not changed.", metadata = summary(&all)),
             };
             let details = flagged.iter().map(|(p, r)| format!("{} - {}", p.file_name().unwrap_or_default().to_string_lossy(), summary(r))).collect();
             let answer = confirm::ask(

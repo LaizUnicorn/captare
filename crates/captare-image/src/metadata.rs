@@ -175,6 +175,15 @@ fn empty_exif(orientation: Option<u16>, len: usize) -> Vec<u8> {
     out
 }
 
+const DAMAGED: &str = "the file is damaged or laid out in a way that isn't understood";
+const JPEG_INSIDE: &str = "a JPEG inside it carries metadata of its own";
+
+/// Whether a JPEG held inside another file carries metadata. Nothing but a JPEG is looked
+/// into: a file can name itself as its own picture data.
+fn jpeg_has_metadata(data: &[u8]) -> bool {
+    format_of(data) == Some(Format::Jpeg) && !blocks(data).is_empty()
+}
+
 /// The TIFF block inside a HEIF EXIF item.
 fn item_tiff(data: &[u8]) -> Option<&[u8]> {
     let skip = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
@@ -182,9 +191,7 @@ fn item_tiff(data: &[u8]) -> Option<&[u8]> {
 }
 
 fn turned_in_exif(data: &[u8]) -> Option<u16> {
-    let exif = exif::Reader::new().read_raw(item_tiff(data)?.to_vec()).ok()?;
-    let o = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)?.value.get_uint(0)? as u16;
-    (2..=8).contains(&o).then_some(o)
+    item_tiff(data).and_then(turned)
 }
 
 /// `ranges` in order, the overlapping ones joined.
@@ -224,16 +231,18 @@ fn plan(format: Format, b: &[u8]) -> Result<Vec<Cut>, &'static str> {
     }
 }
 
+/// What a HEIF or TIFF file still holds of what `cuts` take out.
+fn left<'a>(b: &'a [u8], cuts: &[Cut]) -> Vec<(Block, &'a [u8])> {
+    cuts.iter().filter(|c| !c.done(b)).map(|c| (c.kind, &b[c.range.clone()])).collect()
+}
+
 /// The metadata blocks of a file and the bytes of each. Unknown formats, and files that
 /// can't be read through, have none.
 pub fn blocks(b: &[u8]) -> Vec<(Block, &[u8])> {
     let Some(fmt) = format_of(b) else { return Vec::new() };
     let mut out = Vec::new();
     let end = match fmt {
-        Format::Heif | Format::Tiff => {
-            let cuts = plan(fmt, b).unwrap_or_default();
-            return cuts.iter().filter(|c| !c.done(b)).map(|c| (c.kind, &b[c.range.clone()])).collect();
-        }
+        Format::Heif | Format::Tiff => return left(b, &plan(fmt, b).unwrap_or_default()),
         Format::Jpeg => {
             let (segs, end) = jpeg_segments(b);
             for s in segs.iter().filter(|s| is_jpeg_metadata(b, s)) {
@@ -284,34 +293,34 @@ pub fn inspect(bytes: &[u8]) -> Report {
     let mut r = Report::default();
     let Some(format) = format_of(bytes) else { return r };
     let heif = format == Format::Heif;
-    r.unchecked = matches!(format, Format::Heif | Format::Tiff) && plan(format, bytes).is_err();
     // Structural pass: any metadata block at all.
-    let blocks = blocks(bytes);
+    let blocks = match format {
+        Format::Heif | Format::Tiff => {
+            let cuts = plan(format, bytes);
+            r.unchecked = cuts.is_err();
+            left(bytes, &cuts.unwrap_or_default())
+        }
+        _ => blocks(bytes),
+    };
     r.other = !blocks.is_empty();
     // Field pass: classify EXIF contents. A HEIF file is read item by item, as it may hold
     // several, and as a whole when its items couldn't be found.
     if heif && !r.unchecked {
-        for (kind, data) in &blocks {
-            match kind {
-                Block::Exif => {
-                    if let Some(t) = item_tiff(data) {
-                        classify(&mut r, exif::Reader::new().continue_on_error(true).read_raw(t.to_vec()));
-                    }
-                }
-                Block::Xmp => r.gps |= data.windows(11).any(|w| w == b"GPSLatitude"),
-                _ => {}
+        for (_, data) in blocks.iter().filter(|b| b.0 == Block::Exif) {
+            if let Some(t) = item_tiff(data) {
+                classify(&mut r, exif::Reader::new().continue_on_error(true).read_raw(t.to_vec()));
             }
         }
     } else {
         classify(&mut r, exif::Reader::new().continue_on_error(true).read_from_container(&mut std::io::Cursor::new(bytes)));
-        if format == Format::Tiff {
-            r.gps |= blocks.iter().any(|(k, data)| *k == Block::Xmp && data.windows(11).any(|w| w == b"GPSLatitude"));
-        }
+    }
+    if matches!(format, Format::Heif | Format::Tiff) {
+        r.gps |= blocks.iter().any(|(k, data)| *k == Block::Xmp && data.windows(11).any(|w| w == b"GPSLatitude"));
     }
     // A lone orientation tag is not private and is kept by `strip`.
     let harmless = !r.gps && !r.camera && !r.date && !r.author && match (&blocks[..], format) {
-        ([(Block::Exif, data)], Format::Heif) => item_tiff(data).is_some_and(|t| only_orientation(exif::Reader::new().read_raw(t.to_vec()))),
-        ([(Block::Exif, _)], Format::Jpeg | Format::Png | Format::Webp) => only_orientation(exif::Reader::new().read_from_container(&mut std::io::Cursor::new(bytes))),
+        ([(Block::Exif, data)], Format::Heif) => item_tiff(data).is_some_and(only_orientation),
+        ([(Block::Exif, _)], Format::Jpeg | Format::Png | Format::Webp) => only_orientation(bytes),
         _ => false,
     };
     if harmless {
@@ -343,15 +352,15 @@ pub fn strip(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// [`strip`], saying why a file can't be cleaned.
 pub fn try_strip(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
-    const DAMAGED: &str = "unsupported or damaged image";
+    const UNSUPPORTED: &str = "unsupported or damaged image";
     let Some(format) = format_of(bytes) else {
         log::debug!("metadata can't be removed from this format without encoding it again");
-        return Err(DAMAGED);
+        return Err(UNSUPPORTED);
     };
     let out = match format {
-        Format::Jpeg => strip_jpeg(bytes).ok_or(DAMAGED),
-        Format::Png => strip_png(bytes).ok_or(DAMAGED),
-        Format::Webp => strip_webp(bytes).ok_or(DAMAGED),
+        Format::Jpeg => strip_jpeg(bytes).ok_or(UNSUPPORTED),
+        Format::Png => strip_png(bytes).ok_or(UNSUPPORTED),
+        Format::Webp => strip_webp(bytes).ok_or(UNSUPPORTED),
         Format::Heif | Format::Tiff => blank(format, bytes),
     };
     match &out {
@@ -545,8 +554,8 @@ fn strip_jpeg(b: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn only_orientation(exif: Result<exif::Exif, exif::Error>) -> bool {
-    match exif {
+fn only_orientation(b: &[u8]) -> bool {
+    match exif::Reader::new().read_from_container(&mut std::io::Cursor::new(b)) {
         Ok(e) => e.fields().all(|f| matches!(f.tag, exif::Tag::Orientation | exif::Tag::ExifIFDPointer | exif::Tag::ColorSpace | exif::Tag::PixelXDimension | exif::Tag::PixelYDimension | exif::Tag::XResolution | exif::Tag::YResolution | exif::Tag::ResolutionUnit)),
         Err(_) => false,
     }
@@ -1136,6 +1145,22 @@ mod tests {
         let big = b"II+\0\x08\0\0\0\x10\0\0\0\0\0\0\0";
         assert!(inspect(big).only_unchecked());
         assert_eq!(try_strip(big), Err("BigTIFF files can't be cleaned"));
+    }
+
+    #[test]
+    fn a_tiff_that_holds_itself_is_read_once() {
+        // Width, height, JPEG compression, and one strip: the whole file.
+        let mut b = b"II*\0\x08\0\0\0\x05\0".to_vec();
+        for (tag, value) in [(256u16, 1u32), (257, 1), (259, 7), (273, 0), (279, 74)] {
+            b.extend_from_slice(&tag.to_le_bytes());
+            b.extend_from_slice(&4u16.to_le_bytes());
+            b.extend_from_slice(&1u32.to_le_bytes());
+            b.extend_from_slice(&value.to_le_bytes());
+        }
+        b.extend_from_slice(&[0; 4]);
+        assert_eq!(b.len(), 74);
+        assert!(!inspect(&b).unchecked);
+        assert!(strip(&b).is_some());
     }
 
     #[test]

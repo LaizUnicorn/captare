@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use super::{Block, Cut, Fill};
+use super::{Block, Cut, DAMAGED, Fill, JPEG_INSIDE};
 
 /// The brands of still pictures and image sequences.
 const BRANDS: &[[u8; 4]] = &[*b"mif1", *b"mif2", *b"mif3", *b"msf1", *b"heic", *b"heix", *b"heim", *b"heis", *b"hevc", *b"hevx", *b"avif", *b"avis"];
@@ -21,8 +21,6 @@ const PICTURES: &[[u8; 4]] = &[
 
 /// The `uuid` box type Adobe defines for XMP.
 const XMP_UUID: [u8; 16] = [0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC];
-
-const DAMAGED: &str = "the file is damaged or laid out in a way that isn't understood";
 
 /// Whether the file starts with the type box of a HEIF or AVIF picture.
 pub(super) fn is_heif(b: &[u8]) -> bool {
@@ -186,9 +184,17 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
     }
 
     // Where each item's data is, as ranges of the file.
-    let (mut pictures, mut others): (Vec<Range<usize>>, Vec<(Range<usize>, Block)>) = (Vec::new(), Vec::new());
+    let mut pictures = Vec::new();
+    let mut others: Vec<(Range<usize>, Block)> = Vec::new();
+    // Bounds what a hostile file can make this do: the parts of all items, and how much
+    // JPEG data is looked through.
+    let (mut parts, mut jpeg) = (0, 0usize);
     for item in &items {
         let Some(l) = locations.get(&item.id) else { continue };
+        parts += l.extents.len();
+        if parts > 1_000_000 {
+            return Err(DAMAGED);
+        }
         for &(offset, len) in &l.extents {
             let base = if l.in_idat { idat.as_ref().ok_or(DAMAGED)?.start } else { 0 };
             let start = usize::try_from(offset).ok().and_then(|o| o.checked_add(base)).ok_or(DAMAGED)?;
@@ -200,8 +206,14 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
                 return Err(DAMAGED);
             }
             if PICTURES.contains(&item.kind) {
-                if &item.kind == b"jpeg" && !super::blocks(&b[start..end]).is_empty() {
-                    return Err("a JPEG inside it carries metadata of its own");
+                if &item.kind == b"jpeg" {
+                    jpeg = jpeg.saturating_add(end - start);
+                    if jpeg > b.len() {
+                        return Err(DAMAGED);
+                    }
+                    if super::jpeg_has_metadata(&b[start..end]) {
+                        return Err(JPEG_INSIDE);
+                    }
                 }
                 pictures.push(start..end);
             } else {
@@ -211,21 +223,20 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
         }
     }
 
-    pictures.sort_by_key(|r| r.start);
+    let pictures = super::merged(pictures);
     others.sort_by_key(|r| r.0.start);
-    let overlaps = others.windows(2).any(|w| w[1].0.start < w[0].0.end) || others.iter().any(|(o, _)| pictures.iter().any(|p| p.start < o.end && o.start < p.end));
-    if overlaps {
+    let in_a_picture = |r: &Range<usize>| pictures.get(pictures.partition_point(|p| p.end <= r.start)).is_some_and(|p| p.start < r.end);
+    if others.windows(2).any(|w| w[1].0.start < w[0].0.end) || others.iter().any(|o| in_a_picture(&o.0)) {
         return Err(DAMAGED);
     }
-    let mut described = Vec::new();
+    let mut exif_seen = false;
     for (r, kind) in &others {
         let fill = match kind {
             // Which way up the picture is stays, as in the other formats.
-            Block::Exif if !described.contains(&Block::Exif) => Fill::Exif(super::turned_in_exif(&b[r.clone()])),
+            Block::Exif if !std::mem::replace(&mut exif_seen, true) => Fill::Exif(super::turned_in_exif(&b[r.clone()])),
             Block::Xmp => Fill::Space,
             _ => Fill::Zero,
         };
-        described.push(*kind);
         cuts.push(Cut::new(r.clone(), *kind, fill));
     }
     // Whatever in the data no item is made of: left-overs of earlier edits, hidden data.

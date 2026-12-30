@@ -7,9 +7,8 @@
 
 use std::ops::Range;
 
-use super::{Block, Cut, Fill};
+use super::{Block, Cut, DAMAGED, Fill, JPEG_INSIDE};
 
-const DAMAGED: &str = "the file is damaged or laid out in a way that isn't understood";
 const RAW: &str = "it is a camera raw or other special TIFF, whose metadata can't be removed safely";
 
 const WIDTH: u16 = 256;
@@ -81,13 +80,14 @@ impl Tiff<'_> {
     }
 
     /// The numbers of a SHORT or LONG entry.
-    fn numbers(&self, e: &Entry) -> Option<Vec<usize>> {
+    fn numbers(&self, e: &Entry) -> Option<impl ExactSizeIterator<Item = usize>> {
         let step = match e.kind {
             3 => 2,
             4 => 4,
             _ => return None,
         };
-        e.value.clone()?.step_by(step).map(|at| if step == 2 { self.short(at).map(usize::from) } else { self.long(at).map(|v| v as usize) }).collect()
+        // The value lies within the file, so every number can be read.
+        Some(e.value.clone()?.step_by(step).map(move |at| if step == 2 { self.short(at).map_or(0, usize::from) } else { self.long(at).map_or(0, |v| v as usize) }))
     }
 }
 
@@ -98,13 +98,14 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
     }
     let t = Tiff { b, big_endian: b.starts_with(b"MM") };
     // What stays, the XMP and IPTC among what goes, and the directories to rewrite.
-    let mut kept: Vec<Range<usize>> = vec![0..8.min(b.len())];
+    let mut kept: Vec<Range<usize>> = std::iter::once(0..8.min(b.len())).collect();
     let mut removed: Vec<(Range<usize>, Block)> = Vec::new();
     let mut cuts = Vec::new();
     let mut next = t.long(4).ok_or(DAMAGED)? as usize;
     let mut seen = std::collections::HashSet::new();
-    // Bounds what a hostile file can make this collect.
-    let mut ranges = 0;
+    // Bounds what a hostile file can make this do: the entries and pieces of picture data,
+    // and how much JPEG data is looked through.
+    let (mut ranges, mut jpeg_bytes) = (0, 0usize);
     while next != 0 {
         let at = next;
         if at < 8 || !seen.insert(at) || seen.len() > 10_000 {
@@ -118,7 +119,7 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
             entries.push(t.entry(at + 2 + 12 * i).ok_or(DAMAGED)?);
         }
         let find = |tag| entries.iter().find(|e| e.tag == tag);
-        let first = |tag| find(tag).and_then(|e| t.numbers(e)).and_then(|v| v.first().copied());
+        let first = |tag| find(tag).and_then(|e| t.numbers(e)).and_then(|mut v| v.next());
         // Sub-images (raw data), DNG, old-style JPEG and sensor mosaics need other entries.
         if find(330).is_some() || find(50706).is_some() || find(513).is_some() || first(COMPRESSION) == Some(6) || first(PHOTOMETRIC).is_some_and(|p| p > 10) {
             return Err(RAW);
@@ -132,10 +133,16 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
             return Err(DAMAGED);
         }
         let jpeg = first(COMPRESSION) == Some(7);
-        for (start, len) in offsets.into_iter().zip(lengths) {
+        for (start, len) in offsets.zip(lengths) {
             let data = start.checked_add(len).and_then(|end| b.get(start..end)).ok_or(DAMAGED)?;
-            if jpeg && !super::blocks(data).is_empty() {
-                return Err("a JPEG inside it carries metadata of its own");
+            if jpeg {
+                jpeg_bytes = jpeg_bytes.saturating_add(len);
+                if jpeg_bytes > b.len() {
+                    return Err(DAMAGED);
+                }
+                if super::jpeg_has_metadata(data) {
+                    return Err(JPEG_INSIDE);
+                }
             }
             kept.push(start..start + len);
         }
