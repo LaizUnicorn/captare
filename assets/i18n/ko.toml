@@ -10636,15 +10636,6 @@
 "Passphrase (optional)" = "암호 (선택 사항)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Author" = "작성자"
-
-# captare-upload: uploader setting (Destination Settings)
-"Expire (seconds, 0 = never)" = "만료 (초, 0 = 만료 없음)"
-
-# captare-upload: uploader setting (Destination Settings)
-"Private" = "비공개"
-
-# captare-upload: uploader setting (Destination Settings)
 "Expires (seconds, or \"onetime\"/\"never\")" = "만료 (초, 또는 \"onetime\"/\"never\")"
 
 # captare-upload: uploader setting (Destination Settings)

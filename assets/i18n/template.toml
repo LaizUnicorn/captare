@@ -11144,15 +11144,6 @@
 "Passphrase (optional)" = "Passphrase (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Author" = "Author"
-
-# captare-upload: uploader setting (Destination Settings)
-"Expire (seconds, 0 = never)" = "Expire (seconds, 0 = never)"
-
-# captare-upload: uploader setting (Destination Settings)
-"Private" = "Private"
-
-# captare-upload: uploader setting (Destination Settings)
 "Expires (seconds, or \"onetime\"/\"never\")" = "Expires (seconds, or \"onetime\"/\"never\")"
 
 # captare-upload: uploader setting (Destination Settings)

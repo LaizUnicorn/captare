@@ -1041,7 +1041,7 @@ mod tests {
             "imageshack", "flickr", "vgyme", "chevereto", "puush", "streamable", "sul", "imgfish",
             "pushbullet", "transfersh", "dropbox", "google_drive", "onedrive", "box", "mega", "youtube", "mediafire", "gcs", "azure",
             "b2", "ftp", "smb", "shared_folder", "seafile", "immich", "plik", "email", "paste_ee", "privatebin",
-            "onetimesecret", "paste2", "upaste", "slexy", "bitly", "polr", "zws", "turl", "qrnet", "vurl", "2gp",
+            "onetimesecret", "paste2", "upaste", "bitly", "polr", "zws", "turl", "qrnet", "vurl", "2gp",
         ] {
             assert!(r.get(id).is_some(), "missing {id}");
         }

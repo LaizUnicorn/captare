@@ -74,7 +74,6 @@ pub fn all() -> Vec<Arc<dyn Uploader>> {
         Arc::new(text::OneTimeSecret),
         Arc::new(text::Paste2),
         Arc::new(text::Upaste),
-        Arc::new(text::Slexy),
         Arc::new(text::PasteRs),
         Arc::new(text::Dpaste),
         Arc::new(text::Hastebin),

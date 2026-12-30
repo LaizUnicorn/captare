@@ -10651,15 +10651,6 @@
 "Passphrase (optional)" = "Парольная фраза (необязательно)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Author" = "Автор"
-
-# captare-upload: uploader setting (Destination Settings)
-"Expire (seconds, 0 = never)" = "Срок действия (секунды, 0 = бессрочно)"
-
-# captare-upload: uploader setting (Destination Settings)
-"Private" = "Личный"
-
-# captare-upload: uploader setting (Destination Settings)
 "Expires (seconds, or \"onetime\"/\"never\")" = "Срок действия (секунды или «onetime»/«never»)"
 
 # captare-upload: uploader setting (Destination Settings)

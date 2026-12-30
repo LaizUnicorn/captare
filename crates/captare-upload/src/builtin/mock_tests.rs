@@ -716,18 +716,20 @@ fn paste_rs_dpaste_hastebin() {
 }
 
 #[test]
-fn paste2_and_slexy_follow_the_redirect() {
-    let (base, rx) = serve(4, |r| match (r.method.as_str(), r.path.as_str()) {
+fn paste2_follows_the_redirect() {
+    let (base, rx) = serve(2, |r| match (r.method.as_str(), r.path.as_str()) {
         ("POST", "/") => Reply::redirect(302, "/p/123"),
-        ("POST", _) => Reply::redirect(302, "/view/s2abc"),
         _ => Reply::ok("<html>paste</html>"),
     });
     let env = env_with(&base, &[], &[]);
     assert_eq!(run("paste2", &env, &text()).unwrap().url, Some(format!("{base}/p/123")));
     assert_eq!(get(&form(&rx.recv().unwrap()), "code").as_deref(), Some("hello paste"));
     assert_eq!(rx.recv().unwrap().method, "GET");
-    assert_eq!(run("slexy", &env, &text()).unwrap().url, Some(format!("{base}/view/s2abc")));
-    assert_eq!(get(&form(&rx.recv().unwrap()), "raw_paste").as_deref(), Some("hello paste"));
+}
+
+#[test]
+fn slexy_is_gone() {
+    settings_keep_loading_without("slexy");
 }
 
 #[test]

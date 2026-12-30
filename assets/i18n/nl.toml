@@ -10651,15 +10651,6 @@
 "Passphrase (optional)" = "Wachtwoordzin (optioneel)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Author" = "Auteur"
-
-# captare-upload: uploader setting (Destination Settings)
-"Expire (seconds, 0 = never)" = "Verloopt (seconden, 0 = nooit)"
-
-# captare-upload: uploader setting (Destination Settings)
-"Private" = "Privé"
-
-# captare-upload: uploader setting (Destination Settings)
 "Expires (seconds, or \"onetime\"/\"never\")" = "Verloopt (seconden, of \"onetime\"/\"never\")"
 
 # captare-upload: uploader setting (Destination Settings)
