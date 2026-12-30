@@ -592,8 +592,6 @@ impl TaskSettings {
 /// Default capture file name: the captured program first, as in ShareX
 /// (`dolphin_2026-11-30_14-05-09`).
 pub const DEFAULT_FILENAME_TEMPLATE: &str = "%pn_%y-%mo-%d_%h-%mi-%s";
-/// The default before 0.1.0-10; replaced on load.
-pub const OLD_FILENAME_TEMPLATE: &str = "Captare_%y-%mo-%d_%h-%mi-%s";
 
 /// Per-task settings. The global defaults live in [`crate::Config::task`]; a workflow
 /// may override any of them.

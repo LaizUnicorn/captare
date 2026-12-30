@@ -2268,18 +2268,6 @@ impl Default for AiSettings {
 }
 
 impl Config {
-    /// Update values that were saved with an older default.
-    pub fn migrate(&mut self) {
-        use crate::task::{DEFAULT_FILENAME_TEMPLATE, OLD_FILENAME_TEMPLATE};
-        let tasks = std::iter::once(&mut self.task).chain(self.workflows.iter_mut().filter_map(|w| w.task.as_mut()));
-        for t in tasks {
-            if t.filename_template == OLD_FILENAME_TEMPLATE {
-                t.filename_template = DEFAULT_FILENAME_TEMPLATE.into();
-                log::debug!("settings from an earlier version: the old default file name became {DEFAULT_FILENAME_TEMPLATE}");
-            }
-        }
-    }
-
     /// Load the config, falling back to defaults when it does not exist. One that can't
     /// be read is copied aside (`config.toml.unreadable`) and left alone: the defaults
     /// returned then say so in `load_error` and are never saved over it.
@@ -2358,11 +2346,9 @@ impl Config {
         Self::read(&path).map_err(|e| Error::Config(format!("{}: {e}", path.display())))
     }
 
-    /// Parse a config file's text (with migrations applied).
+    /// Parse a config file's text.
     pub fn parse(text: &str) -> std::result::Result<Config, toml::de::Error> {
-        let mut c = toml::from_str::<Config>(text)?;
-        c.migrate();
-        Ok(c)
+        toml::from_str(text)
     }
 
     pub fn save(&self) -> Result<()> {
