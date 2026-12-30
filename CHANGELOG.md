@@ -3,6 +3,25 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.49 - 2026-12-30
+
+### Fixed
+
+- Pausing, stopping, and starting another recording can no longer replace or stop the wrong
+  recorder, and a cancel during startup is now honored
+- Discarding a recording no longer deletes another program's file that shares the output name
+- Restarting saves any running recording before starting the new process, and a later Quit
+  replaces a pending Restart
+- Renewed sign-in tokens are saved while uploads are still running and only applied to the
+  sign-in they came from, so older tokens can no longer overwrite newer ones or undo a sign-out
+- Integrity checks now tie each hash to the exact version of the file checked, stop when results
+  cannot be saved, and keep missed or rescheduled runs
+- Shortcut registrations now run one at a time so only the newest counts, and an unresponsive
+  desktop shortcut portal times out after 2 minutes
+- **Stop All Uploads** now also stops uploads that have not started yet or sit between retries
+- Accepting an update now waits for a scheduled check that is already running instead of
+  skipping the download
+
 ## 0.1.48 - 2026-12-29
 
 ### Fixed
