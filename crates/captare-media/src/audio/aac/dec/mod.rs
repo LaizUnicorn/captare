@@ -872,7 +872,7 @@ impl AacDecoder {
         m.ps = c.ps;
         m.ext_sample_rate = c.ext_sample_rate;
         let mut gb = Bits::new(data);
-        skip_base_config(&mut gb);
+        gb.skip(c.specific as u32);
         self.decode_ga_specific_config(&mut gb, 0, c.chan_config)
     }
 
@@ -1503,30 +1503,6 @@ impl AacDecoder {
         // clip_output does nothing for float
         che.present = false;
         Ok(())
-    }
-}
-
-/// Skips the AudioSpecificConfig up to its object type's specific config, as
-/// `ff_mpeg4audio_get_config_gb` reads it.
-fn skip_base_config(gb: &mut Bits) {
-    let object_type = |gb: &mut Bits| {
-        let o = gb.get(5);
-        if o == 31 { 32 + gb.get(6) } else { o }
-    };
-    let sample_rate = |gb: &mut Bits| {
-        if gb.get(4) == 0x0f {
-            gb.skip(24);
-        }
-    };
-    let ot = object_type(gb);
-    sample_rate(gb);
-    gb.skip(4); // chan_config
-    // AOT_SBR, or AOT_PS unless it is the W6132 Annex YYYY draft MP3onMP4
-    if ot == 5 || (ot == 29 && !(gb.show(3) & 0x03 != 0 && gb.show(9) & 0x3F == 0)) {
-        sample_rate(gb);
-        if object_type(gb) == 22 {
-            gb.skip(4); // ext_chan_config
-        }
     }
 }
 

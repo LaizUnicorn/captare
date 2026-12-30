@@ -83,7 +83,7 @@ pub struct Config {
     /// Samples per frame at the core rate (960/1024, 480/512 for LD and ELD; 0 for others).
     pub frame_length: u32,
     /// Where the object type's specific config starts, in bits.
-    specific: usize,
+    pub specific: usize,
 }
 
 /// `ff_mpeg4audio_get_config_gb`. ALS stops after its marker (`parse_config_ALS` is not
