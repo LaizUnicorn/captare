@@ -928,12 +928,10 @@ pub struct Workflow {
     pub name: String,
     pub action: HotkeyAction,
     /// Shortcut in freedesktop/XDG accelerator form, e.g. `"Print"`, `"Ctrl+Shift+4"`.
-    #[serde(default)]
     pub shortcut: Option<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
     /// Overrides for this workflow; `None` uses the global task settings.
-    #[serde(default)]
     pub task: Option<TaskSettings>,
 }
 

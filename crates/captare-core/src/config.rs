@@ -521,7 +521,6 @@ pub struct General {
     /// How windows are drawn: on the graphics card (Automatic, the default) or only on
     /// the processor. Read when Captare starts. A key of its own, so configs saved before
     /// it existed load as Automatic.
-    #[serde(default)]
     pub render: RenderMode,
     /// Deleting a file moves it to the Recycle Bin (the desktop's trash on Linux).
     pub delete_to_trash: bool,
@@ -1284,7 +1283,6 @@ pub struct OutputSettings {
     /// No thumbnail of a picture that is no bigger than one.
     pub thumbnail_skip_small: bool,
     /// Names say the time this many minutes from UTC (unset: the computer's).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub name_utc_offset: Option<i32>,
     /// Keep auto-increment counter for `%i`.
     pub auto_increment: u64,
@@ -1438,7 +1436,6 @@ pub struct CustomAction {
     #[serde(default)]
     pub args: Vec<String>,
     /// If set, the action produces a new file with this extension (`$output`).
-    #[serde(default)]
     pub output_extension: Option<String>,
     /// Only run for files with these extensions (empty = all).
     #[serde(default)]
@@ -1460,7 +1457,6 @@ pub struct HistorySettings {
     /// The screen (or the page) shows faintly through the dark around the previewed picture.
     pub preview_see_through: bool,
     /// Remembered view options of the History window.
-    #[serde(default)]
     pub window: HistoryViewPrefs,
     /// How the Home page lays out the history (icons of a size, list, details…).
     pub home_view: HomeView,
@@ -1603,7 +1599,6 @@ pub struct HistoryViewPrefs {
     /// Entry kind filter (`"image"`, `"video"`…; empty = all).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub range: String,
@@ -1611,7 +1606,6 @@ pub struct HistoryViewPrefs {
     /// Grid thumbnail size in pixels (0 = default).
     #[serde(skip_serializing_if = "is_zero")]
     pub thumb: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
     /// Leave out entries whose file is gone.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1678,10 +1672,8 @@ pub struct PinSettings {
     /// Width of the border in pixels; 0: none.
     pub border: u32,
     /// Optional custom border color (defaults to theme accent/border).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_color: Option<Rgba>,
     /// Optional background color behind transparent images.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_color: Option<Rgba>,
     pub shadow: bool,
     /// Minimized size when double-clicked/collapsed (in pixels).
@@ -1750,7 +1742,6 @@ pub struct UploadSettings {
     pub proxy: Option<String>,
     /// Custom Uploaders page: whether the "How to Add a Custom Uploader" guide is
     /// expanded. Unset: expanded while there are no custom uploaders.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_uploader_guide: Option<bool>,
     /// The user's own copy formats, offered beside the ready-made link formats.
     pub copy_formats: Vec<crate::result_format::CopyFormat>,
@@ -1885,7 +1876,6 @@ pub struct WatchFolder {
     #[serde(default)]
     pub move_to_screenshots_dir: bool,
     /// The workflow whose settings its files are uploaded with (`None`: the defaults).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
 }
 
@@ -2095,7 +2085,6 @@ pub struct ArchiveSettings {
     pub public_keys: Vec<String>,
     /// Private key file used to open key-encrypted archives in the viewer (optional; the
     /// viewer asks for one when this is empty).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub key_file: Option<PathBuf>,
     /// Day of the last automatic run (`YYYY-MM-DD`).
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -2179,7 +2168,6 @@ pub struct BackupSettings {
     /// Folder backups are written to.
     pub folder: PathBuf,
     /// A destination (uploader id) to keep them on instead of the folder.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub destination: Option<String>,
     /// How many backups to keep; older ones are deleted (never the last full one while
     /// newer backups need it).
