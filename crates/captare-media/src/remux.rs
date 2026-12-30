@@ -1705,7 +1705,6 @@ pub(crate) fn codec_name(t: &Track) -> &'static str {
     }
     let tag = t.codec_tag.as_str();
     let mkv: &[(&str, &str)] = &[
-        ("V_MPEG4/ISO/AVC", "h264"),
         ("V_MPEG4/ISO/ASP", "mpeg4"),
         ("V_MPEG4/ISO/SP", "mpeg4"),
         ("V_MPEG4/ISO/AP", "mpeg4"),
@@ -1719,7 +1718,6 @@ pub(crate) fn codec_name(t: &Track) -> &'static str {
         ("V_SNOW", "snow"),
         ("V_DIRAC", "dirac"),
         ("V_UNCOMPRESSED", "rawvideo"),
-        ("A_MPEG/L3", "mp3"),
         ("A_MPEG/L2", "mp2"),
         ("A_MPEG/L1", "mp1"),
         ("A_AC3", "ac3"),
@@ -1730,10 +1728,6 @@ pub(crate) fn codec_name(t: &Track) -> &'static str {
         ("A_WAVPACK4", "wavpack"),
         ("A_TTA1", "tta"),
         ("A_PCM/INT/BIG", "pcm_s16be"),
-        ("A_MS/ACM", "unknown"),
-        ("S_TEXT/UTF8", "subrip"),
-        ("S_TEXT/ASS", "ass"),
-        ("S_TEXT/WEBVTT", "webvtt"),
     ];
     for (id, name) in mkv {
         if tag.starts_with(id) {
@@ -1759,14 +1753,7 @@ pub(crate) fn codec_name(t: &Track) -> &'static str {
         "alac" => "alac",
         "samr" => "amr_nb",
         "sawb" => "amr_wb",
-        "twos" => "pcm_s16be",
-        "sowt" => "pcm_s16le",
-        "ulaw" => "pcm_mulaw",
-        "alaw" => "pcm_alaw",
         "ima4" => "adpcm_ima_qt",
-        "mp4s" => "mov_text",
-        "tx3g" | "text" => "mov_text",
-        "vp08" => "vp8",
         _ => "unknown",
     }
 }
