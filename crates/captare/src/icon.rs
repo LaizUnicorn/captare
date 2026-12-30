@@ -242,15 +242,6 @@ mod tests {
             let a = (0..size).find(|&x| white(x, x)).unwrap();
             let e = (a..size).find(|&x| !white(x, a)).unwrap();
             assert!(e < size - e, "{size} px: the arms touch");
-            if let Some(dir) = std::env::var_os("CAPTARE_ICON_PNG_DIR") {
-                img.save(std::path::Path::new(&dir).join(format!("icon-{size}.png"))).unwrap();
-            }
-        }
-        if let Some(dir) = std::env::var_os("CAPTARE_ICON_PNG_DIR") {
-            super::draw(256, false).save(std::path::Path::new(&dir).join("icon-256.png")).unwrap();
-            for size in [22u32, 33, 44] {
-                super::draw_mono(size, [35, 38, 41]).save(std::path::Path::new(&dir).join(format!("mono-{size}.png"))).unwrap();
-            }
         }
         // The large drawing: the app icon, the README's logo and captare.ico's source.
         let lines = |p: &str| std::fs::read_to_string(format!("{root}{p}")).unwrap().lines().filter(|l| l.contains("<path") || l.contains("<rect") || l.contains("<circle") || l.contains("stroke-width")).map(|l| l.replace("STROKE", "6").replace("RADIUS", "7.5")).collect::<Vec<_>>();
@@ -298,9 +289,6 @@ mod tests {
             assert!(p[0] > 200 && p[1] > 200 && p[2] > 200, "{size}: {p:?}");
             // The bottom-left corner is untouched.
             assert_eq!(img.get_pixel(size / 4, size * 3 / 4), super::draw(size, false).get_pixel(size / 4, size * 3 / 4));
-            if let Some(dir) = std::env::var_os("CAPTARE_BADGE_PNG_DIR") {
-                img.save(std::path::Path::new(&dir).join(format!("badge-{size}.png"))).unwrap();
-            }
         }
     }
 
