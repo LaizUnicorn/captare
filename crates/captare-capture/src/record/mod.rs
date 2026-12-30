@@ -364,26 +364,6 @@ impl Recorder {
     }
 
     fn run(opts: RecordingOptions, prepared: Prepared) -> Result<Recorder> {
-        log::debug!(
-            "starting a recording: {}, {:?} ({:?}, encoder {:?}), {} fps, quality {}, cursor: {}, system sound: {}, microphone: {}, at most {} s (0: no limit), to {}",
-            match (&opts.region, &opts.monitor) {
-                _ if opts.audio_only => "only the sound".into(),
-                (Some(r), _) => format!("area {}", crate::util::rect_text(r)),
-                (None, _) if opts.window => "a window".into(),
-                (None, Some(m)) => format!("monitor {m}"),
-                (None, None) => "the screen".into(),
-            },
-            opts.format,
-            opts.codec,
-            opts.encoder,
-            opts.fps,
-            opts.quality,
-            opts.show_cursor,
-            opts.system_audio,
-            opts.microphone,
-            opts.max_duration_secs,
-            opts.output.display()
-        );
         if opts.fps == 0 || opts.fps > 240 {
             bail!("invalid frame rate {}", opts.fps);
         }
@@ -623,7 +603,6 @@ impl Recorder {
     pub fn stop(mut self) -> Result<Finished> {
         let recorded = self.elapsed().as_secs_f64();
         let stopped = Instant::now();
-        log::info!("stopping the recording after {recorded:.1} s");
         if !self.stopping && self.paused_at.is_none() {
             self.request_stop();
         }

@@ -536,19 +536,6 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
             check_devices(&mut opts, cx).await;
         }
         let output = opts.output.clone();
-        log::info!(
-            "{t}recording {} to {}: {:?}, {} frames/s, quality {}, encoder {:?}, cursor {}, system sound {}, microphone {}, limit {}",
-            opts.region.map_or(if audio { "only the sound".to_string() } else if opts.window { "the active window".to_string() } else { "the whole screen".to_string() }, |r| format!("{}×{} at {},{}", r.w, r.h, r.x, r.y)),
-            output.display(),
-            opts.format,
-            opts.fps,
-            opts.quality,
-            opts.encoder,
-            opts.show_cursor,
-            opts.system_audio && !opts.sound_off,
-            opts.microphone && !opts.sound_off,
-            if opts.max_duration_secs > 0 { format!("{} s", opts.max_duration_secs) } else { "none".into() }
-        );
         // Wayland: the portal's dialog (which screen or window to share) comes before the
         // countdown, so the countdown ends when the recording starts.
         let ask = opts.clone();
@@ -669,6 +656,20 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         }
         opts.fps = if audio { opts.fps } else { frame_rate(&r, gif, shown) };
         let fps_used = opts.fps;
+        log::info!(
+            "{t}recording {} to {}: {:?} {:?}, {} frames/s, quality {}, encoder {:?}, cursor {}, system sound {}, microphone {}, limit {}",
+            opts.region.map_or(if audio { "only the sound".to_string() } else if opts.window { "the active window".to_string() } else { "the whole screen".to_string() }, |r| format!("{}×{} at {},{}", r.w, r.h, r.x, r.y)),
+            output.display(),
+            opts.format,
+            opts.codec,
+            opts.fps,
+            opts.quality,
+            opts.encoder,
+            opts.show_cursor,
+            opts.system_audio && !opts.sound_off,
+            opts.microphone && !opts.sound_off,
+            if opts.max_duration_secs > 0 { format!("{} s", opts.max_duration_secs) } else { "none".into() }
+        );
         // Play the start chime *before* opening audio capture so it never bleeds into
         // the recording (system loopback or microphone).
         let play_start = cx.update(|cx| crate::pipeline::wants_sound(&AppState::config(cx).task_for(workflow.as_deref()), cx));
@@ -1120,7 +1121,6 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
         // Shown until the file is done (it took its full time, under the next pop-up).
         let busy = crate::ui::toast::busy_id();
         cx.update(|cx| crate::pipeline::notify_busy_for(&task, tr("Finishing recording…"), busy, cx));
-        let begun = Instant::now();
         let res = cx.background_spawn(t.follow(async move { rec.stop() })).await;
         cx.update(|cx| crate::ui::toast::done(busy, cx));
         let _processing = Counted::new(&PROCESSING);
@@ -1128,7 +1128,6 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
         cx.update(|cx| crate::pipeline::play_for(&task, captare_tools::sound::Sound::RecordStop, cx));
         match res {
             Ok(done) => {
-                log::info!("{t}recording finished in {} ms: {}, {} bytes", ms(begun), done.file.display(), std::fs::metadata(&done.file).map(|m| m.len()).unwrap_or(0));
                 if !done.separate_sound.is_empty() {
                     log::warn!("{t}the sound could not be added to the video; saved separately: {}", record::list(&done.separate_sound));
                     cx.update(|cx| crate::pipeline::notify_text_for(&task, tr("The sound could not be added to the video"), trf!("It was saved separately: {files}", files = record::list(&done.separate_sound)), cx));
@@ -1169,7 +1168,7 @@ pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
     t.spawn(cx, async move |cx| {
         let own = slot.clone();
         let res = cx
-            .background_spawn(async move {
+            .background_spawn(t.follow(async move {
                 let mut g = slot.lock().map_err(|_| anyhow::anyhow!("recorder lock poisoned"))?;
                 let r = g.as_mut().ok_or_else(|| anyhow::anyhow!("the recording already ended"))?;
                 // Already as asked: nothing to do (a second Pause click queued behind a
@@ -1183,11 +1182,10 @@ pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
                     }
                 }
                 anyhow::Ok(r.is_paused())
-            })
+            }))
             .await;
         cx.update(|cx| match res {
             Ok(paused) => {
-                log::info!("{t}recording {}", if paused { "paused" } else { "goes on" });
                 // Stopped meanwhile: the bar on the screen may be the next recording's.
                 if let Some(g) = cx.try_global::<RecordingGlobal>().filter(|g| g.current.is(&own)) {
                     let (bar, borders) = (g.bar, g.borders.clone());
