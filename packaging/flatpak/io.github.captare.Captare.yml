@@ -1,10 +1,4 @@
-# Flatpak build of Captare.
-#
-#   flatpak run org.flatpak.Builder --user --force-clean --repo=target/flatpak/repo \
-#     --state-dir=target/flatpak/state target/flatpak/build packaging/flatpak/io.github.captare.Captare.yml
-#   flatpak build-bundle target/flatpak/repo target/Captare.flatpak io.github.captare.Captare
-#
-# or simply: scripts/build-flatpak.sh
+# Flatpak build of Captare: scripts/build-flatpak.sh
 #
 # Crates are downloaded during the build (`--share=network` below), which is fine for
 # a self-published bundle; a Flathub submission needs generated cargo sources instead.
