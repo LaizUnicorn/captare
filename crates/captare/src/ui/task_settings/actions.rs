@@ -90,7 +90,7 @@ impl TaskWindow {
             let add = button_row(icon_text_button("ts-act-add", "plus", tr("Add Action"), ButtonKind::Normal, t).on_click(cx.listener(move |w, _, _, cx| {
                 w.action = Some(count);
                 w.drafts.clear();
-                let new = CustomAction { name: String::new(), program: String::new(), args: vec!["$input".into()], output_extension: None, extensions: vec![], enabled: true, hidden_window: false };
+                let new = CustomAction { name: String::new(), program: String::new(), args: vec!["$input".into()], output_extension: None, extensions: vec![], enabled: true };
                 w.target.clone().edit(G, move |c| c.actions.push(new), cx);
             })));
             d = d.child(block(tr("Add Action"), add));

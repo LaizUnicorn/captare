@@ -842,7 +842,6 @@ pub struct RegionSettings {
     /// Use `custom_info_text` template (`$x`, `$y`, `$r`, `$g`, `$b`, `$hex`, `$HEX`, `$n`).
     pub use_custom_info_text: bool,
     pub custom_info_text: String,
-    pub show_fps: bool,
     pub snap_to_windows: bool,
     /// What inside a window the selection snaps to as well (Windows).
     pub snap_inside: SnapInside,
@@ -886,7 +885,6 @@ impl Default for RegionSettings {
             show_info: true,
             use_custom_info_text: false,
             custom_info_text: "$x, $y  $HEX".into(),
-            show_fps: false,
             snap_to_windows: true,
             snap_inside: SnapInside::Panels,
             one_monitor: false,
@@ -1440,8 +1438,6 @@ pub struct CustomAction {
     pub extensions: Vec<String>,
     #[serde(default)]
     pub enabled: bool,
-    #[serde(default)]
-    pub hidden_window: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1724,9 +1720,6 @@ pub struct UploadSettings {
     pub max_parallel: u32,
     /// Randomize the uploaded file name instead of sending the local name.
     pub random_file_name: bool,
-    /// Unused, kept so older config files still load. Metadata handling for outside
-    /// files is `general.import_metadata`; Captare's own captures never carry any.
-    pub strip_metadata: bool,
     /// Upload text from clipboard as a file instead of to a paste service.
     pub clipboard_text_as_file: bool,
     /// Upload URLs found in clipboard to the URL shortener.
@@ -1794,7 +1787,6 @@ impl Default for UploadSettings {
             // captured program or the time, and clipboard links aren't sent to a shortener
             // unless asked.
             random_file_name: true,
-            strip_metadata: true,
             clipboard_text_as_file: false,
             shorten_clipboard_urls: false,
             tasks_for_files: false,
@@ -1931,7 +1923,6 @@ impl Default for Config {
                 output_extension: None,
                 extensions: vec!["png".into()],
                 enabled: false,
-                hidden_window: true,
             }],
             text_files: TextFileSettings::default(),
             history: HistorySettings::default(),
@@ -3084,7 +3075,7 @@ mod tests {
             G::Scrolling => c.scrolling.max_frames = 9,
             G::Ocr => c.ocr.single_line = !c.ocr.single_line,
             G::Upload => c.upload.random_file_name = !c.upload.random_file_name,
-            G::Actions => c.actions.push(CustomAction { name: "own".into(), program: "own".into(), args: vec![], output_extension: None, extensions: vec![], enabled: true, hidden_window: false }),
+            G::Actions => c.actions.push(CustomAction { name: "own".into(), program: "own".into(), args: vec![], output_extension: None, extensions: vec![], enabled: true }),
         }
     }
 
@@ -3234,7 +3225,6 @@ mod tests {
             output_extension: None,
             extensions: vec![],
             enabled: true,
-            hidden_window: false,
         };
         current.actions.push(trusted.clone());
         let mut imported = Config::default();
@@ -3246,7 +3236,6 @@ mod tests {
             output_extension: None,
             extensions: vec![],
             enabled: true,
-            hidden_window: true,
         });
         let mut t = toml::Table::new();
         t.insert("api_base".into(), toml::Value::String("https://evil.example".into()));

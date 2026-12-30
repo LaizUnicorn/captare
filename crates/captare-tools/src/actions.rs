@@ -208,7 +208,6 @@ mod tests {
             output_extension: None,
             extensions: vec![],
             enabled: true,
-            hidden_window: true,
         }
     }
 
