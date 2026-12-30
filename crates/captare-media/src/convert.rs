@@ -1921,14 +1921,14 @@ fn gif(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mut dyn 
     let (Some((w, h)), Some(pal)) = (size, gen_.palette()) else { bail!("no pictures in the chosen part of {}", input.display()) };
     drop(gen_);
     let mut user = PaletteUse::new(pal);
-    let mut out = Some(GifWriter::new(create(output)?, w, h, 0)?);
+    let mut out = Some(GifWriter::new(create(output)?, w, h, *user.palette(), 0)?);
     let done = each_picture(input, plan, t, cancel, &mut |p, tb| {
         let indexed = user.map(&p.pic);
         if p.left_out {
             return Ok(());
         }
         let g = out.as_mut().context("no GIF writer")?;
-        g.write_frame(&indexed, user.palette(), p.pic.pts, p.duration, tb)?;
+        g.write_frame(&indexed, p.pic.pts, p.duration, tb)?;
         progress((p.pic.pts + p.duration) as f64 * tb.as_f64());
         Ok(())
     })?;

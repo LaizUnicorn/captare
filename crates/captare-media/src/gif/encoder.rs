@@ -25,8 +25,7 @@ const GIF_APP_EXT_LABEL: u8 = 0xff;
 /// The GIF muxer's time base.
 const GIF_TB: Rational = Rational::new(1, 100);
 
-fn get_palette_transparency_index(palette: Option<&[u32; 256]>) -> i32 {
-    let Some(palette) = palette else { return -1 };
+fn get_palette_transparency_index(palette: &[u32; 256]) -> i32 {
     let mut idx = -1i32;
     let mut smallest_alpha = 0xffu32;
     for (i, &v) in palette.iter().enumerate() {
@@ -38,18 +37,6 @@ fn get_palette_transparency_index(palette: Option<&[u32; 256]>) -> i32 {
     if smallest_alpha < 128 { idx } else { -1 }
 }
 
-fn shrink_palette(src: &[u32; 256], map: &mut [u8; 256], dst: &mut [u32; 256]) -> usize {
-    let mut seen_n = 0usize;
-    for i in 0..256 {
-        if !dst[..seen_n].contains(&src[i]) {
-            dst[seen_n] = src[i];
-            map[i] = seen_n as u8;
-            seen_n += 1;
-        }
-    }
-    seen_n
-}
-
 /// Writes an animated GIF frame by frame, as `-c:v gif -f gif -loop N` does.
 pub struct GifWriter<W: Write> {
     out: W,
@@ -59,7 +46,6 @@ pub struct GifWriter<W: Write> {
     // encoder (libavcodec/gif.c)
     lzw: LzwEncoder,
     palette: [u32; 256],
-    palette_loaded: bool,
     transparent_index: i32,
     last_frame: Option<Vec<u8>>,
     frame_num: u64,
@@ -72,8 +58,9 @@ pub struct GifWriter<W: Write> {
 }
 
 impl<W: Write> GifWriter<W> {
-    /// `loop_count`: 0 loops forever, -1 writes no loop block, N repeats N times.
-    pub fn new(out: W, width: u32, height: u32, loop_count: i32) -> anyhow::Result<GifWriter<W>> {
+    /// `palette`: the global palette, which every frame indexes. `loop_count`: 0 loops
+    /// forever, -1 writes no loop block, N repeats N times.
+    pub fn new(out: W, width: u32, height: u32, palette: [u32; 256], loop_count: i32) -> anyhow::Result<GifWriter<W>> {
         anyhow::ensure!(width > 0 && height > 0, "GIF of size {width}x{height}");
         anyhow::ensure!(width <= 65535 && height <= 65535, "GIF does not support resolutions above 65535x65535");
         Ok(GifWriter {
@@ -82,9 +69,8 @@ impl<W: Write> GifWriter<W> {
             height,
             loop_count: loop_count.clamp(-1, 65535),
             lzw: LzwEncoder::new(),
-            palette: [0; 256],
-            palette_loaded: false,
-            transparent_index: -1,
+            palette,
+            transparent_index: get_palette_transparency_index(&palette),
             last_frame: None,
             frame_num: 0,
             tmpl: vec![0; width as usize],
@@ -95,11 +81,11 @@ impl<W: Write> GifWriter<W> {
         })
     }
 
-    /// One PAL8 frame with its palette (`paletteuse`'s output). `pts` and `duration` are in
-    /// `time_base`; the delays are rounded to the muxer's centiseconds the way FFmpeg does.
-    pub fn write_frame(&mut self, frame: &IndexedFrame, palette: &[u32; 256], pts: i64, duration: i64, time_base: Rational) -> anyhow::Result<()> {
+    /// One PAL8 frame (`paletteuse`'s output). `pts` and `duration` are in `time_base`; the
+    /// delays are rounded to the muxer's centiseconds the way FFmpeg does.
+    pub fn write_frame(&mut self, frame: &IndexedFrame, pts: i64, duration: i64, time_base: Rational) -> anyhow::Result<()> {
         anyhow::ensure!(frame.width == self.width && frame.height == self.height, "GIF frame size changed");
-        let pkt = self.encode_frame(&frame.pixels, palette);
+        let pkt = self.encode_frame(&frame.pixels);
         let pts = rescale_q(pts, time_base, GIF_TB);
         let duration = rescale_q(duration, time_base, GIF_TB);
         self.write_packet(Some((pkt, pts, duration)))
@@ -118,19 +104,9 @@ impl<W: Write> GifWriter<W> {
 
     // ----- encoder -----
 
-    fn encode_frame(&mut self, buf: &[u8], frame_palette: &[u32; 256]) -> Vec<u8> {
-        let mut palette: Option<&[u32; 256]> = Some(frame_palette);
-        if !self.palette_loaded {
-            self.palette = *frame_palette;
-            self.transparent_index = get_palette_transparency_index(Some(frame_palette));
-            self.palette_loaded = true;
-            // use_global_palette
-            palette = None;
-        } else if self.palette == *frame_palette {
-            palette = None;
-        }
+    fn encode_frame(&mut self, buf: &[u8]) -> Vec<u8> {
         let mut pkt = Vec::with_capacity(buf.len() / 2 + 1024);
-        self.write_image(&mut pkt, palette, buf);
+        self.write_image(&mut pkt, buf);
         self.last_frame = Some(buf.to_vec());
         self.frame_num += 1;
         pkt
@@ -162,9 +138,9 @@ impl<W: Write> GifWriter<W> {
         (x_start, y_start, x_end + 1 - x_start, y_end + 1 - y_start)
     }
 
-    fn crop_opaque(&self, buf: &[u8], palette: Option<&[u32; 256]>) -> (usize, usize, usize, usize) {
+    fn crop_opaque(&self, buf: &[u8]) -> (usize, usize, usize, usize) {
         let (w, h) = (self.width as usize, self.height as usize);
-        let Some(r) = self.last_frame.as_deref().filter(|_| palette.is_none()) else {
+        let Some(r) = self.last_frame.as_deref() else {
             return (0, 0, w, h);
         };
         let (mut x_start, mut y_start) = (0usize, 0usize);
@@ -185,13 +161,10 @@ impl<W: Write> GifWriter<W> {
     }
 
     /// `gif_image_write_image`.
-    fn write_image(&mut self, out: &mut Vec<u8>, palette: Option<&[u32; 256]>, buf: &[u8]) {
+    fn write_image(&mut self, out: &mut Vec<u8>, buf: &[u8]) {
         let w = self.width as usize;
         let mut trans = self.transparent_index;
-        let mut honor_transparency = self.last_frame.is_some() && palette.is_none();
-        let mut shrunk_palette = [0xffff_ffffu32; 256];
-        let mut map = [0u8; 256];
-        let mut shrunk_count = 0usize;
+        let mut honor_transparency = self.last_frame.is_some();
 
         let (x_start, y_start, width, height, disposal);
         if self.is_image_translucent(buf) {
@@ -199,20 +172,19 @@ impl<W: Write> GifWriter<W> {
             honor_transparency = false;
             disposal = GCE_DISPOSAL_BACKGROUND;
         } else {
-            (x_start, y_start, width, height) = self.crop_opaque(buf, palette);
+            (x_start, y_start, width, height) = self.crop_opaque(buf);
             disposal = GCE_DISPOSAL_INPLACE;
         }
 
         if self.frame_num == 0 {
-            let global_palette = palette.unwrap_or(&self.palette);
             out.extend_from_slice(b"GIF89a");
             out.extend_from_slice(&(self.width as u16).to_le_bytes());
             out.extend_from_slice(&(self.height as u16).to_le_bytes());
-            let bcid = get_palette_transparency_index(Some(global_palette));
+            let bcid = self.transparent_index;
             out.push(0x80 | 0x70 | 7);
             out.push(if bcid < 0 { DEFAULT_TRANSPARENCY_INDEX } else { bcid as u8 });
             out.push(0); // aspect: unknown sample aspect ratio
-            for v in global_palette.iter() {
+            for v in self.palette.iter() {
                 out.extend_from_slice(&(v & 0xffffff).to_be_bytes()[1..]);
             }
         }
@@ -230,21 +202,12 @@ impl<W: Write> GifWriter<W> {
         if trans < 0 {
             honor_transparency = false;
         }
-        if let Some(pal) = palette {
-            shrunk_count = shrink_palette(pal, &mut map, &mut shrunk_palette);
-        }
-        let bcid = if honor_transparency || disposal == GCE_DISPOSAL_BACKGROUND { trans } else { get_palette_transparency_index(palette) };
+        let bcid = if honor_transparency || disposal == GCE_DISPOSAL_BACKGROUND { trans } else { -1 };
 
         // graphic control extension
         out.extend_from_slice(&[GIF_EXTENSION_INTRODUCER, GIF_GCE_EXT_LABEL, 0x04, disposal << 2 | (bcid >= 0) as u8]);
         out.extend_from_slice(&5u16.to_le_bytes()); // default delay, set by the muxer
-        out.push(if bcid < 0 {
-            DEFAULT_TRANSPARENCY_INDEX
-        } else if shrunk_count > 0 {
-            map[bcid as usize]
-        } else {
-            bcid as u8
-        });
+        out.push(if bcid < 0 { DEFAULT_TRANSPARENCY_INDEX } else { bcid as u8 });
         out.push(0);
 
         // image block
@@ -252,30 +215,15 @@ impl<W: Write> GifWriter<W> {
         for v in [x_start, y_start, width, height] {
             out.extend_from_slice(&(v as u16).to_le_bytes());
         }
-        if palette.is_some() {
-            let pow2_count = (shrunk_count.max(2) - 1).ilog2();
-            out.push(1 << 7 | pow2_count as u8);
-            for v in &shrunk_palette[..1 << (pow2_count + 1)] {
-                out.extend_from_slice(&v.to_be_bytes()[1..]);
-            }
-        } else {
-            out.push(0);
-        }
+        out.push(0);
         out.push(0x08);
 
         self.lzw.init();
-        let remapped;
-        let src: &[u8] = if shrunk_count > 0 {
-            remapped = buf.iter().map(|&p| map[p as usize]).collect::<Vec<u8>>();
-            &remapped
-        } else {
-            buf
-        };
         if honor_transparency {
             let r = self.last_frame.as_deref().unwrap();
             let t = trans as u8;
             for y in y_start..y_start + height {
-                let row = &src[y * w + x_start..y * w + x_start + width];
+                let row = &buf[y * w + x_start..y * w + x_start + width];
                 let rref = &r[y * w + x_start..y * w + x_start + width];
                 for ((o, &p), &q) in self.tmpl[..width].iter_mut().zip(row).zip(rref) {
                     *o = if p == q { t } else { p };
@@ -286,7 +234,7 @@ impl<W: Write> GifWriter<W> {
             }
         } else {
             for y in y_start..y_start + height {
-                self.lzw.encode(&src[y * w + x_start..y * w + x_start + width]);
+                self.lzw.encode(&buf[y * w + x_start..y * w + x_start + width]);
             }
         }
         let data = self.lzw.flush();

@@ -394,9 +394,9 @@ fn gif_stage_times() {
     let idx: Vec<IndexedFrame> = frames.iter().map(|f| u.map(f)).collect();
     let t_use = t.elapsed();
     let t = Instant::now();
-    let mut w = GifWriter::new(Vec::new(), 800, 600, 0).unwrap();
+    let mut w = GifWriter::new(Vec::new(), 800, 600, *u.palette(), 0).unwrap();
     for (i, f) in idx.iter().enumerate() {
-        w.write_frame(f, u.palette(), i as i64, 1, Rational::new(1, 25)).unwrap();
+        w.write_frame(f, i as i64, 1, Rational::new(1, 25)).unwrap();
     }
     let out = w.finish().unwrap();
     let t_enc = t.elapsed();

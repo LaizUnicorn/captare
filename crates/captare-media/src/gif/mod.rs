@@ -45,12 +45,12 @@ where
     let pal = gen_.palette().ok_or_else(|| anyhow::anyhow!("GIF without frames"))?;
     drop(gen_);
     let mut user = PaletteUse::new(pal);
-    let mut gif = GifWriter::new(out, width, height, 0)?;
+    let mut gif = GifWriter::new(out, width, height, *user.palette(), 0)?;
     for f in source()? {
         let f = f?;
         anyhow::ensure!(f.width == width && f.height == height, "frame size {}x{} in a {width}x{height} GIF", f.width, f.height);
         let indexed = user.map(&f);
-        gif.write_frame(&indexed, user.palette(), f.pts, frame_duration, time_base)?;
+        gif.write_frame(&indexed, f.pts, frame_duration, time_base)?;
     }
     gif.finish()
 }
