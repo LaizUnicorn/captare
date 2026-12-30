@@ -34,7 +34,7 @@
 //! returns samples (FFmpeg's output held no -0 in any of 365 test files).
 //!
 //! Follows FFmpeg n9.1 libavutil/tx.c (split_radix_permutation, ff_tx_gen_ptwo_revtab) and
-//! libavutil/tx_template.c (ff_tx_init_tab_N, ff_tx_fft2/4/8/16_ns, DECL_SR_CODELET,
+//! libavutil/tx_template.c (ff_tx_init_tab_N, ff_tx_fft4/8/16_ns, DECL_SR_CODELET,
 //! ff_tx_fft_sr_combine, ff_tx_mdct_init, ff_tx_mdct_gen_exp, ff_tx_mdct_inv, ff_tx_mdct_fwd)
 //! and for the 15xM inverse libavutil/tx.c (mulinv, ff_tx_gen_compound_mapping) and
 //! tx_template.c (ff_tx_init_tab_53, fft3, DECL_FFT5 fft5_m1/m2/m3, fft15,
@@ -145,15 +145,6 @@ fn transform(z: &mut [Complex], a0: usize, a1: usize, a2: usize, a3: usize, wre:
     butterflies(z, a0, a1, a2, a3, &mut t);
 }
 
-/// `ff_tx_fft2_ns` (in place).
-fn fft2(z: &mut [Complex]) {
-    let (tre, d0re) = bf(z[0].re, z[1].re);
-    let (tim, d0im) = bf(z[0].im, z[1].im);
-    z[0].re = d0re;
-    z[0].im = d0im;
-    z[1] = Complex { re: tre, im: tim };
-}
-
 /// `ff_tx_fft4_ns` (in place).
 fn fft4(z: &mut [Complex]) {
     let s = [z[0], z[1], z[2], z[3]];
@@ -226,11 +217,10 @@ fn sr_combine(z: &mut [Complex], cos: &[f32], len: usize) {
 }
 
 /// `ff_tx_fftN_ns`: the in-place split-radix FFT of `z.len()` points (a power of two,
-/// 2 ..= 131072) on input already permuted by the codelet's map.
+/// 4 ..= 131072) on input already permuted by the codelet's map.
 pub fn fft_ns(z: &mut [Complex]) {
     let n = z.len();
     match n {
-        2 => fft2(z),
         4 => fft4(z),
         8 => fft8(z),
         16 => fft16(z),
@@ -348,8 +338,8 @@ struct Pfa {
     tmp: Vec<Complex>,
 }
 
-/// A float MDCT of `len` coefficients (`AV_TX_FLOAT_MDCT`; `len` a power of two, 4 ..=
-/// 262144, or for the inverse 30 * 2^k): inverse = `len` coefficients -> the `len` middle
+/// A float MDCT of `len` coefficients (`AV_TX_FLOAT_MDCT`; `len` a power of two, 8 ..=
+/// 262144, or for the inverse 30 * 2^k, k >= 2): inverse = `len` coefficients -> the `len` middle
 /// samples (the "half" IMDCT FFmpeg returns), forward = `2 len` samples -> `len`
 /// coefficients.
 pub struct Mdct {
@@ -391,26 +381,23 @@ impl Mdct {
         if !len.is_power_of_two() {
             return Mdct::new_pfa15(len, inv, scale);
         }
-        assert!((4..=2 * MAX_FFT).contains(&len), "unsupported MDCT length {len}");
+        assert!((8..=2 * MAX_FFT).contains(&len), "unsupported MDCT length {len}");
         let n = len >> 1;
         // ff_tx_init_subtx(.., FFT, INPLACE | PRESHUFFLE, map_dir = inv ? GATHER : SCATTER)
         let map = ptwo_revtab(n, inv, !inv);
         let exp = mdct_gen_exp(len, scale, if inv { Some(&map) } else { None });
         let map = if inv { map.iter().map(|&m| m << 1).collect() } else { map };
-        for k in 3..=(n.trailing_zeros() as usize) {
-            sr_tab(1 << k);
-        }
         Mdct { len, inv, map, exp, z: vec![Complex::default(); n], pfa: None }
     }
 
     /// `ff_tx_mdct_pfa_init` for the `mdct_pfa_15xM_inv` codelet (factor 15, the
     /// split-radix `fftM_ns` sub-transform): the codelet `-cpuflags 0` picks for an inverse
-    /// MDCT of 30 * 2^k (k >= 1).
+    /// MDCT of 30 * 2^k (k >= 2).
     fn new_pfa15(len: usize, inv: bool, scale: f32) -> Mdct {
         const N: usize = 15;
         let half = len >> 1;
         let m = half / N;
-        assert!(inv && half.is_multiple_of(N) && m.is_power_of_two() && (2..=MAX_FFT).contains(&m), "unsupported MDCT length {len}");
+        assert!(inv && half.is_multiple_of(N) && m.is_power_of_two() && (4..=MAX_FFT).contains(&m), "unsupported MDCT length {len}");
         // ff_tx_init_subtx(.., FFT, INPLACE | PRESHUFFLE, map_dir = SCATTER, m): fftM_ns
         let sub_map = ptwo_revtab(m, true, true);
         // ff_tx_gen_compound_mapping(s, NULL (gather), inv, N, m)
@@ -441,11 +428,6 @@ impl Mdct {
         }
         let exp = mdct_gen_exp(len, scale, Some(&in_map));
         let map = in_map.iter().map(|&v| v << 1).collect();
-        // ff_tx_init_tabs(len / sub_len) and the sub-transform's tables
-        tab_53();
-        for k in 3..=(m.trailing_zeros() as usize) {
-            sr_tab(1 << k);
-        }
         let pfa = Pfa { m, sub_map, out_map, tmp: vec![Complex::default(); half] };
         Mdct { len, inv, map, exp, z: Vec::new(), pfa: Some(pfa) }
     }
@@ -563,7 +545,7 @@ mod tests {
     /// The inverse MDCT against its definition (`ff_tx_mdct_naive_inv`) in double precision.
     #[test]
     fn inverse_matches_definition() {
-        for len in [8usize, 16, 32, 64, 128, 256, 1024, 60, 120, 240, 480, 960] {
+        for len in [8usize, 16, 32, 64, 128, 256, 1024, 120, 240, 480, 960] {
             let scale = 1.0f32 / len as f32;
             let mut m = Mdct::new(len, true, scale);
             let src: Vec<f32> = (0..len).map(|i| ((i * 7919 % 113) as f32 - 56.0) / 17.0).collect();
