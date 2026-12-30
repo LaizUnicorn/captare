@@ -7,9 +7,7 @@
 //! lame_encode_buffer_float one frame (lame_get_framesize samples) at a time, the last frame
 //! short, then lame_encode_flush.
 //!
-//! [`Encoder::initial_padding`], [`Encoder::encoder_delay`] and [`Encoder::padding`] are what
-//! FFmpeg reports: the encoder's initial_padding, and the delay/padding its mp3 muxer writes
-//! into the LAME tag from the packets' skip-samples side data.
+//! [`Encoder::encoder_delay`] is the delay FFmpeg's mp3 muxer writes into the LAME tag.
 
 use std::ffi::c_int;
 
@@ -60,10 +58,6 @@ pub struct Encoder {
     pending: Vec<f32>,
     /// Encoded bytes not yet split into frames.
     out: Vec<u8>,
-    /// MP3 frames handed out so far (FFmpeg's packets).
-    frames: u64,
-    /// Samples per channel given so far.
-    samples: u64,
     got_input: bool,
     flushed: bool,
 }
@@ -92,8 +86,6 @@ impl Encoder {
             initial_padding: 0,
             pending: Vec::new(),
             out: Vec::new(),
-            frames: 0,
-            samples: 0,
             got_input: false,
             flushed: false,
         };
@@ -124,29 +116,11 @@ impl Encoder {
         self.frame_size
     }
 
-    /// FFmpeg's initial_padding: LAME's encoder delay + 528 + 1 (the decoder delay).
-    pub fn initial_padding(&self) -> u32 {
-        self.initial_padding
-    }
-
     /// The encoder delay FFmpeg's mp3 muxer writes into the LAME tag: the first packet's
-    /// skip samples (min(initial_padding, its samples)) - 529.
+    /// skip samples - 529. FFmpeg's initial_padding is LAME's encoder delay + 528 + 1 (the
+    /// decoder delay).
     pub fn encoder_delay(&self) -> u32 {
-        let first = (self.frame_size as u64).min(self.samples + self.initial_padding as u64);
-        (self.initial_padding as u64).min(first).saturating_sub(529) as u32
-    }
-
-    /// The padding FFmpeg's mp3 muxer writes into the LAME tag, once flushed: the samples the
-    /// last packets carry beyond the input (their discard padding) + 529, or 0 when none.
-    pub fn padding(&self) -> u32 {
-        let carried = self.frames * self.frame_size as u64;
-        let real = self.samples + self.initial_padding as u64;
-        if carried > real { (carried - real + 529) as u32 } else { 0 }
-    }
-
-    /// MP3 frames produced so far.
-    pub fn frames(&self) -> u64 {
-        self.frames
+        self.initial_padding.min(self.frame_size as u32).saturating_sub(529)
     }
 
     /// Encode interleaved float samples (-1..1); returns the whole MP3 frames ready so far.
@@ -214,7 +188,6 @@ impl Encoder {
             bail!("lame_encode_buffer_float failed ({res})");
         }
         self.out.extend_from_slice(&buf[..res as usize]);
-        self.samples += n as u64;
         self.got_input = true;
         Ok(())
     }
@@ -228,7 +201,6 @@ impl Encoder {
                 break;
             }
             pos += len;
-            self.frames += 1;
         }
         self.out.drain(..pos).collect()
     }
@@ -291,8 +263,8 @@ mod tests {
     }
 
     /// The audio frames of ffmpeg's .mp3 (ID3v2 and its Xing/Info frame skipped) and the
-    /// LAME tag's delay and padding.
-    fn split_ref(d: &[u8]) -> (Vec<u8>, u32, u32) {
+    /// LAME tag's delay.
+    fn split_ref(d: &[u8]) -> (Vec<u8>, u32) {
         let mut pos = 0;
         if &d[..3] == b"ID3" {
             let size = ((d[6] as usize) << 21) | ((d[7] as usize) << 14) | ((d[8] as usize) << 7) | d[9] as usize;
@@ -302,7 +274,7 @@ mod tests {
         let xing = &d[pos..pos + len];
         let off = xing.windows(4).position(|w| w == b"Xing" || w == b"Info").expect("Xing frame");
         let v = ((xing[off + 141] as u32) << 16) | ((xing[off + 142] as u32) << 8) | xing[off + 143] as u32;
-        (d[pos + len..].to_vec(), v >> 12, v & 0xfff)
+        (d[pos + len..].to_vec(), v >> 12)
     }
 
     fn snr_db(reference: &[f32], test: &[f32]) -> f64 {
@@ -335,7 +307,7 @@ mod tests {
         let refp = dir.join("ref.mp3");
         run(ff, &["-f", "f32le", "-ar", &rs, "-ac", &cs, "-i", raw.to_str().unwrap(), "-c:a", "libmp3lame", "-q:a", "2", "-f", "mp3", refp.to_str().unwrap()]);
         let input = f32s(&std::fs::read(&raw).unwrap());
-        let (ref_frames, ref_delay, ref_padding) = split_ref(&std::fs::read(&refp).unwrap());
+        let (ref_frames, ref_delay) = split_ref(&std::fs::read(&refp).unwrap());
 
         let mut enc = Encoder::new(rate, channels, 2.0).unwrap();
         let mut mine = Vec::new();
@@ -356,17 +328,13 @@ mod tests {
         let (mdec, rdec) = (f32s(&std::fs::read(&md).unwrap()), f32s(&std::fs::read(&rd).unwrap()));
         let between = snr_db(&rdec, &mdec);
         eprintln!(
-            "mp3 {name}: {} vs {} bytes identical={identical}, frames {nm} vs {nr} (counted {}), delay {} vs {ref_delay}, padding {} vs {ref_padding}, initial_padding {}, decoded SNR mine-vs-ref {between:.2} dB",
+            "mp3 {name}: {} vs {} bytes identical={identical}, frames {nm} vs {nr}, delay {} vs {ref_delay}, decoded SNR mine-vs-ref {between:.2} dB",
             mine.len(),
             ref_frames.len(),
-            enc.frames(),
-            enc.encoder_delay(),
-            enc.padding(),
-            enc.initial_padding()
+            enc.encoder_delay()
         );
         assert_eq!(nm, nr, "{name}: frame count");
-        assert_eq!(enc.frames() as usize, nm);
-        assert_eq!((enc.encoder_delay(), enc.padding()), (ref_delay, ref_padding), "{name}: delay/padding");
+        assert_eq!(enc.encoder_delay(), ref_delay, "{name}: delay");
         if !identical {
             assert!((mine.len() as f64 / ref_frames.len() as f64 - 1.0).abs() <= 0.03, "{name}: size");
             assert!(between > 30.0, "{name}: decoded SNR {between}");

@@ -1786,7 +1786,7 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
         Preset::Mp3 => {
             let a = audio.as_ref().context("no sound")?;
             let delay = match aenc.as_ref().map(|a| &a.enc) {
-                Some(AudioEncoder::Mp3 { enc, .. }) => (enc.initial_padding().min(enc.frame_size() as u32)).saturating_sub(529),
+                Some(AudioEncoder::Mp3 { enc, .. }) => enc.encoder_delay(),
                 _ => 576,
             };
             Muxer::Mp3(Mp3Writer::new(create(output)?, a.out_rate, a.out_channels as u16, delay)?)
@@ -2009,13 +2009,13 @@ fn animation(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mu
         match &mut anim {
             Anim::Webp(e) => {
                 if e.is_none() {
-                    *e = Some(captare_codecs::webp::AnimEncoder::new(f.width, f.height, captare_codecs::webp::ffmpeg_quality(quality as f64), false, 0)?);
+                    *e = Some(captare_codecs::webp::AnimEncoder::new(f.width, f.height, captare_codecs::webp::ffmpeg_quality(quality as f64))?);
                 }
                 // libwebp_anim: timestamp_ms = tb.num * pts * 1000 / tb.den, in integers.
                 let ms = (tb.num * f.pts * 1000 / tb.den) as i32;
                 let e = e.as_mut().context("no WebP encoder")?;
                 if f.format == PixelFormat::Yuv420p {
-                    e.add_frame_yuv(&f.planes[0], &f.planes[1], &f.planes[2], f.strides[0], f.strides[1], None, ms)?;
+                    e.add_frame_yuv(&f.planes[0], &f.planes[1], &f.planes[2], f.strides[0], f.strides[1], ms)?;
                 } else {
                     e.add_frame(&f.planes[0], f.strides[0], ms)?;
                 }
@@ -2035,7 +2035,7 @@ fn animation(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mu
         bail!("no pictures in the chosen part of {}", input.display());
     }
     match anim {
-        Anim::Webp(Some(e)) => std::fs::write(output, e.finish(None)?).with_context(|| format!("writing {}", output.display()))?,
+        Anim::Webp(Some(e)) => std::fs::write(output, e.finish()?).with_context(|| format!("writing {}", output.display()))?,
         Anim::Apng(Some(w)) => {
             w.finish()?.flush()?;
             if let Some(s) = sar.filter(|s| s.num != 0 && s.num <= u32::MAX as i64 && s.den <= u32::MAX as i64) {

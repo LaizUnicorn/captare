@@ -120,14 +120,14 @@ pub fn animate(input: &Path, output: &Path, kind: Animation, fps: u32, up: Upsca
 
 #[cfg(feature = "worker")]
 fn webp(input: &Path, output: &Path, fps: u32, w: u32, h: u32, scaler: &Option<Scaler>) -> Result<()> {
-    let mut enc = captare_codecs::webp::AnimEncoder::new(w, h, captare_codecs::webp::ffmpeg_quality(75.0), false, 0)?;
+    let mut enc = captare_codecs::webp::AnimEncoder::new(w, h, captare_codecs::webp::ffmpeg_quality(75.0))?;
     for f in pictures(input, fps, scaler)? {
         let f = f?;
         // libwebp_anim: timestamp_ms = pts * 1000 * tb, in integers.
         let ms = (f.pts * 1000 / fps as i64) as i32;
         enc.add_frame(&f.planes[0], f.strides[0], ms)?;
     }
-    let data = enc.finish(None)?;
+    let data = enc.finish()?;
     std::fs::write(output, data).with_context(|| format!("writing {}", output.display()))
 }
 
