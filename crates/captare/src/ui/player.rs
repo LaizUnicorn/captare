@@ -62,7 +62,7 @@ pub fn is_video_entry(kind: captare_core::history::EntryKind, file_name: &str) -
 
 /// Image formats gpui can't draw.
 fn only_helper(file: &Path) -> bool {
-    has_ext(file, &["avif", "heic", "heif", "jxl", "jp2", "j2k", "j2c"])
+    has_ext(file, &["avif", "heic", "heif", "jxl"])
 }
 
 fn has_ext(file: &Path, ext: &[&str]) -> bool {
@@ -538,8 +538,8 @@ fn read(path: &Path) -> anyhow::Result<(Media, Option<(u32, u32)>)> {
 /// A stuck media helper is ended after this long.
 const STILL_WAIT: Duration = Duration::from_secs(60);
 
-/// `captare-media still`: a picture only the media helper can read (AVIF, HEIF, JPEG XL,
-/// JPEG 2000), as BGRA, within Captare's image limits.
+/// `captare-media still`: a picture only the media helper can read (AVIF, HEIF, JPEG XL),
+/// as BGRA, within Captare's image limits.
 fn decode_still(helper: &Path, path: &Path) -> anyhow::Result<image::RgbaImage> {
     use anyhow::Context as _;
     use std::io::Read;

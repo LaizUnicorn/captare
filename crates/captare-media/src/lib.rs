@@ -19,7 +19,6 @@ pub mod gif;
 pub mod mux;
 pub mod remux;
 pub mod soundmux;
-pub mod jpeg2000;
 
 #[cfg(feature = "platform")]
 pub mod lossless;

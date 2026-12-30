@@ -1,9 +1,7 @@
-//! Still pictures that Captare's viewer can't draw itself (AVIF, HEIC/HEIF, JPEG XL,
-//! JPEG 2000), decoded to BGRA, in place of FFmpeg (which read them as a one-picture video and
-//! turned them upright).
+//! Still pictures that Captare's viewer can't draw itself (AVIF, HEIC/HEIF, JPEG XL),
+//! decoded to BGRA, in place of FFmpeg (which read them as a one-picture video and turned them
+//! upright).
 //!
-//! - JPEG 2000 (JP2 files and J2K codestreams), on every system: captare-media's own decoder,
-//!   [`crate::jpeg2000`], ported from OpenJPEG.
 //! - Windows: WIC, so whatever image extensions are installed (HEIF and AV1 Video Extensions
 //!   for HEIC and AVIF, the JPEG XL extension, built into newer Windows). The orientation WIC
 //!   reports (`System.Photo.Orientation`) is applied.
@@ -24,10 +22,6 @@ pub type Decoded = (u32, u32, Vec<u8>);
 pub fn decode(path: &Path, max_pixels: u64) -> Result<Decoded> {
     #[cfg(windows)]
     {
-        // JPEG 2000: Windows has no decoder; captare-media has its own.
-        if starts_jp2(path) {
-            return jp2::decode(path, max_pixels);
-        }
         wic::decode(path, max_pixels)
     }
     #[cfg(target_os = "linux")]
@@ -36,19 +30,9 @@ pub fn decode(path: &Path, max_pixels: u64) -> Result<Decoded> {
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        if starts_jp2(path) {
-            return jp2::decode(path, max_pixels);
-        }
+        let _ = (path, max_pixels);
         bail!("pictures like this can't be decoded on this system")
     }
-}
-
-/// Whether the file starts like a JP2 file or a J2K codestream.
-#[cfg(not(target_os = "linux"))]
-fn starts_jp2(path: &Path) -> bool {
-    use std::io::Read;
-    let mut head = [0u8; 12];
-    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && jp2::is_jp2(&head)
 }
 
 /// The bytes a `w`x`h` BGRA picture takes, once it is known to be within the limit.
@@ -105,8 +89,6 @@ mod wic {
             "avif" => ("AVIF", "the AV1 Video Extension and the HEIF Image Extensions"),
             "heic" | "heif" => ("HEIF", "the HEIF Image Extensions and the HEVC Video Extensions"),
             "jxl" => ("JPEG XL", "the JPEG XL Image Extension"),
-            // A JPEG 2000 file never gets here (see `decode`): the name is wrong.
-            "jp2" | "j2k" | "j2c" => return anyhow!("this is not a JPEG 2000 picture"),
             _ => ("these", "a decoder"),
         };
         anyhow!("Windows can't read {kind} pictures: they need {need} from the Microsoft Store")
@@ -585,12 +567,10 @@ mod linux {
         let head = &head[..n];
         if head.starts_with(&[0xff, 0x0a]) || head.starts_with(b"\0\0\0\x0cJXL \r\n\x87\n") {
             jxl(path, max_pixels)
-        } else if super::jp2::is_jp2(head) {
-            super::jp2::decode(path, max_pixels)
         } else if head.get(4..8) == Some(b"ftyp") {
             heif(path, max_pixels)
         } else {
-            bail!("this is not an AVIF, HEIF, JPEG XL or JPEG 2000 picture")
+            bail!("this is not an AVIF, HEIF or JPEG XL picture")
         }
     }
 
@@ -822,92 +802,6 @@ mod linux {
 
 }
 
-/// JPEG 2000 (JP2 files and J2K codestreams), decoded by captare-media's own decoder
-/// ([`crate::jpeg2000`], ported from OpenJPEG) on every system.
-mod jp2 {
-    use std::path::Path;
-
-    use anyhow::{Context, Result, bail};
-
-    use super::{Decoded, buffer, checked};
-    use crate::jpeg2000::{ColorSpace, Component, Image};
-
-    /// The largest file read (the whole file is held in memory).
-    const MAX_FILE: u64 = 1 << 30;
-
-    /// Whether `head` (the file's first bytes) starts a JP2 file or a J2K codestream.
-    pub(super) fn is_jp2(head: &[u8]) -> bool {
-        head.starts_with(b"\0\0\0\x0cjP  \r\n\x87\n") || head.starts_with(&[0xff, 0x4f, 0xff, 0x51])
-    }
-
-    pub(super) fn decode(path: &Path, max_pixels: u64) -> Result<Decoded> {
-        if std::fs::metadata(path).with_context(|| format!("{} can't be opened", path.display()))?.len() > MAX_FILE {
-            bail!("the file is too large");
-        }
-        let data = std::fs::read(path).with_context(|| format!("{} can't be opened", path.display()))?;
-        let img = crate::jpeg2000::decode(&data, max_pixels)?;
-        drop(data);
-        to_bgra(&img, max_pixels)
-    }
-
-    /// A component's value at full-size `(x, y)`, as 0-255.
-    fn sample(c: &Component, x: u32, y: u32, dx0: u32, dy0: u32) -> i32 {
-        let cx = ((x as u64 * dx0 as u64) / c.dx.max(1) as u64).min(c.w as u64 - 1) as usize;
-        let cy = ((y as u64 * dy0 as u64) / c.dy.max(1) as u64).min(c.h as u64 - 1) as usize;
-        let mut v = c.data[cy * c.w as usize + cx] as i64;
-        let prec = c.prec.clamp(1, 31);
-        if c.sgnd {
-            v += 1 << (prec - 1);
-        }
-        let v = if prec > 8 { (v + (1 << (prec - 9))) >> (prec - 8) } else { (v * 255) / ((1 << prec) - 1) };
-        v.clamp(0, 255) as i32
-    }
-
-    fn to_bgra(img: &Image, max_pixels: u64) -> Result<Decoded> {
-        let comps = &img.comps[..];
-        let n = comps.len();
-        if n == 0 {
-            bail!("the picture has no colour");
-        }
-        for c in comps {
-            if c.w == 0 || c.h == 0 || c.data.len() < c.w as usize * c.h as usize {
-                bail!("the picture was not decoded");
-            }
-        }
-        let first = &comps[0];
-        let (w, h) = (first.w, first.h);
-        let len = checked(w, h, max_pixels)?;
-        let ycc = n >= 3
-            && (img.color_space == ColorSpace::Sycc
-                || (img.color_space == ColorSpace::Unspecified && (comps[1].dx > first.dx || comps[1].dy > first.dy)));
-        if matches!(img.color_space, ColorSpace::Eycc | ColorSpace::Cmyk) {
-            bail!("JPEG 2000 pictures in this colour space can't be shown");
-        }
-        let gray = n < 3;
-        let alpha = if gray { comps.get(1) } else { comps.get(3) };
-        let mut px = buffer(len)?;
-        let (dx0, dy0) = (first.dx.max(1), first.dy.max(1));
-        for y in 0..h {
-            for x in 0..w {
-                let (r, g, b) = if gray {
-                    let v = sample(first, x, y, dx0, dy0);
-                    (v, v, v)
-                } else if ycc {
-                    let (yy, cb, cr) = (sample(first, x, y, dx0, dy0) as f32, sample(&comps[1], x, y, dx0, dy0) as f32 - 128.0, sample(&comps[2], x, y, dx0, dy0) as f32 - 128.0);
-                    let c = |v: f32| v.round().clamp(0.0, 255.0) as i32;
-                    (c(yy + 1.402 * cr), c(yy - 0.344136 * cb - 0.714136 * cr), c(yy + 1.772 * cb))
-                } else {
-                    (sample(first, x, y, dx0, dy0), sample(&comps[1], x, y, dx0, dy0), sample(&comps[2], x, y, dx0, dy0))
-                };
-                let a = alpha.map_or(255, |c| sample(c, x, y, dx0, dy0));
-                let o = (y as usize * w as usize + x as usize) * 4;
-                px[o..o + 4].copy_from_slice(&[b as u8, g as u8, r as u8, a as u8]);
-            }
-        }
-        Ok((w, h, px))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Pictures are made with the reference FFmpeg (`CAPTARE_REF_FFMPEG`) and, on Windows,
@@ -983,8 +877,6 @@ mod tests {
         Some(px)
     }
 
-    /// JPEG 2000 YCbCr is read the same on both systems (Captare's port of OpenJPEG).
-    const JP2_RANGE: &str = "FFmpeg writes limited-range YCbCr into JPEG 2000 and reads all of it as limited; the standard's sYCC, as openjpeg reads it, is full range";
     struct Sample {
         name: &'static str,
         /// What the decode is compared with: FFmpeg's decode, or the source when FFmpeg
@@ -1019,9 +911,6 @@ mod tests {
         Sample { name: "even-identity.avif", against: "ffmpeg", max: 6, mean: 1.0, windows_gap: None, linux_gap: None },
         Sample { name: "even-bt709-10bit.avif", against: "ffmpeg", max: 6, mean: 1.0, windows_gap: None, linux_gap: None },
         Sample { name: "even-yuv444.avif", against: "ffmpeg", max: 20, mean: 0.5, windows_gap: None, linux_gap: None },
-        Sample { name: "rgb-lossless.jp2", against: "ffmpeg", max: 0, mean: 0.0, windows_gap: None, linux_gap: None },
-        Sample { name: "rgba-lossless.jp2", against: "ffmpeg", max: 0, mean: 0.0, windows_gap: None, linux_gap: None },
-        Sample { name: "yuv420.jp2", against: "ffmpeg", max: 140, mean: 1.5, windows_gap: Some(JP2_RANGE), linux_gap: Some(JP2_RANGE) },
         // WIC's encoder writes BT.709 and leaves the matrix unspecified. FFmpeg crops its
         // odd-sized HEIF to an even size, so that one is compared with the source instead.
         Sample { name: "wic.heic", against: "source", max: 140, mean: 3.0, windows_gap: Some("the source is BT.709 in a file with an unspecified matrix, read as BT.601 as FFmpeg does; and WIC shifts odd-sized 4:2:0 pictures by a pixel"), linux_gap: Some("the source is BT.709 in a file with an unspecified matrix; libheif, like FFmpeg, reads it as BT.601") },
@@ -1084,9 +973,6 @@ mod tests {
         enc(&src, "even-bt709-10bit.avif", &[&["-vf", "setparams=color_primaries=bt709:color_trc=iec61966-2-1,crop=96:60:0:0"][..], &aom[..], &["-pix_fmt", "yuv444p10le", "-color_range", "tv", "-colorspace", "bt709"]].concat(), &[]);
         enc(&src, "bt709.avif", &[&srgb[..], &aom[..], &["-pix_fmt", "yuv420p", "-color_range", "pc", "-colorspace", "bt709"]].concat(), &[]);
         enc(&src_a, "alpha.avif", &[&["-filter_complex", "[0:v]setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=smpte170m:range=pc,format=yuv420p[c];[0:v]alphaextract,setparams=colorspace=smpte170m:range=pc,format=gray[a]", "-map", "[c]", "-map", "[a]"][..], &aom[..]].concat(), &[]);
-        enc(&src, "rgb-lossless.jp2", &["-c:v", "jpeg2000", "-pix_fmt", "rgb24", "-pred", "dwt53"], &[]);
-        enc(&src_a, "rgba-lossless.jp2", &["-c:v", "jpeg2000", "-pix_fmt", "rgba", "-pred", "dwt53"], &[]);
-        enc(&src, "yuv420.jp2", &["-c:v", "jpeg2000", "-pix_fmt", "yuv420p"], &[]);
         // A rotated AVIF: FFmpeg's muxer writes no `irot`, so one is put in by hand.
         if let Ok(plain) = std::fs::read(dir.join("yuv420.avif"))
             && let Some(rotated) = with_irot(&plain, 1)

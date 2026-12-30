@@ -369,7 +369,7 @@ On **Windows**, the packages are built for 64-bit (x64) systems and tested on Wi
 - **GStreamer** / **PipeWire** (Linux) and **Media Foundation** (Windows) for recording and
   decoding; **x264**, **x265**, **libvpx**, **SVT-AV1**, **Opus**, **LAME** and **libwebp**
   for encoding, and **libvpx**, **dav1d** and **libde265** for decoding, with parts of
-  **FFmpeg** and **OpenJPEG** (JPEG 2000 decoding) ported to Rust ([NOTICE](NOTICE));
+  **FFmpeg** ported to Rust ([NOTICE](NOTICE));
   **Tesseract** for text recognition.
 - Developed with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI
   coding assistant.

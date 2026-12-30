@@ -15,6 +15,9 @@ About page and, when there is an update, in the update window.
 - Analyze Image no longer offers Amazon Web Services (Amazon Bedrock). If your settings name it,
   Analyze Image says so: choose another provider there, then click Save Settings. Captare
   doesn't delete the Bedrock keys you saved, so deactivate them in AWS if nothing else uses them
+- Captare no longer shows JPEG 2000 pictures (.jp2, .j2k, .j2c), which version 0.1.20 added.
+  The History preview and the Video Player now treat them like any other format Captare can't
+  read. To view one in Captare, convert it to PNG or JPEG in another program
 
 ## 0.1.48 - 2026-12-29
 

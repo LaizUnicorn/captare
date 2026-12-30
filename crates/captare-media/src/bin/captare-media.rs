@@ -17,7 +17,7 @@ const USAGE: &str = "captare-media - Captare's media helper
 Usage:
   captare-media pictures --from SECS --size WxH --fps F INPUT   BGRA pictures to stdout
   captare-media picture --at SECS --width W INPUT               one RGBA picture to stdout (8-byte size header)
-  captare-media still --max-pixels N INPUT                      an AVIF/HEIF/JPEG XL/JPEG 2000 picture as BGRA to stdout (8-byte size header)
+  captare-media still --max-pixels N INPUT                      an AVIF/HEIF/JPEG XL picture as BGRA to stdout (8-byte size header)
   captare-media probe INPUT                                     key=value lines: duration, width, height, fps, codec, audio
   captare-media sound --from SECS INPUT                         48 kHz stereo s16le to stdout
                        Linux: --play 1 plays it on the default output instead

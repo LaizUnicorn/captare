@@ -205,10 +205,6 @@ pub fn vorbis(data: &[u8]) {
     d.flush();
 }
 
-pub fn jpeg2000(data: &[u8]) {
-    let _ = captare_media::jpeg2000::decode(data, 1 << 20);
-}
-
 /// The boxes of a HEIC or AVIF picture that say how its colors are meant.
 pub fn heif(data: &[u8]) {
     media::heif(data);

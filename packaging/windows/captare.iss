@@ -42,7 +42,6 @@ Source: "..\..\third_party\codecs\libwebp\COPYING"; DestDir: "{app}\licenses"; D
 Source: "..\..\third_party\codecs\dav1d\COPYING"; DestDir: "{app}\licenses"; DestName: "dav1d-COPYING.txt"; Flags: ignoreversion
 Source: "..\..\third_party\codecs\libde265\COPYING"; DestDir: "{app}\licenses"; DestName: "libde265-COPYING.txt"; Flags: ignoreversion
 Source: "..\..\third_party\codecs\lame\COPYING"; DestDir: "{app}\licenses"; DestName: "lame-COPYING.txt"; Flags: ignoreversion
-Source: "..\..\crates\captare-media\src\jpeg2000\LICENSE"; DestDir: "{app}\licenses"; DestName: "openjpeg-LICENSE.txt"; Flags: ignoreversion
 
 [InstallDelete]
 ; The FFmpeg that versions before captare-media brought along.
