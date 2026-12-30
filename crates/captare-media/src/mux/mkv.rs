@@ -1,7 +1,7 @@
 //! Matroska and WebM writer (what `ffmpeg -f matroska` / `-f webm` wrote).
 //!
 //! Follows FFmpeg's libavformat/matroskaenc.c (header, SeekHead, Info, Tracks, Tags, Clusters,
-//! SimpleBlock / BlockGroup, Cues, the trailer's fix-ups, the live mode), the parts of
+//! SimpleBlock / BlockGroup, Cues, the trailer's fix-ups), the parts of
 //! libavformat/mux.c it relies on (`avoid_negative_ts`, audio packets being keyframes),
 //! libavformat/av1.c (`ff_isom_write_av1c`, `ff_av1_filter_obus`), libavcodec/mpeg4audio.c
 //! (the AudioSpecificConfig sample rates) and libavcodec/opus/frame_duration_tab.c. Rust port
@@ -15,7 +15,7 @@
 
 use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
-use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -32,6 +32,9 @@ const MAX_SEEKENTRY_SIZE: u64 = 21;
 const MAX_CUETRACKPOS_SIZE: u64 = 40;
 const DURATION_STRING_LENGTH: usize = 19;
 const DURATION_SIMPLETAG_SIZE: usize = 2 + 1 + (2 + 1 + 8) + (2 + 1 + DURATION_STRING_LENGTH);
+/// Milliseconds and bytes per cluster before a new one starts.
+const CLUSTER_TIME_LIMIT: i64 = 5000;
+const CLUSTER_SIZE_LIMIT: usize = 5 * 1024 * 1024;
 const OPUS_SEEK_PREROLL: u64 = 80_000_000;
 const AV1_SANE_SEQUENCE_HEADER_MAX_BITS: u32 = 3138;
 const MAX_PCE_SIZE: u32 = 320;
@@ -118,16 +121,8 @@ pub struct MkvTrackOptions {
 pub struct MkvOptions {
     /// WebM: DocType `webm`, only VP8 / VP9 / AV1 / Vorbis / Opus, no CRC-32, no SegmentUID.
     pub webm: bool,
-    /// ffmpeg's `-live 1`: no Duration, no Cues, the Segment size left unknown, clusters of
-    /// at most 1 s / 32 KiB. Forced on by [`MkvWriter::new_streaming`].
-    pub live: bool,
     /// CRC-32 elements in the level 1 elements (`-write_crc32`, on for Matroska; WebM never).
     pub write_crc: bool,
-    /// Milliseconds per cluster before a new one starts (`-cluster_time_limit`); `None` =
-    /// ffmpeg's 5000 (1000 live).
-    pub cluster_time_limit: Option<i64>,
-    /// Bytes per cluster (`-cluster_size_limit`); `None` = 5 MiB (32 KiB live).
-    pub cluster_size_limit: Option<usize>,
     /// MuxingApp and WritingApp.
     pub app: String,
     /// Segment title.
@@ -144,10 +139,7 @@ impl Default for MkvOptions {
     fn default() -> MkvOptions {
         MkvOptions {
             webm: false,
-            live: false,
             write_crc: true,
-            cluster_time_limit: None,
-            cluster_size_limit: None,
             app: "Captare".into(),
             title: None,
             metadata: vec![("encoder".into(), "Captare".into())],
@@ -164,25 +156,6 @@ pub struct BlockExtra {
     /// `AV_PKT_DATA_SKIP_SAMPLES`), written as DiscardPadding. Negative values (the start
     /// half) are not written, as in ffmpeg.
     pub discard_padding: i64,
-}
-
-/// A writer for outputs that cannot seek (pipes): [`MkvWriter::new_streaming`].
-pub struct Unseekable<W: Write>(pub W);
-
-impl<W: Write> Write for Unseekable<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
-    }
-}
-
-impl<W: Write> Seek for Unseekable<W> {
-    fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "output is not seekable"))
-    }
 }
 
 struct TrackState {
@@ -251,7 +224,6 @@ pub struct MkvWriter<W: Write + Seek> {
     out: W,
     pos: u64,
     opts: MkvOptions,
-    seekable: bool,
     tracks: Vec<TrackState>,
     have_video: bool,
     segment_offset: u64,
@@ -265,8 +237,6 @@ pub struct MkvWriter<W: Write + Seek> {
     tags: Option<EbmlBuf>,
     tags_pos: u64,
     cluster: Option<Cluster>,
-    cluster_time_limit: i64,
-    cluster_size_limit: usize,
     cues: Vec<CuePoint>,
     cur_audio: Option<(Packet, BlockExtra)>,
     duration: i64,
@@ -280,14 +250,6 @@ impl MkvWriter<BufWriter<File>> {
     pub fn create(path: &Path, tracks: &[Track], webm: bool) -> Result<MkvWriter<BufWriter<File>>> {
         let f = File::create(path).with_context(|| format!("creating {}", path.display()))?;
         MkvWriter::new(BufWriter::new(f), tracks, webm)
-    }
-}
-
-impl<W: Write> MkvWriter<Unseekable<W>> {
-    /// A writer for a pipe or socket: ffmpeg's `-live 1` on a non-seekable output.
-    pub fn new_streaming(out: W, tracks: &[Track], mut opts: MkvOptions) -> Result<MkvWriter<Unseekable<W>>> {
-        opts.live = true;
-        MkvWriter::with_options(Unseekable(out), tracks, opts)
     }
 }
 
@@ -308,7 +270,6 @@ impl<W: Write + Seek> MkvWriter<W> {
         if opts.webm {
             opts.write_crc = false;
         }
-        let seekable = !opts.live;
         let mut rng = Rng::new();
         let segment_uid: [u8; 16] = {
             let a = rng.next().to_be_bytes();
@@ -361,14 +322,10 @@ impl<W: Write + Seek> MkvWriter<W> {
             });
         }
 
-        let (time_limit, size_limit) = if seekable { (5000, 5 * 1024 * 1024) } else { (1000, 32 * 1024) };
         let mut w = MkvWriter {
             out,
             pos: 0,
-            cluster_time_limit: opts.cluster_time_limit.unwrap_or(time_limit),
-            cluster_size_limit: opts.cluster_size_limit.unwrap_or(size_limit),
             opts,
-            seekable,
             tracks: states,
             have_video: false,
             segment_offset: 0,
@@ -418,13 +375,9 @@ impl<W: Write + Seek> MkvWriter<W> {
     fn master_tentative(&mut self, out: &mut EbmlBuf, id: u32, buf: &[u8]) -> u64 {
         let pos = self.pos + out.len() as u64;
         self.seekhead_entries.push((id, pos - self.segment_offset));
-        if self.seekable {
-            out.put_id(id);
-            out.put_length(buf.len() as u64, 0);
-            out.put_bytes(buf);
-        } else {
-            self.master_crc32(out, id, buf, 0);
-        }
+        out.put_id(id);
+        out.put_length(buf.len() as u64, 0);
+        out.put_bytes(buf);
         pos
     }
 
@@ -467,14 +420,12 @@ impl<W: Write + Seek> MkvWriter<W> {
             info.put_string(ID_MUXINGAPP, "Lavf");
             info.put_string(ID_WRITINGAPP, "Lavf");
         }
-        if !self.opts.live {
-            self.duration_offset = Some(info.len());
-            let metadata_duration = self.metadata_duration();
-            if metadata_duration > 0 {
-                info.put_float(ID_DURATION, rescale(metadata_duration, 1000, 1_000_000) as f64);
-            } else if self.seekable {
-                info.put_void(11);
-            }
+        self.duration_offset = Some(info.len());
+        let metadata_duration = self.metadata_duration();
+        if metadata_duration > 0 {
+            info.put_float(ID_DURATION, rescale(metadata_duration, 1000, 1_000_000) as f64);
+        } else {
+            info.put_void(11);
         }
         self.info_pos = self.master_tentative(&mut h, ID_INFO, &info.data.clone());
         self.info = info;
@@ -494,25 +445,16 @@ impl<W: Write + Seek> MkvWriter<W> {
         self.write_tag(&global, &mut tags, 0, None);
         for i in 0..self.tracks.len() {
             let md = self.tracks[i].opts.metadata.clone();
-            let reserved = if self.seekable { DURATION_SIMPLETAG_SIZE } else { 0 };
             let uid = self.tracks[i].uid;
-            self.write_tag(&md, &mut tags, reserved, Some(uid));
-            if self.seekable {
-                let t = tags.as_ref().map(|t| t.len()).unwrap_or(0);
-                self.tracks[i].duration_offset = Some(t - DURATION_SIMPLETAG_SIZE);
-            }
+            self.write_tag(&md, &mut tags, DURATION_SIMPLETAG_SIZE, Some(uid));
+            let t = tags.as_ref().map(|t| t.len()).unwrap_or(0);
+            self.tracks[i].duration_offset = Some(t - DURATION_SIMPLETAG_SIZE);
         }
         if let Some(t) = tags {
             self.tags_pos = self.master_tentative(&mut h, ID_TAGS, &t.data.clone());
             self.tags = Some(t);
         }
 
-        if !self.seekable {
-            // The SeekHead goes into its reserved room right away.
-            let sh = self.seekhead_bytes(reserved);
-            let at = self.seekhead_pos as usize;
-            h.data[at..at + sh.len()].copy_from_slice(&sh);
-        }
         self.emit(&h.data)?;
         Ok(())
     }
@@ -581,7 +523,6 @@ impl<W: Write + Seek> MkvWriter<W> {
     /// `mkv_write_track`.
     fn write_track(&mut self, i: usize, pb: &mut EbmlBuf) -> Result<()> {
         let webm = self.opts.webm;
-        let seekable = self.seekable;
         let st = &mut self.tracks[i];
         let t = st.track.clone();
         let o = st.opts.clone();
@@ -721,17 +662,11 @@ impl<W: Write + Seek> MkvWriter<W> {
                 let mut out_sr = 0f64;
                 if t.codec == Codec::Opus {
                     pb.put_uint(ID_SEEKPREROLL, OPUS_SEEK_PREROLL);
-                } else if t.codec == Codec::Aac {
-                    if t.extradata.is_empty() {
-                        if !seekable {
-                            bail!("Matroska: AAC without AudioSpecificConfig on a non-seekable output");
-                        }
-                    } else {
-                        let asc = parse_asc(&t.extradata)
-                            .context("Error parsing AAC extradata, unable to determine samplerate")?;
-                        sr = asc.0 as f64;
-                        out_sr = asc.1 as f64;
-                    }
+                } else if t.codec == Codec::Aac && !t.extradata.is_empty() {
+                    let asc = parse_asc(&t.extradata)
+                        .context("Error parsing AAC extradata, unable to determine samplerate")?;
+                    sr = asc.0 as f64;
+                    out_sr = asc.1 as f64;
                 }
                 pb.put_uint(ID_TRACKTYPE, 2);
                 let frame_size = o.frame_size.map(|f| f as i64).unwrap_or(match t.codec {
@@ -769,20 +704,15 @@ impl<W: Write + Seek> MkvWriter<W> {
         }
 
         // mkv_write_blockadditionmapping
-        if seekable {
-            pb.put_uint(ID_TRACKMAXBLKADDID, 0);
-            if t.is_video() {
-                pb.put_void(3 + 4 + 4);
-            }
+        pb.put_uint(ID_TRACKMAXBLKADDID, 0);
+        if t.is_video() {
+            pb.put_void(3 + 4 + 4);
         }
 
         // mkv_assemble_codecprivate + mkv_put_codecprivate
         let st = &mut self.tracks[i];
         st.codecpriv_offset = pb.len();
         let (cp, reserve) = codec_private(&t)?;
-        if reserve > 0 && !seekable && cp.is_empty() && t.codec == Codec::Av1 {
-            bail!("Matroska: AV1 without av1C on a non-seekable output");
-        }
         let max_payload = cp.len() as u32 + reserve;
         put_codecprivate(pb, max_payload, &cp);
         st.codecpriv_size = max_payload;
@@ -848,8 +778,8 @@ impl<W: Write + Seek> MkvWriter<W> {
         let new_cluster = self.cluster.as_ref().is_some_and(|cl| {
             let cluster_time = p.pts - cl.pts + ts_offset;
             let cluster_size = cl.buf.len();
-            cluster_size > self.cluster_size_limit
-                || cluster_time > self.cluster_time_limit
+            cluster_size > CLUSTER_SIZE_LIMIT
+                || cluster_time > CLUSTER_TIME_LIMIT
                 || (is_video && p.keyframe && cluster_size > 4 * 1024)
         });
         if new_cluster {
@@ -935,7 +865,7 @@ impl<W: Write + Seek> MkvWriter<W> {
         let cluster_pos = cl.pos;
 
         let st = &mut self.tracks[p.track];
-        if keyframe && self.seekable && (is_video || (!self.have_video && !st.has_cue)) && ts >= 0 {
+        if keyframe && (is_video || (!self.have_video && !st.has_cue)) && ts >= 0 {
             let cue = CuePoint { pts: ts, track: p.track, cluster_pos: cluster_pos - self.segment_offset, relative_pos };
             let mut idx = self.cues.len();
             while idx > 0 && self.cues[idx - 1].pts > ts {
@@ -987,9 +917,6 @@ impl<W: Write + Seek> MkvWriter<W> {
         }
         if self.cluster.is_some() {
             self.end_cluster()?;
-        }
-        if !self.seekable {
-            return Ok(());
         }
         let mut endpos = self.pos;
 

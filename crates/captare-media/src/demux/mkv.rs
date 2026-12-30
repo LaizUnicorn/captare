@@ -1,4 +1,4 @@
-//! Matroska and WebM reader, from files and from live streams.
+//! Matroska and WebM reader.
 //!
 //! Follows FFmpeg's libavformat/matroskadec.c: the header (EBML header, SeekHead, Info,
 //! Tracks, Tags, Cues), the track set-up (`matroska_parse_tracks`, `mka_parse_audio`,
@@ -10,8 +10,7 @@
 //!
 //! Elements of unknown size (a live Segment and Clusters, as GStreamer's `matroskamux
 //! streamable=true` writes them) end where an element that cannot be their child starts, as
-//! in FFmpeg. [`MkvReader::from_stream`] reads a pipe incrementally: each
-//! [`MkvReader::read_packet`] reads only as far as the next block.
+//! in FFmpeg.
 //!
 //! Matroska stores presentation times only: `Packet::dts` is the pts.
 
@@ -188,23 +187,18 @@ fn fail_to_anyhow(f: Fail) -> anyhow::Error {
     }
 }
 
-/// Buffered input that knows its absolute position and seeks when the source can.
-struct Src<R: Read> {
+/// Buffered input that knows its absolute position.
+struct Src<R: Read + Seek> {
     r: R,
     buf: Vec<u8>,
     start: usize,
     /// Absolute position of `buf[start]`.
     pos: u64,
     eof: bool,
-    seek: Option<fn(&mut R, u64) -> io::Result<u64>>,
-    len: Option<u64>,
+    len: u64,
 }
 
-fn seek_fn<R: Seek>(r: &mut R, pos: u64) -> io::Result<u64> {
-    r.seek(SeekFrom::Start(pos))
-}
-
-impl<R: Read> Src<R> {
+impl<R: Read + Seek> Src<R> {
     fn avail(&self) -> usize {
         self.buf.len() - self.start
     }
@@ -254,10 +248,8 @@ impl<R: Read> Src<R> {
 
     /// Reads exactly `n` bytes.
     fn take(&mut self, n: u64) -> PResult<Vec<u8>> {
-        if let Some(len) = self.len
-            && self.pos.saturating_add(n) > len
-        {
-            return Err(Fail::Truncated(len));
+        if self.pos.saturating_add(n) > self.len {
+            return Err(Fail::Truncated(self.len));
         }
         let n = usize::try_from(n).map_err(|_| Fail::Invalid(self.pos, "element too large".into()))?;
         if !self.fill(n)? {
@@ -273,25 +265,11 @@ impl<R: Read> Src<R> {
             self.consume(n as usize);
             return Ok(());
         }
-        if self.seek.is_some() {
-            let target = self.pos.saturating_add(n);
-            if let Some(len) = self.len
-                && target > len
-            {
-                return Err(Fail::Truncated(len));
-            }
-            self.seek_to(target)?;
-            return Ok(());
+        let target = self.pos.saturating_add(n);
+        if target > self.len {
+            return Err(Fail::Truncated(self.len));
         }
-        let mut left = n;
-        while left > 0 {
-            let chunk = left.min(1 << 20) as usize;
-            if !self.fill(chunk)? {
-                return Err(Fail::Truncated(self.pos + self.avail() as u64));
-            }
-            self.consume(chunk);
-            left -= chunk as u64;
-        }
+        self.seek_to(target)?;
         Ok(())
     }
 
@@ -302,10 +280,7 @@ impl<R: Read> Src<R> {
             self.pos = pos;
             return Ok(());
         }
-        let Some(f) = self.seek else {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "input is not seekable"));
-        };
-        f(&mut self.r, pos)?;
+        self.r.seek(SeekFrom::Start(pos))?;
         self.buf.clear();
         self.start = 0;
         self.pos = pos;
@@ -350,7 +325,7 @@ struct ClusterState {
 }
 
 /// Matroska / WebM demuxer.
-pub struct MkvReader<R: Read> {
+pub struct MkvReader<R: Read + Seek> {
     src: Src<R>,
     doc_type: String,
     time_scale: u64,
@@ -391,20 +366,12 @@ impl MkvReader<BufReader<File>> {
 }
 
 impl<R: Read + Seek> MkvReader<R> {
-    /// Reads the header of a seekable input (a file): SeekHead, Cues and Tags are used.
+    /// Reads the header of a file: SeekHead, Cues and Tags are used.
     pub fn new(mut r: R) -> Result<MkvReader<R>> {
         let start = r.stream_position()?;
         let len = r.seek(SeekFrom::End(0))?;
         r.seek(SeekFrom::Start(start))?;
-        let src = Src { r, buf: Vec::new(), start: 0, pos: start, eof: false, seek: Some(seek_fn::<R>), len: Some(len) };
-        MkvReader::init(src)
-    }
-}
-
-impl<R: Read> MkvReader<R> {
-    /// Reads the header of a stream that cannot seek (a pipe): blocks are read as they come.
-    pub fn from_stream(r: R) -> Result<MkvReader<R>> {
-        let src = Src { r, buf: Vec::new(), start: 0, pos: 0, eof: false, seek: None, len: None };
+        let src = Src { r, buf: Vec::new(), start: 0, pos: start, eof: false, len };
         MkvReader::init(src)
     }
 
@@ -604,58 +571,56 @@ impl<R: Read> MkvReader<R> {
             }
         }
 
-        // A seekable file: what the SeekHead points to past the first Cluster.
-        if self.src.seek.is_some() {
-            let resume = self.src.pos;
-            let mut visited: Vec<u64> = Vec::new();
-            let mut i = 0;
-            while i < seekhead.len() {
-                let (id, rel) = seekhead[i];
-                i += 1;
-                let pos = self.segment_start.saturating_add(rel);
-                let want = match id {
-                    ID_INFO => !have_info,
-                    ID_TRACKS => tracks_desc.is_none(),
-                    ID_TAGS => !have_tags,
-                    ID_CUES => self.cues_pos.is_none(),
-                    ID_SEEKHEAD => true,
-                    _ => false,
-                };
-                if !want || visited.contains(&pos) || visited.len() > 64 || self.src.len.is_some_and(|l| pos >= l) {
-                    continue;
-                }
-                visited.push(pos);
-                if id == ID_CUES {
-                    self.cues_pos = Some(pos);
-                    continue;
-                }
-                let r = (|| -> PResult<Option<Vec<u8>>> {
-                    self.src.seek_to(pos)?;
-                    let (eid, size, _) = self.src.element_header()?;
-                    if eid != id || size == UNKNOWN_SIZE || size > MAX_MASTER {
-                        return Ok(None);
-                    }
-                    Ok(Some(self.src.take(size)?))
-                })();
-                match r {
-                    Ok(Some(data)) => match id {
-                        ID_INFO => {
-                            self.parse_info(&data);
-                            have_info = true;
-                        }
-                        ID_TRACKS => tracks_desc = Some(parse_tracks(&data)),
-                        ID_TAGS => {
-                            raw_tags.extend(parse_tags(&data));
-                            have_tags = true;
-                        }
-                        _ => seekhead.extend(parse_seekhead(&data)),
-                    },
-                    Ok(None) => log::warn!("Matroska: SeekHead entry 0x{id:X} points to something else"),
-                    Err(e) => log::warn!("Matroska: SeekHead entry 0x{id:X} unreadable: {e:?}"),
-                }
+        // What the SeekHead points to past the first Cluster.
+        let resume = self.src.pos;
+        let mut visited: Vec<u64> = Vec::new();
+        let mut i = 0;
+        while i < seekhead.len() {
+            let (id, rel) = seekhead[i];
+            i += 1;
+            let pos = self.segment_start.saturating_add(rel);
+            let want = match id {
+                ID_INFO => !have_info,
+                ID_TRACKS => tracks_desc.is_none(),
+                ID_TAGS => !have_tags,
+                ID_CUES => self.cues_pos.is_none(),
+                ID_SEEKHEAD => true,
+                _ => false,
+            };
+            if !want || visited.contains(&pos) || visited.len() > 64 || pos >= self.src.len {
+                continue;
             }
-            self.src.seek_to(resume)?;
+            visited.push(pos);
+            if id == ID_CUES {
+                self.cues_pos = Some(pos);
+                continue;
+            }
+            let r = (|| -> PResult<Option<Vec<u8>>> {
+                self.src.seek_to(pos)?;
+                let (eid, size, _) = self.src.element_header()?;
+                if eid != id || size == UNKNOWN_SIZE || size > MAX_MASTER {
+                    return Ok(None);
+                }
+                Ok(Some(self.src.take(size)?))
+            })();
+            match r {
+                Ok(Some(data)) => match id {
+                    ID_INFO => {
+                        self.parse_info(&data);
+                        have_info = true;
+                    }
+                    ID_TRACKS => tracks_desc = Some(parse_tracks(&data)),
+                    ID_TAGS => {
+                        raw_tags.extend(parse_tags(&data));
+                        have_tags = true;
+                    }
+                    _ => seekhead.extend(parse_seekhead(&data)),
+                },
+                Ok(None) => log::warn!("Matroska: SeekHead entry 0x{id:X} points to something else"),
+                Err(e) => log::warn!("Matroska: SeekHead entry 0x{id:X} unreadable: {e:?}"),
+            }
         }
+        self.src.seek_to(resume)?;
         let Some(tracks_desc) = tracks_desc else {
             return Err(Fail::Invalid(self.segment_start, "no Tracks element".into()));
         };
@@ -952,7 +917,7 @@ impl<R: Read> MkvReader<R> {
 
     /// `matroska_resync`: looks for the next level 1 element.
     fn resync(&mut self) -> PResult<()> {
-        if self.src.seek.is_some() && self.resync_pos < self.src.pos {
+        if self.resync_pos < self.src.pos {
             self.src.seek_to(self.resync_pos + 1)?;
         } else if self.resync_pos == self.src.pos && !self.src.peek(1)?.is_empty() {
             // The element the last search found is itself damaged: not found again.
@@ -1363,9 +1328,6 @@ impl<R: Read> MkvReader<R> {
     /// (`matroska_read_seek` with `AVSEEK_FLAG_BACKWARD`). Packets of every track before that
     /// keyframe's time are skipped.
     pub fn seek(&mut self, secs: f64) -> Result<()> {
-        if self.src.seek.is_none() {
-            bail!("Matroska: cannot seek in a stream");
-        }
         if self.tracks.is_empty() {
             bail!("Matroska: no tracks");
         }
@@ -1428,7 +1390,7 @@ impl<R: Read> MkvReader<R> {
     /// header tells them apart, as for FFmpeg's parser. (The codec stays, which is how both are
     /// written; see [`crate::decode::is_mp2`].)
     pub fn telling_mp2(mut self) -> Result<Self> {
-        let Some(track) = self.tracks.iter().position(|t| t.codec == Codec::Mp3).filter(|_| self.src.seek.is_some()) else { return Ok(self) };
+        let Some(track) = self.tracks.iter().position(|t| t.codec == Codec::Mp3) else { return Ok(self) };
         for _ in 0..256 {
             // (What is broken here is told when it is read.)
             let Ok(Some(p)) = self.read_packet() else { break };
@@ -1448,9 +1410,6 @@ impl<R: Read> MkvReader<R> {
     /// To the first packet of the file, also those before its first keyframe, which FFmpeg's
     /// seeking leaves out.
     pub fn rewind(&mut self) -> Result<()> {
-        if self.src.seek.is_none() {
-            bail!("Matroska: cannot seek in a stream");
-        }
         self.rt.iter_mut().for_each(|rt| rt.end_timecode = 0);
         match self.first_cluster {
             Some(first) => self.reset_to(first).map_err(fail_to_anyhow),
@@ -2181,7 +2140,7 @@ fn parse_tracks(data: &[u8]) -> Vec<TrackDesc> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mux::mkv::{MkvWriter, Unseekable};
+    use crate::mux::mkv::MkvWriter;
     use std::io::Cursor;
     use std::path::PathBuf;
     use std::process::Command;
@@ -2303,11 +2262,10 @@ mod tests {
     }
 
     /// Our reader into our writer, bit-exact as ffmpeg `-fflags +bitexact -c copy`.
-    fn remux_ours(src: &Path, dst: &Path, webm: bool, live: bool) {
+    fn remux_ours(src: &Path, dst: &Path, webm: bool) {
         let mut r = MkvReader::open(src).unwrap();
         let mut opts = r.writer_options(webm, "Lavf");
         opts.bitexact = true;
-        opts.live = live;
         opts.metadata.retain(|(k, _)| !k.eq_ignore_ascii_case("encoder"));
         let tracks = r.tracks().to_vec();
         let f = std::io::BufWriter::new(File::create(dst).unwrap());
@@ -2329,7 +2287,7 @@ mod tests {
         args.push(src.to_str().unwrap());
         run(&ff, &args);
         run(&ff, &["-v", "error", "-i", src.to_str().unwrap(), "-map", "0", "-c", "copy", "-fflags", "+bitexact", refp.to_str().unwrap()]);
-        remux_ours(&src, &ours, ext == "webm", false);
+        remux_ours(&src, &ours, ext == "webm");
         let (a, b) = (std::fs::read(&ours).unwrap(), std::fs::read(&refp).unwrap());
         let d = diff(&tree(&a), &tree(&b));
         assert!(d.is_empty(), "{name}: element trees differ:\n{}", d[..d.len().min(40)].join("\n"));
@@ -2337,46 +2295,6 @@ mod tests {
         assert_eq!(null_errors(&ff, &ours), "", "{name}: ffmpeg errors decoding ours");
         assert_eq!(a, b, "{name}: not byte-identical although the trees match");
         eprintln!("{name}: {} bytes, identical to ffmpeg's remux", a.len());
-
-        // Streaming: the same packets through a non-seekable reader with small random reads.
-        let mut file_pkts = Vec::new();
-        let mut r = MkvReader::open(&src).unwrap();
-        while let Some(p) = r.read_packet_with().unwrap() {
-            file_pkts.push(p);
-        }
-        let data = std::fs::read(&src).unwrap();
-        let mut s = MkvReader::from_stream(Chunky::new(data, 7)).unwrap();
-        assert_eq!(s.tracks(), r.tracks());
-        let mut stream_pkts = Vec::new();
-        while let Some(p) = s.read_packet_with().unwrap() {
-            stream_pkts.push(p);
-        }
-        assert_eq!(stream_pkts.len(), file_pkts.len(), "{name}: stream packet count");
-        assert!(stream_pkts == file_pkts, "{name}: stream packets differ");
-    }
-
-    /// A non-seekable reader returning small random-size chunks.
-    struct Chunky {
-        data: Vec<u8>,
-        pos: usize,
-        state: u64,
-    }
-
-    impl Chunky {
-        fn new(data: Vec<u8>, seed: u64) -> Chunky {
-            Chunky { data, pos: 0, state: seed }
-        }
-    }
-
-    impl Read for Chunky {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let n = ((self.state >> 33) % 97 + 1) as usize;
-            let n = n.min(buf.len()).min(self.data.len() - self.pos);
-            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
-            self.pos += n;
-            Ok(n)
-        }
     }
 
     const SRC_AV: &[&str] = &["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", "-f", "lavfi", "-i", "sine=f=440:r=48000", "-t", "3"];
@@ -2430,57 +2348,9 @@ mod tests {
         check_round_trip("pcm", &a, "mkv");
     }
 
-    #[test]
-    fn mkv_live_output_matches_ffmpeg() {
-        let Some(ff) = ffmpeg() else { return };
-        let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join("src.mkv");
-        let mut a = SRC_AV.to_vec();
-        a.extend(["-c:v", "libx264", "-g", "30", "-c:a", "aac", src.to_str().unwrap()]);
-        run(&ff, &a);
-        let refp = dir.path().join("ref.mkv");
-        run(&ff, &["-v", "error", "-i", src.to_str().unwrap(), "-c", "copy", "-fflags", "+bitexact", "-live", "1", refp.to_str().unwrap()]);
-        let ours = dir.path().join("ours.mkv");
-        remux_ours(&src, &ours, false, true);
-        let (a, b) = (std::fs::read(&ours).unwrap(), std::fs::read(&refp).unwrap());
-        let d = diff(&tree(&a), &tree(&b));
-        assert!(d.is_empty(), "live: element trees differ:\n{}", d[..d.len().min(40)].join("\n"));
-        assert_eq!(a, b);
-
-        // Into a pipe: ffmpeg's pipe output against our Unseekable writer.
-        let o = run(&ff, &["-v", "error", "-i", src.to_str().unwrap(), "-c", "copy", "-fflags", "+bitexact", "-live", "1", "-f", "matroska", "-"]);
-        let mut r = MkvReader::open(&src).unwrap();
-        let mut opts = r.writer_options(false, "Lavf");
-        opts.bitexact = true;
-        opts.metadata.retain(|(k, _)| !k.eq_ignore_ascii_case("encoder"));
-        let tracks = r.tracks().to_vec();
-        let mut w = MkvWriter::new_streaming(Vec::new(), &tracks, opts).unwrap();
-        while let Some((p, e)) = r.read_packet_with().unwrap() {
-            w.write_packet_with(&p, e).unwrap();
-        }
-        let Unseekable(piped) = w.finish().unwrap();
-        let d = diff(&tree(&piped), &tree(&o.stdout));
-        assert!(d.is_empty(), "pipe: element trees differ:\n{}", d[..d.len().min(40)].join("\n"));
-
-        // And the live file read back from a non-seekable stream (unknown-size Segment).
-        let mut s = MkvReader::from_stream(Chunky::new(piped, 3)).unwrap();
-        let mut f = MkvReader::open(&src).unwrap();
-        let mut n = 0;
-        loop {
-            let x = s.read_packet().unwrap();
-            let y = f.read_packet().unwrap();
-            assert_eq!(x, y);
-            if x.is_none() {
-                break;
-            }
-            n += 1;
-        }
-        assert!(n > 100);
-    }
-
-    /// GStreamer `matroskamux streamable=true` style: unknown-size Segment and Clusters,
-    /// no Cues, no SeekHead.
-    fn to_unknown_sizes(data: &[u8]) -> Vec<u8> {
+    /// GStreamer `matroskamux streamable=true` style: unknown-size Segment (and Clusters, when
+    /// `clusters`), no Cues, no SeekHead.
+    fn to_unknown_sizes(data: &[u8], clusters: bool) -> Vec<u8> {
         let mut out = EbmlBuf::new();
         let mut p = 0;
         while p < data.len() {
@@ -2493,7 +2363,7 @@ mod tests {
                 out.put_size_unknown(8);
                 for (cid, v) in children(&data[start..start + size as usize]) {
                     match cid {
-                        ID_CLUSTER => {
+                        ID_CLUSTER if clusters => {
                             out.put_id(cid);
                             out.put_size_unknown(1);
                             out.put_bytes(v);
@@ -2511,7 +2381,7 @@ mod tests {
     }
 
     #[test]
-    fn mkv_unknown_size_stream() {
+    fn mkv_unknown_sizes() {
         let Some(ff) = ffmpeg() else { return };
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("src.webm");
@@ -2519,9 +2389,9 @@ mod tests {
         a.extend(["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus", src.to_str().unwrap()]);
         run(&ff, &a);
         let data = std::fs::read(&src).unwrap();
-        let live = to_unknown_sizes(&data);
+        let live = to_unknown_sizes(&data, true);
         let mut f = MkvReader::open(&src).unwrap();
-        let mut s = MkvReader::from_stream(Chunky::new(live.clone(), 11)).unwrap();
+        let mut s = MkvReader::new(Cursor::new(live.clone())).unwrap();
         assert_eq!(s.tracks(), f.tracks());
         let mut n = 0;
         loop {
@@ -2538,7 +2408,7 @@ mod tests {
         let lp = dir.path().join("live.webm");
         std::fs::write(&lp, &live).unwrap();
         assert_eq!(null_errors(&ff, &lp), "");
-        // A seekable reader of the same bytes (unknown sizes, no Cues: seeking scans).
+        // Seeking in the same bytes (unknown sizes, no Cues) scans.
         let mut r = MkvReader::new(Cursor::new(live)).unwrap();
         r.seek(2.0).unwrap();
         let p = r.read_packet().unwrap().unwrap();
@@ -2555,25 +2425,25 @@ mod tests {
             "libx264", "-preset", "ultrafast", "-g", "30", "-c:a", "aac", src.to_str().unwrap(),
         ];
         run(&ff, &a);
-        for live in [false, true] {
-            let path = if live {
+        for cues in [true, false] {
+            let path = if cues {
+                src.clone()
+            } else {
                 // Same file without Cues.
                 let p = dir.path().join("nocues.mkv");
-                remux_ours(&src, &p, false, true);
+                std::fs::write(&p, to_unknown_sizes(&std::fs::read(&src).unwrap(), false)).unwrap();
                 p
-            } else {
-                src.clone()
             };
             let mut r = MkvReader::open(&path).unwrap();
             for (t, want) in [(2.5, 2000), (0.0, 0), (5.9, 5000), (1.0, 1000), (100.0, 5000)] {
                 r.seek(t).unwrap();
                 let p = r.read_packet().unwrap().unwrap();
-                assert!(r.tracks()[p.track].is_video() && p.keyframe, "live={live} t={t}: {p:?}");
-                assert_eq!(p.pts, want, "live={live} t={t}");
+                assert!(r.tracks()[p.track].is_video() && p.keyframe, "cues={cues} t={t}: {p:?}");
+                assert_eq!(p.pts, want, "cues={cues} t={t}");
                 // Nothing older than the keyframe follows.
                 for _ in 0..20 {
                     if let Some(q) = r.read_packet().unwrap() {
-                        assert!(q.pts >= want - 50, "live={live} t={t}: {q:?}");
+                        assert!(q.pts >= want - 50, "cues={cues} t={t}: {q:?}");
                     }
                 }
             }
@@ -2702,7 +2572,7 @@ mod tests {
         *state >> 33
     }
 
-    fn read_all<R: Read>(r: Result<MkvReader<R>>) -> (usize, bool) {
+    fn read_all<R: Read + Seek>(r: Result<MkvReader<R>>) -> (usize, bool) {
         let Ok(mut r) = r else { return (0, true) };
         let mut n = 0;
         loop {
@@ -2722,8 +2592,7 @@ mod tests {
         let mut st = 1u64;
         for len in [0usize, 1, 4, 13, 100, 5000, 100_000] {
             let data: Vec<u8> = (0..len).map(|_| lcg(&mut st) as u8).collect();
-            let (_, _) = read_all(MkvReader::new(Cursor::new(data.clone())));
-            let (_, _) = read_all(MkvReader::from_stream(Cursor::new(data)));
+            let (_, _) = read_all(MkvReader::new(Cursor::new(data)));
         }
         // A real file, cut and damaged.
         let mut w = MkvWriter::new(Cursor::new(Vec::new()), &[pcm_track()], false).unwrap();
@@ -2736,10 +2605,8 @@ mod tests {
         for cut in (0..file.len()).step_by(997).chain([file.len() - 1, file.len() - 5]) {
             let (n, _) = read_all(MkvReader::new(Cursor::new(file[..cut].to_vec())));
             assert!(n <= 200);
-            let (m, _) = read_all(MkvReader::from_stream(Cursor::new(file[..cut].to_vec())));
-            assert!(m <= 200);
         }
-        let (n, err) = read_all(MkvReader::from_stream(Cursor::new(file[..file.len() - 3000].to_vec())));
+        let (n, err) = read_all(MkvReader::new(Cursor::new(file[..file.len() - 3000].to_vec())));
         assert!(n > 150 && n < 200, "{n} {err}");
         for k in 0..300 {
             let mut d = file.clone();
@@ -2754,7 +2621,6 @@ mod tests {
                 let _ = r.seek(0.7);
                 let _ = r.read_packet();
             }
-            let _ = read_all(MkvReader::from_stream(Cursor::new(d)));
         }
     }
 
