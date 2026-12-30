@@ -1,9 +1,9 @@
 //! Animated WebP with libwebp's WebPAnimEncoder, set up as FFmpeg's
 //! `-c:v libwebp_anim -q:v <q> -loop 0` sets it up
 //! (libavcodec/libwebpenc_common.c + libwebpenc_animencoder.c, then the webp muxer):
-//! no preset, WebPConfigInit (lossy) with quality (from -q:v through FFmpeg's lambda
-//! round trip) and method 4 (its compression_level default); WebPAnimEncoderOptionsInit
-//! defaults (key frames off: kmin/kmax as libwebp sanitizes them, allow_mixed off, loop count 0);
+//! no preset, WebPConfigInit (lossy) with quality (-q:v) and method 4 (its
+//! compression_level default); WebPAnimEncoderOptionsInit defaults (key frames off: kmin/kmax
+//! as libwebp sanitizes them, allow_mixed off, loop count 0);
 //! BGRA frames handed over as ARGB (FFmpeg's AV_PIX_FMT_RGB32), so libwebp makes the YUV for
 //! lossy frames itself, or yuv420p planes as they are (what FFmpeg's format negotiation
 //! picks for YUV input); WebPAnimEncoderAssemble at the end. The webp muxer writes the
@@ -36,21 +36,8 @@ unsafe extern "C" {
     fn cwebp_anim_close(c: *mut Raw);
 }
 
-/// FFmpeg's FF_QP2LAMBDA: -q:v goes into global_quality as q * 118 (truncated to an int) and
-/// the encoder divides it back.
-const FF_QP2LAMBDA: f64 = 118.0;
-
 /// libwebpenc_common.c's compression_level default (WebPConfig.method).
 const METHOD: c_int = 4;
-
-/// The quality FFmpeg's libwebp encoders end up with for `-q:v q`.
-pub fn ffmpeg_quality(q: f64) -> f32 {
-    let global_quality = (FF_QP2LAMBDA * q) as i32;
-    if global_quality < 0 {
-        return 75.0;
-    }
-    (global_quality as f32 / FF_QP2LAMBDA as f32).clamp(0.0, 100.0)
-}
 
 pub struct AnimEncoder {
     raw: *mut Raw,
@@ -62,16 +49,14 @@ pub struct AnimEncoder {
 unsafe impl Send for AnimEncoder {}
 
 impl AnimEncoder {
-    /// `quality` is the `-q:v` value (0-100; FFmpeg's lambda round trip is applied, so 75 stays
-    /// 75). The animation loops forever.
+    /// `quality` is the `-q:v` value (0-100). The animation loops forever.
     pub fn new(width: u32, height: u32, quality: f32) -> Result<AnimEncoder> {
         if width == 0 || height == 0 || width > 16_383 || height > 16_383 {
             bail!("libwebp: bad picture size {width}x{height}");
         }
-        let q = ffmpeg_quality(quality as f64);
         let mut err = [0 as c_char; 256];
         // SAFETY: valid out buffer.
-        let raw = unsafe { cwebp_anim_open(width as c_int, height as c_int, q, METHOD, err.as_mut_ptr(), err.len() as c_int) };
+        let raw = unsafe { cwebp_anim_open(width as c_int, height as c_int, quality, METHOD, err.as_mut_ptr(), err.len() as c_int) };
         if raw.is_null() {
             // SAFETY: the shim wrote a NUL-terminated message.
             bail!("libwebp: {}", unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
@@ -311,12 +296,5 @@ mod tests {
         let Some(ff) = ffmpeg() else { return };
         // Converter quality 30 -> clamp(100 - 30 * 1.4, 10, 100) = 58.
         case(&ff, "conv", &testsrc(&ff), 58.0);
-    }
-
-    #[test]
-    fn webp_quality_round_trip() {
-        assert_eq!(ffmpeg_quality(75.0), 75.0);
-        assert_eq!(ffmpeg_quality(-1.0), 75.0);
-        assert!((ffmpeg_quality(57.8) - 6820.0 / 118.0).abs() < 1e-6);
     }
 }

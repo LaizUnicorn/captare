@@ -2009,7 +2009,7 @@ fn animation(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mu
         match &mut anim {
             Anim::Webp(e) => {
                 if e.is_none() {
-                    *e = Some(captare_codecs::webp::AnimEncoder::new(f.width, f.height, captare_codecs::webp::ffmpeg_quality(quality as f64))?);
+                    *e = Some(captare_codecs::webp::AnimEncoder::new(f.width, f.height, quality as f32)?);
                 }
                 // libwebp_anim: timestamp_ms = tb.num * pts * 1000 / tb.den, in integers.
                 let ms = (tb.num * f.pts * 1000 / tb.den) as i32;

@@ -1,7 +1,7 @@
 //! MP3 with LAME, set up as FFmpeg's `-c:a libmp3lame -q:a <q>` sets it up
 //! (libavcodec/libmp3lame.c with its default options): joint stereo for 2 channels (mono for
-//! 1), input and output rate the same, VBR (vbr_default, LAME's mtrh) at quality q (through
-//! FFmpeg's lambda round trip), lame_set_quality left at LAME's default (no
+//! 1), input and output rate the same, VBR (vbr_default, LAME's mtrh) at quality q,
+//! lame_set_quality left at LAME's default (no
 //! compression_level), no Xing/LAME tag from LAME (the mp3 muxer writes it), bit reservoir on,
 //! copyright off, original on. Float input is scaled by 32768 and fed with
 //! lame_encode_buffer_float one frame (lame_get_framesize samples) at a time, the last frame
@@ -42,9 +42,6 @@ unsafe extern "C" {
 const JOINT_STEREO: c_int = 1;
 const MONO: c_int = 3;
 const VBR_DEFAULT: c_int = 4; // vbr_mtrh
-
-/// FFmpeg's FF_QP2LAMBDA (-q:a goes into global_quality as q * 118, truncated).
-const FF_QP2LAMBDA: f64 = 118.0;
 
 /// libmp3lame.c's sample rates.
 const RATES: [u32; 9] = [44100, 48000, 32000, 22050, 24000, 16000, 11025, 12000, 8000];
@@ -89,7 +86,6 @@ impl Encoder {
             got_input: false,
             flushed: false,
         };
-        let q = (FF_QP2LAMBDA * vbr_quality as f64) as i32 as f32 / FF_QP2LAMBDA as f32;
         // SAFETY: valid handle; mp3lame_encode_init's calls in its order.
         unsafe {
             lame_set_num_channels(raw, channels as c_int);
@@ -97,7 +93,7 @@ impl Encoder {
             lame_set_in_samplerate(raw, sample_rate as c_int);
             lame_set_out_samplerate(raw, sample_rate as c_int);
             lame_set_VBR(raw, VBR_DEFAULT);
-            lame_set_VBR_quality(raw, q);
+            lame_set_VBR_quality(raw, vbr_quality);
             lame_set_bWriteVbrTag(raw, 0);
             lame_set_disable_reservoir(raw, 0);
             lame_set_copyright(raw, 0);
