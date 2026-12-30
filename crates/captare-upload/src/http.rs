@@ -41,16 +41,9 @@ pub fn tls_config() -> ureq::tls::TlsConfig {
 
 pub const USER_AGENT: &str = concat!("Captare/", env!("CARGO_PKG_VERSION"), " (+https://github.com/LaizUnicorn/captare)");
 
-/// Headers whose values must never appear in logs or errors.
-const SENSITIVE_HEADERS: &[&str] = &[
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "x-api-key",
-    "api-key",
-    "x-auth-token",
-    "token",
-];
+/// Headers whose values must never appear in logs or errors, besides those with "token",
+/// "secret" or "key" in their name.
+const SENSITIVE_HEADERS: &[&str] = &["authorization", "proxy-authorization", "cookie"];
 
 pub fn is_sensitive_header(name: &str) -> bool {
     let n = name.to_ascii_lowercase();

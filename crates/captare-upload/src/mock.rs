@@ -68,18 +68,6 @@ pub fn serve(n: usize, handler: impl Fn(&Received) -> Reply + Send + 'static) ->
             if let Some(len) = get("content-length") {
                 body.resize(len.parse().unwrap(), 0);
                 reader.read_exact(&mut body).unwrap();
-            } else if get("transfer-encoding").is_some_and(|t| t.contains("chunked")) {
-                loop {
-                    let mut sz = String::new();
-                    reader.read_line(&mut sz).unwrap();
-                    let n = usize::from_str_radix(sz.trim(), 16).unwrap();
-                    let mut chunk = vec![0; n + 2];
-                    reader.read_exact(&mut chunk).unwrap();
-                    if n == 0 {
-                        break;
-                    }
-                    body.extend_from_slice(&chunk[..n]);
-                }
             }
             let req = Received { method, path, headers, body };
             let reply = handler(&req);

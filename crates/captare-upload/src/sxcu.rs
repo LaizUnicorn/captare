@@ -279,20 +279,21 @@ impl CustomUploader {
         }
         self.regex_list.clear();
 
-        let name = self.name.trim().to_string();
+        let name: String = self.name.chars().filter(|c| !c.is_control()).collect();
+        let name = name.trim();
         self.name = if name.is_empty() {
             // ShareX shows the request URL's host when there is no name.
             url::Url::parse(&self.request_url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| "Custom uploader".into())
         } else {
-            name.chars().filter(|c| !c.is_control()).take(100).collect()
+            name.chars().take(100).collect()
         };
 
         let req = self.request_url.trim();
         if !(req.starts_with("https://") || req.starts_with("http://") || req.starts_with('{')) {
-            bail!("RequestURL must be an http(s) URL");
+            bail!("\"RequestURL\" must be an http(s) URL");
         }
         if self.destination_kinds().is_empty() && !self.is_sharing_service() {
-            bail!("DestinationType is missing or unknown");
+            bail!("\"DestinationType\" must name at least one of ImageUploader, TextUploader, FileUploader, URLShortener or URLSharingService");
         }
         Ok(self)
     }
@@ -563,15 +564,6 @@ pub fn list_dir(dir: &Path) -> Vec<CustomUploaderFile> {
 /// rather than overwrite a different uploader that already has the new name.
 pub fn save_json(json: &str, dir: &Path, previous: Option<&Path>) -> Result<(CustomUploader, PathBuf)> {
     let u = parse(json)?;
-    if u.name.trim().is_empty() {
-        bail!("the uploader needs a \"Name\"");
-    }
-    if u.destination_kinds().is_empty() && !u.is_sharing_service() {
-        bail!("\"DestinationType\" must name at least one of ImageUploader, TextUploader, FileUploader, URLShortener or URLSharingService");
-    }
-    if u.request_url.trim().is_empty() {
-        bail!("\"RequestURL\" is empty");
-    }
     captare_core::fsutil::ensure_private_dir(dir)?;
     let file = dir.join(format!("{}.sxcu", captare_core::fsutil::sanitize_file_name(&u.name)));
     // A rename that only changes letter case names the same file on Windows and macOS.
