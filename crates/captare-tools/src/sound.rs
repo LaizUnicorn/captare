@@ -540,8 +540,7 @@ mod imp {
         fn a_stuck_sound_does_not_hold_up_the_next() {
             let second_played = Arc::new(AtomicBool::new(false));
             let seen = second_played.clone();
-            // A "sound" that only ends once the next one has played (at most 30 s): before
-            // the fix the next one waited for it, so it never saw that.
+            // A "sound" that only ends once the next one has played (at most 30 s).
             let stuck = std::thread::spawn(move || {
                 in_turn(Sound::Shutter, || {
                     let start = Instant::now();

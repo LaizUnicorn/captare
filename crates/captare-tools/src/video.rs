@@ -187,8 +187,8 @@ impl ConvertPreset {
 /// `captare-media convert`'s arguments, which make what ffmpeg made with Captare's
 /// arguments for each preset (x264/x265 `medium` at the quality as CRF, VP9 `good` at
 /// cpu-used 2 and CRF quality + 8, SVT-AV1 preset 8 at CRF quality + 10, AAC 160k / Opus
-/// 128k, the two-pass palette GIF...). Public for testing.
-pub fn build_convert_args(input: &Path, output: &Path, o: &ConvertOptions) -> Vec<std::ffi::OsString> {
+/// 128k, the two-pass palette GIF...).
+fn build_convert_args(input: &Path, output: &Path, o: &ConvertOptions) -> Vec<std::ffi::OsString> {
     let mut a: Vec<std::ffi::OsString> = vec!["convert".into(), "--preset".into(), o.preset.helper_name().into(), "--quality".into(), o.quality.min(51).to_string().into()];
     let mut opt = |name: &str, v: String| {
         a.push(format!("--{name}").into());
@@ -262,19 +262,13 @@ pub fn convert(input: &Path, output: &Path, opts: &ConvertOptions, progress: &dy
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ThumbnailOptions {
     pub count: u32,
     /// Width of each frame (height keeps the aspect ratio).
     pub width: u32,
     /// A random moment within each part of the video instead of its middle.
     pub random: bool,
-}
-
-impl Default for ThumbnailOptions {
-    fn default() -> Self {
-        Self { count: 9, width: 512, random: false }
-    }
 }
 
 /// How [`contact_sheet`] arranges its frames.
@@ -314,8 +308,6 @@ pub fn extract_frames_with(input: &Path, opts: &ThumbnailOptions, progress: &dyn
         bail!("{} has no video stream", input.display());
     }
     let count = opts.count.clamp(1, 100);
-    let width = opts.width.clamp(16, 7680);
-    proc::require_file(input)?;
     media()?;
     let dur = info.duration_secs.max(0.0);
     let mut frames = Vec::with_capacity(count as usize);
@@ -331,7 +323,7 @@ pub fn extract_frames_with(input: &Path, opts: &ThumbnailOptions, progress: &dyn
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             bail!("cancelled");
         }
-        let got = picture_at(input, t, width, Some(cancel));
+        let got = picture_at(input, t, opts.width, Some(cancel));
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             bail!("cancelled");
         }
