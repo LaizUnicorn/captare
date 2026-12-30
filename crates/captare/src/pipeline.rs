@@ -725,15 +725,20 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
 fn overlay_image(shots: &[MonitorShot], annotations: &[Shape], region: Rect, polygon: Option<&[(f32, f32)]>, extra: &[overlay::Area]) -> anyhow::Result<RgbaImage> {
     // Annotations drawn in the overlay are burnt in before masking, so a freehand shape clips
     // them like the screenshot.
-    let mut img = overlay::render_annotations(captare_capture::stitch(shots, region), annotations, region);
-    cut_to(&mut img, region, polygon);
+    let area = |r: Rect, polygon: Option<&[(f32, f32)]>| {
+        let mut img = overlay::render_annotations(captare_capture::stitch(shots, r), annotations, r);
+        if let Some(poly) = polygon {
+            let sx = img.width() as f32 / r.w.max(1) as f32;
+            let sy = img.height() as f32 / r.h.max(1) as f32;
+            let pts: Vec<(f32, f32)> = poly.iter().map(|(x, y)| ((x - r.x as f32) * sx, (y - r.y as f32) * sy)).collect();
+            crate::images::mask_polygon(&mut img, &pts);
+        }
+        img
+    };
+    let mut img = area(region, polygon);
     if !extra.is_empty() {
         let mut parts = vec![img];
-        parts.extend(extra.iter().map(|(r, polygon)| {
-            let mut part = overlay::render_annotations(captare_capture::stitch(shots, *r), annotations, *r);
-            cut_to(&mut part, *r, polygon.as_deref());
-            part
-        }));
+        parts.extend(extra.iter().map(|(r, polygon)| area(*r, polygon.as_deref())));
         img = captare_image::tools::combine(
             &parts,
             captare_image::tools::Orientation::Vertical,
@@ -743,15 +748,6 @@ fn overlay_image(shots: &[MonitorShot], annotations: &[Shape], region: Rect, pol
         )?;
     }
     Ok(img)
-}
-
-/// Clear `img`, which shows `region`, outside `polygon` (global logical coordinates).
-fn cut_to(img: &mut RgbaImage, region: Rect, polygon: Option<&[(f32, f32)]>) {
-    let Some(poly) = polygon else { return };
-    let sx = img.width() as f32 / region.w.max(1) as f32;
-    let sy = img.height() as f32 / region.h.max(1) as f32;
-    let pts: Vec<(f32, f32)> = poly.iter().map(|(x, y)| ((x - region.x as f32) * sx, (y - region.y as f32) * sy)).collect();
-    crate::images::mask_polygon(img, &pts);
 }
 
 /// The last or custom region, captured without interaction; `Ok(None)` when none is stored.

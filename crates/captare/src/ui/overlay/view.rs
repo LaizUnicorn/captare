@@ -247,9 +247,12 @@ impl Render for OverlayView {
         let ants = has_box && !s.closing && ants_here(boxes, Bounds::new(point(px(0.0), px(0.0)), view));
         let free_local: Vec<Point<Pixels>> = s.freehand.iter().map(|p| self.local(p.0, p.1)).collect();
         // The shapes inside the areas; the earlier ones show while there is a selection.
-        let rounds: Vec<Vec<Point<Pixels>>> = selection
-            .into_iter()
-            .flat_map(|current| s.extra.iter().copied().chain((!s.whole).then_some(current)))
+        let rounds: Vec<Vec<Point<Pixels>>> = s
+            .extra
+            .iter()
+            .copied()
+            .filter(|_| selection.is_some())
+            .chain(selection.filter(|_| !s.whole))
             .filter_map(|r| session::outline(mode, r))
             .map(|shape| shape.into_iter().map(|p| self.local(p.0, p.1)).collect())
             .collect();
