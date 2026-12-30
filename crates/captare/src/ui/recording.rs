@@ -113,6 +113,10 @@ static CANCEL: AtomicBool = AtomicBool::new(false);
 /// Start the recording from the pre-recording toolbar.
 static GO: AtomicBool = AtomicBool::new(false);
 
+/// A camera was picked in Webcam Options, perhaps the one already chosen: the pre-recording
+/// preview opens again, so one that failed is retried.
+static CAM_PICKED: AtomicBool = AtomicBool::new(false);
+
 /// The screen is being grabbed for a recording's region selection: its overlay is not
 /// on the screen yet.
 static SELECTING: AtomicBool = AtomicBool::new(false);
@@ -461,13 +465,14 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
             });
             let mut go = false;
             let mut last_webcam = cx.update(|cx| settings_for(workflow.as_deref(), cx).webcam);
+            CAM_PICKED.store(false, Ordering::SeqCst);
             while !CANCEL.load(Ordering::SeqCst) {
                 if GO.load(Ordering::SeqCst) {
                     go = true;
                     break;
                 }
                 let cur_webcam = cx.update(|cx| settings_for(workflow.as_deref(), cx).webcam);
-                if cur_webcam != last_webcam {
+                if CAM_PICKED.swap(false, Ordering::SeqCst) || cur_webcam != last_webcam {
                     last_webcam = cur_webcam;
                     let cur_region = editable.as_ref().map(|ed| *ed.lock().unwrap_or_else(|e| e.into_inner())).or(region);
                     cx.update(|cx| refresh_preview_cam(workflow.as_deref(), cur_region, cx));
@@ -2546,12 +2551,14 @@ impl Render for OptionMenu {
                         let wf0 = wf.clone();
                         list = list.child(row("opt-cam-default".into(), tr("Default Camera").into(), r.webcam.device.id.is_empty()).on_click(move |_, _, cx| {
                             let wf = wf0.clone();
+                            CAM_PICKED.store(true, Ordering::SeqCst);
                             AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.device = Device::default()));
                         }));
                         for (i, (id, name)) in devs.iter().enumerate() {
                             let (id_c, name_c, wf_c) = (id.clone(), name.clone(), wf.clone());
                             list = list.child(row(format!("opt-cam-{i}"), name.clone(), r.webcam.device.id == *id).on_click(move |_, _, cx| {
                                 let (wf, id, name) = (wf_c.clone(), id_c.clone(), name_c.clone());
+                                CAM_PICKED.store(true, Ordering::SeqCst);
                                 AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.device = Device { id, name }));
                             }));
                         }
