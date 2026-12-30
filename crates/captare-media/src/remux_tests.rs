@@ -233,13 +233,7 @@ fn remux_probe_matches_ffmpeg() {
 }
 
 #[test]
-fn remux_autorotate_angles() {
-    let mk = |r: f64| ProbeInfo { rotation: r, ..ProbeInfo::default() };
-    assert_eq!(mk(0.0).autorotate_degrees(), 0);
-    assert_eq!(mk(-90.0).autorotate_degrees(), 90);
-    assert_eq!(mk(90.0).autorotate_degrees(), 270);
-    assert_eq!(mk(180.0).autorotate_degrees(), 180);
-    assert_eq!(mk(-180.0).autorotate_degrees(), 180);
+fn remux_printed_fps() {
     assert_eq!(print_fps(30000.0 / 1001.0), "29.97");
     assert_eq!(print_fps(30.0), "30");
     assert_eq!(print_fps(1000.0), "1k");
@@ -289,7 +283,7 @@ fn trim_case(ff: &Path, d: &Path, input: &Path, ext: &str, s: f64, e: f64) -> Op
     let ours = d.join(format!("{stem}.ours.{ext}"));
     let theirs = d.join(format!("{stem}.ff.{ext}"));
     ffmpeg_trim(ff, input, &theirs, s, e);
-    if let Err(err) = trim_with(input, &ours, s, e, &cancel(), &|_| {}, &bitexact()) {
+    if let Err(err) = trim_with(input, &ours, s, e, &cancel(), &bitexact()) {
         return Some(format!("{stem}.{ext}: our trim failed: {err:#}"));
     }
     let r = compare(ff, &ours, &theirs).map(|m| format!("{stem}.{ext}: {m}"));
@@ -358,7 +352,7 @@ fn remux_trim_rotated_mkv_keeps_ffmpegs_packets() {
         let ours = d.join(format!("rot-{s}-{e}.ours.mkv"));
         let theirs = d.join(format!("rot-{s}-{e}.ff.mkv"));
         ffmpeg_trim(&ff, &input, &theirs, s, e);
-        trim_with(&input, &ours, s, e, &cancel(), &|_| {}, &bitexact()).unwrap();
+        trim_with(&input, &ours, s, e, &cancel(), &bitexact()).unwrap();
         assert_eq!(framecrc(&ff, &ours), framecrc(&ff, &theirs), "rotated mkv {s}-{e}");
     }
 }
@@ -375,7 +369,7 @@ fn remux_trim_mov_keeps_ffmpegs_packets() {
         let ours = d.join(format!("mov-{s}-{e}.ours.mov"));
         let theirs = d.join(format!("mov-{s}-{e}.ff.mov"));
         ffmpeg_trim(&ff, &input, &theirs, s, e);
-        trim_with(&input, &ours, s, e, &cancel(), &|_| {}, &bitexact()).unwrap();
+        trim_with(&input, &ours, s, e, &cancel(), &bitexact()).unwrap();
         assert_eq!(framecrc(&ff, &ours), framecrc(&ff, &theirs), "mov {s}-{e}");
     }
 }
@@ -442,7 +436,7 @@ fn remux_join_matches_ffmpeg() {
         let ours = d.join(format!("join{i}.ours.{ext}"));
         let theirs = d.join(format!("join{i}.ff.{ext}"));
         ffmpeg_join(&ff, d, &parts, &theirs);
-        if let Err(e) = join_with(&parts, &ours, &cancel(), &|_| {}, &bitexact()) {
+        if let Err(e) = join_with(&parts, &ours, &cancel(), &bitexact()) {
             bad.push(format!("join {names:?} -> {ext}: failed: {e:#}"));
             continue;
         }
@@ -548,7 +542,4 @@ fn remux_cancel_and_bad_ranges() {
     assert!(trim(&f, &out, 2.0, 1.0, &cancel()).is_err());
     assert!(trim(&f, &f, 0.0, 1.0, &cancel()).is_err());
     assert!(trim(&f, &d.join("x.avi"), 0.0, 1.0, &cancel()).is_err());
-    let seen = std::sync::Mutex::new(Vec::new());
-    trim_with_progress(&f, &out, 0.0, 2.5, &cancel(), &|v| seen.lock().unwrap().push(v)).unwrap();
-    assert_eq!(seen.lock().unwrap().last(), Some(&1.0));
 }

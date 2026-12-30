@@ -142,10 +142,6 @@ impl Output {
         Ok(o)
     }
 
-    pub fn frames(&self) -> u64 {
-        self.frames
-    }
-
     /// One picture: tightly packed BGRA rows, `pts` in 1/fps.
     pub fn write(&mut self, bgra: &[u8], pts: i64) -> Result<()> {
         self.frames += 1;

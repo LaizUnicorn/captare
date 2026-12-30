@@ -16,8 +16,7 @@
 //! libavutil/mathematics.c (`av_rescale_delta`), libavutil/display.c
 //! (`av_display_rotation_get`), libavcodec/bsf/h264_mp4toannexb.c, libavformat/avc.c
 //! (`ff_isom_write_avcc`, `ff_nal_parse_units`), libavcodec/h264_ps.c and
-//! libavcodec/hevc/ps.c (the reorder depth, FFmpeg's `has_b_frames`), and cmdutils.c
-//! (`get_rotation`, for autorotate).
+//! libavcodec/hevc/ps.c (the reorder depth, FFmpeg's `has_b_frames`).
 //!
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 //!
@@ -86,24 +85,10 @@ pub struct ProbeInfo {
     pub header_duration: bool,
 }
 
-impl ProbeInfo {
-    /// How ffmpeg's autorotate turns the decoded pictures, clockwise in degrees: 0, 90, 180
-    /// or 270 (cmdutils.c `get_rotation`; 90 = `transpose=clock`, 180 = `hflip,vflip`,
-    /// 270 = `transpose=cclock`). Other angles round to the nearest of these as ffmpeg's
-    /// filter choice does (it only handles multiples of 90 and warns otherwise).
-    pub fn autorotate_degrees(&self) -> u32 {
-        autorotate_from(self.rotation)
-    }
-}
-
 /// Containers [`trim`] and [`join`] read (by content) and write (by file extension).
 pub fn can_copy(path: &Path) -> bool {
     matches!(sniff(path), Kind::Mp4 | Kind::Matroska) && out_kind(path).is_ok()
 }
-
-/// File extensions that cannot be cut or joined without FFmpeg: their demuxers are not part
-/// of captare-media.
-pub const NOT_COPYABLE: &[&str] = &["avi", "wmv", "asf", "flv", "ts", "m2ts", "mts", "mpg", "mpeg", "vob", "ogv", "gif"];
 
 /// `ffmpeg -i path`: the values Captare's probe read from the summary. Reads the headers,
 /// and all the packets only when the header has no duration (a browser recording).
@@ -161,12 +146,7 @@ pub fn probe(path: &Path) -> Result<ProbeInfo> {
 /// The container is chosen by `output`'s extension (.mp4 gets faststart, as Captare asked).
 /// `output` is written directly; it must not be one of the parts.
 pub fn join(parts: &[PathBuf], output: &Path, cancel: &AtomicBool) -> Result<()> {
-    join_with(parts, output, cancel, &|_| {}, &CopyOptions::default())
-}
-
-/// [`join`] with a progress callback (0..1, by time against the parts' total duration).
-pub fn join_with_progress(parts: &[PathBuf], output: &Path, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<()> {
-    join_with(parts, output, cancel, progress, &CopyOptions::default())
+    join_with(parts, output, cancel, &CopyOptions::default())
 }
 
 /// The range `start..end` (seconds) of `input` copied into `output` without re-encoding:
@@ -174,12 +154,7 @@ pub fn join_with_progress(parts: &[PathBuf], output: &Path, cancel: &AtomicBool,
 /// S and E rounded to milliseconds as Captare printed them. Cuts start at the keyframe at or
 /// before `start`, as with ffmpeg. The container is chosen by `output`'s extension.
 pub fn trim(input: &Path, output: &Path, start: f64, end: f64, cancel: &AtomicBool) -> Result<()> {
-    trim_with(input, output, start, end, cancel, &|_| {}, &CopyOptions::default())
-}
-
-/// [`trim`] with a progress callback (0..1, by time within the range).
-pub fn trim_with_progress(input: &Path, output: &Path, start: f64, end: f64, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> Result<()> {
-    trim_with(input, output, start, end, cancel, progress, &CopyOptions::default())
+    trim_with(input, output, start, end, cancel, &CopyOptions::default())
 }
 
 /// Whether `path` opens and has a video stream: the verdict of
@@ -668,8 +643,6 @@ struct Concat {
     /// `next_dts` for files without a duration, µs.
     next_dts: Option<i64>,
     bsf: Vec<Option<AnnexB>>,
-    /// The parts' total duration, µs (for progress).
-    total_us: Option<i64>,
     start_us: Option<i64>,
     pending: VecDeque<Pkt>,
 }
@@ -702,20 +675,9 @@ impl Concat {
             outer,
             next_dts: None,
             bsf,
-            total_us: None,
             start_us: None,
             pending: VecDeque::new(),
         };
-        // concat_read_header: the total duration when every file's is known (only used here
-        // for progress)
-        let mut total = c.file_duration;
-        for p in &parts[1..] {
-            total = match (total, Input::open(p).ok().and_then(|i| i.duration_us)) {
-                (Some(t), Some(d)) if d > 0 => Some(t.saturating_add(d)),
-                _ => None,
-            };
-        }
-        c.total_us = total;
         // avformat_find_stream_info on the concat context: each stream's start time is its
         // first packet's pts (no skip samples on these streams), unless that is a picture an
         // edit list hides: then it has none (update_initial_timestamps)
@@ -1093,11 +1055,9 @@ struct RunOptions {
     stop_us: Option<i64>,
     make_zero: bool,
     faststart: bool,
-    /// For progress: the time span expected (µs).
-    span_us: Option<i64>,
 }
 
-fn join_with(parts: &[PathBuf], output: &Path, cancel: &AtomicBool, progress: &dyn Fn(f32), o: &CopyOptions) -> Result<()> {
+fn join_with(parts: &[PathBuf], output: &Path, cancel: &AtomicBool, o: &CopyOptions) -> Result<()> {
     if parts.iter().any(|p| same_file(p, output)) {
         bail!("{}: the output must not be one of the parts", output.display());
     }
@@ -1106,18 +1066,17 @@ fn join_with(parts: &[PathBuf], output: &Path, cancel: &AtomicBool, progress: &d
     let mkv_opts = src.input.mkv_opts.clone();
     let mp4_mux = src.input.mp4_mux.clone();
     let faststart = output.extension().is_some_and(|e| e == "mp4");
-    let span = src.total_us;
-    let run = RunOptions { seek_us: None, stop_us: None, make_zero: false, faststart, span_us: span };
+    let run = RunOptions { seek_us: None, stop_us: None, make_zero: false, faststart };
     // concat has no global metadata: no creation time, no tags
     let mkv_opts = mkv_opts.map(|(mut m, w)| {
         m.metadata.clear();
         m.title = None;
         (m, w)
     });
-    run_copy(&mut src, output, kind, &run, &mp4_mux, mkv_opts, None, o, cancel, progress)
+    run_copy(&mut src, output, kind, &run, &mp4_mux, mkv_opts, None, o, cancel)
 }
 
-fn trim_with(input: &Path, output: &Path, start: f64, end: f64, cancel: &AtomicBool, progress: &dyn Fn(f32), o: &CopyOptions) -> Result<()> {
+fn trim_with(input: &Path, output: &Path, start: f64, end: f64, cancel: &AtomicBool, o: &CopyOptions) -> Result<()> {
     ensure!(start.is_finite() && end.is_finite(), "bad trim range");
     if same_file(input, output) {
         bail!("{}: the output must not be the input", output.display());
@@ -1131,7 +1090,7 @@ fn trim_with(input: &Path, output: &Path, start: f64, end: f64, cancel: &AtomicB
         bail!("-to value smaller than -ss; aborting.");
     }
     let mut src = Input::open(input)?;
-    let run = RunOptions { seek_us: Some(ss), stop_us: Some(to), make_zero: true, faststart: false, span_us: Some(to - ss) };
+    let run = RunOptions { seek_us: Some(ss), stop_us: Some(to), make_zero: true, faststart: false };
     let mp4_mux = src.mp4_mux.clone();
     let mkv_opts = src.mkv_opts.clone();
     let ct = src.creation_time;
@@ -1143,7 +1102,7 @@ fn trim_with(input: &Path, output: &Path, start: f64, end: f64, cancel: &AtomicB
     if let Err(e) = src.seek(ts) {
         log::warn!("could not seek to position {:.3}: {e:#}", (ss + src.start_us.unwrap_or(0)) as f64 / AV_TIME_BASE as f64);
     }
-    run_copy(&mut src, output, kind, &run, &mp4_mux, mkv_opts, ct, o, cancel, progress)
+    run_copy(&mut src, output, kind, &run, &mp4_mux, mkv_opts, ct, o, cancel)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1157,7 +1116,6 @@ fn run_copy(
     creation_time: Option<u64>,
     o: &CopyOptions,
     cancel: &AtomicBool,
-    progress: &dyn Fn(f32),
 ) -> Result<()> {
     let streams: Vec<StreamInfo> = src.streams().to_vec();
     // -map 0: every stream; the ones no muxer here takes are left out (see the notes)
@@ -1273,7 +1231,7 @@ fn run_copy(
         }
     };
 
-    let result = copy_packets(src, &streams, &out_index, &mut copies, &mut out, run, cancel, progress);
+    let result = copy_packets(src, &streams, &out_index, &mut copies, &mut out, run, cancel);
     match result {
         Ok(()) => {
             match out {
@@ -1287,7 +1245,6 @@ fn run_copy(
                     w.finish()?;
                 }
             }
-            progress(1.0);
             Ok(())
         }
         Err(e) => {
@@ -1309,7 +1266,6 @@ pub(crate) fn set_encoder(meta: &mut Vec<(String, String)>, v: Option<&str>) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn copy_packets(
     src: &mut dyn Source,
     streams: &[StreamInfo],
@@ -1318,7 +1274,6 @@ fn copy_packets(
     out: &mut Output,
     run: &RunOptions,
     cancel: &AtomicBool,
-    progress: &dyn Fn(f32),
 ) -> Result<()> {
     // f->ts_offset = -(ss + ic->start_time) (no -copyts)
     let ts_offset = -(run.seek_us.unwrap_or(0) + src.start_us().unwrap_or(0));
@@ -1326,7 +1281,6 @@ fn copy_packets(
     let mut ds: Vec<DemuxStream> = vec![DemuxStream::default(); streams.len()];
     let used = out_index.iter().filter(|x| x.is_some()).count();
     let mut finished = 0usize;
-    let mut last_report = std::time::Instant::now();
     loop {
         if cancel.load(Ordering::Relaxed) {
             bail!("cancelled");
@@ -1420,13 +1374,6 @@ fn copy_packets(
         }
         c.started = true;
         let op = mux_fixup(c, k, p)?;
-        if last_report.elapsed().as_millis() >= 500 {
-            last_report = std::time::Instant::now();
-            if let Some(span) = run.span_us.filter(|&s| s > 0) {
-                let t = rescale_q(op.dts, c.out_tb, US);
-                progress((t as f64 / span as f64).clamp(0.0, 1.0) as f32);
-            }
-        }
         match out {
             Output::Mp4(w) => w.write_packet_ext(
                 crate::types::Packet { track: op.stream, pts: op.pts, dts: op.dts, duration: op.duration, keyframe: op.key, data: op.data },
@@ -1748,25 +1695,6 @@ pub(crate) fn display_rotation_get(m: &[i32; 9]) -> f64 {
     }
     let r = (conv(m[1]) / s1).atan2(conv(m[0]) / s0) * 180.0 / std::f64::consts::PI;
     -r
-}
-
-/// cmdutils.c `get_rotation` from the printed rotation: clockwise, in 0..360, then the
-/// filter ffmpeg picks (multiples of 90).
-pub(crate) fn autorotate_from(rotation: f64) -> u32 {
-    if rotation == 0.0 || !rotation.is_finite() {
-        return 0;
-    }
-    let mut theta = -rotation.round();
-    theta -= 360.0 * (theta / 360.0 + 0.9 / 360.0).floor();
-    if (theta - 90.0).abs() < 1.0 {
-        90
-    } else if (theta - 180.0).abs() < 1.0 {
-        180
-    } else if (theta - 270.0).abs() < 1.0 {
-        270
-    } else {
-        0
-    }
 }
 
 /// FFmpeg's codec name (`avcodec_get_name`) for a track, also for codecs captare-media does
