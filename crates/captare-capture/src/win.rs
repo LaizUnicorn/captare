@@ -871,7 +871,7 @@ pub fn pressed_special_key() -> Option<String> {
 /// above the monitor (4 px at 100 %), which shifted the frozen screen up, left the bottom
 /// rows unselectable and offset selections.
 pub fn raise_overlay(hwnd: isize) {
-    raise_over(HWND(hwnd as *mut _), None);
+    place(HWND(hwnd as *mut _), None, true);
 }
 
 /// Where a window must go for its drawing area to cover `target`, given where the window
@@ -881,10 +881,10 @@ fn window_for(window: Rect, drawing: Rect, target: Rect) -> Rect {
 }
 
 /// [`raise_overlay`], with the drawing area over `area` (physical pixels) instead of at its
-/// monitor's corner.
-fn raise_over(hwnd: HWND, area: Option<Rect>) {
+/// monitor's corner. Without `raise` it stays behind the windows that are in front of it.
+fn place(hwnd: HWND, area: Option<Rect>, raise: bool) {
     use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, SWP_NOZORDER};
     let name = wide("NonRudeHWND");
     // SAFETY: a valid window handle of this process, a NUL-terminated name and
     // out-structs that live for the calls.
@@ -914,6 +914,9 @@ fn raise_over(hwnd: HWND, area: Option<Rect>) {
             }
         } else {
             flags |= SWP_NOMOVE;
+        }
+        if !raise {
+            flags |= SWP_NOZORDER;
         }
         if let Err(e) = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, flags) {
             log::warn!("an overlay window could not be put in front: {e}");
@@ -1165,14 +1168,15 @@ pub fn passive_overlay(hwnd: isize, hide_from_capture: bool) {
 /// out of captures.
 pub fn passive_frame(hwnd: isize, region: Rect, border: f32) {
     let hwnd = HWND(hwnd as *mut _);
-    raise_over(hwnd, Some(frame_around(&physical_monitors(), region, border)));
+    place(hwnd, Some(frame_around(&physical_monitors(), region, border)), true);
     make_passive(hwnd, true);
 }
 
-/// Move and resize an existing recording frame window around logical `region`.
+/// Move and resize an existing recording frame window around logical `region`. The recording bar
+/// and the webcam stay in front of it: it takes the mouse, and they couldn't be clicked behind it.
 pub fn set_frame_rect(hwnd: isize, region: Rect, border: f32) {
     let hwnd = HWND(hwnd as *mut _);
-    raise_over(hwnd, Some(frame_around(&physical_monitors(), region, border)));
+    place(hwnd, Some(frame_around(&physical_monitors(), region, border)), false);
 }
 
 /// Toggle whether a recording frame window receives mouse events (`interactive = true` during
@@ -1459,12 +1463,36 @@ mod tests {
         unsafe {
             let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"), windows::core::w!("probe"), WS_OVERLAPPEDWINDOW, 100, 100, 400, 300, None, None, None, None).expect("window");
             let area = Rect::new(250, 180, 500, 320);
-            raise_over(hwnd, Some(area));
+            place(hwnd, Some(area), true);
             let (mut origin, mut rc) = (POINT::default(), RECT::default());
             let _ = ClientToScreen(hwnd, &mut origin);
             GetClientRect(hwnd, &mut rc).unwrap();
             DestroyWindow(hwnd).unwrap();
             assert_eq!(Rect::new(origin.x, origin.y, rc.right, rc.bottom), area);
+        }
+    }
+
+    #[test]
+    fn a_moved_frame_stays_behind_the_recording_bar() {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GW_HWNDNEXT, GetWindow, WS_EX_TOPMOST, WS_POPUP};
+        // Hidden windows: nothing appears on screen.
+        // SAFETY: windows of this thread, destroyed below.
+        unsafe {
+            let window = || CreateWindowExW(WS_EX_TOPMOST, windows::core::w!("STATIC"), windows::core::w!("probe"), WS_POPUP, 100, 100, 400, 60, None, None, None, None).expect("window");
+            let in_front = |a: HWND, b: HWND| std::iter::successors(GetWindow(a, GW_HWNDNEXT).ok(), |w| GetWindow(*w, GW_HWNDNEXT).ok()).any(|w| w == b);
+            let (bar, frame) = (window(), window());
+            // As the recording opens them: the frame comes last, then the bar is put in front.
+            let id = |w: HWND| w.0 as isize;
+            passive_frame(id(frame), Rect::new(80, 80, 500, 300), 3.0);
+            let covered = in_front(frame, bar);
+            set_topmost(id(bar), true);
+            let before = in_front(bar, frame);
+            set_frame_interactive(id(frame), true);
+            set_frame_rect(id(frame), Rect::new(60, 60, 600, 400), 3.0);
+            let after = in_front(bar, frame);
+            DestroyWindow(frame).unwrap();
+            DestroyWindow(bar).unwrap();
+            assert_eq!((covered, before, after), (true, true, true));
         }
     }
 

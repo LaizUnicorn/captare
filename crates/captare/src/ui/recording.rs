@@ -455,10 +455,9 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                     crate::ui::webcam::open(&s, region, cx)
                 };
                 set_preview_cam(preview_cam, cx);
-                (
-                    open_bar_phase(&pre_origin, region, hidden, slot.clone(), 0, Instant::now(), workflow.clone(), Phase::PreRecord, cx),
-                    open_borders_phase(region, region, window, hidden, true, editable.clone(), workflow.as_deref(), cx),
-                )
+                let bar = open_bar_phase(&pre_origin, region, hidden, slot.clone(), 0, Instant::now(), workflow.clone(), Phase::PreRecord, cx);
+                let above = preview_cam.into_iter().chain(bar.map(Into::into)).collect();
+                (bar, open_borders_phase(region, region, window, hidden, true, editable.clone(), above, workflow.as_deref(), cx))
             });
             let mut go = false;
             let mut last_webcam = cx.update(|cx| settings_for(workflow.as_deref(), cx).webcam);
@@ -1933,6 +1932,14 @@ struct PreDrag {
     edge: PreEdge,
     start_cursor: (i32, i32),
     orig: Rect,
+    /// Where the frame is by now.
+    last: Rect,
+}
+
+/// Whether `r` covers a whole monitor.
+#[cfg(any(windows, test))]
+fn fills_a_monitor(r: Rect, mut monitors: impl Iterator<Item = Rect>) -> bool {
+    monitors.any(|m| m.intersect(&r) == Some(m))
 }
 
 const PRE_HIT: f32 = 10.0;
@@ -2082,7 +2089,7 @@ impl Render for Border {
                         let edge = pre_edge_at(ev.position, window.bounds().size);
                         let start_cursor = captare_capture::cursor_logical().unwrap_or((f32::from(window.bounds().origin.x + ev.position.x).round() as i32, f32::from(window.bounds().origin.y + ev.position.y).round() as i32));
                         let orig = *ed.lock().unwrap_or_else(|e| e.into_inner());
-                        b.drag = Some(PreDrag { edge, start_cursor, orig });
+                        b.drag = Some(PreDrag { edge, start_cursor, orig, last: orig });
                         b.hover_edge = edge;
                         cx.notify();
                     }),
@@ -2096,12 +2103,18 @@ impl Render for Border {
                         }
                         let cur = captare_capture::cursor_logical().unwrap_or((f32::from(window.bounds().origin.x + ev.position.x).round() as i32, f32::from(window.bounds().origin.y + ev.position.y).round() as i32));
                         let next = apply_pre_drag(drag.orig, drag.edge, cur.0 - drag.start_cursor.0, cur.1 - drag.start_cursor.1);
+                        if next == drag.last {
+                            return;
+                        }
+                        b.drag = Some(PreDrag { last: next, ..drag });
                         if let Some(ed) = &b.editable {
                             *ed.lock().unwrap_or_else(|e| e.into_inner()) = next;
                         }
+                        // (Outside the window update: the call moves the window, whose messages
+                        // gpui handles at once.)
                         #[cfg(windows)]
                         if let Some(hwnd) = crate::ui::overlay::win32_handle(window) {
-                            captare_capture::set_frame_rect(hwnd, next, BORDER);
+                            cx.spawn(async move |_, _| captare_capture::set_frame_rect(hwnd, next, BORDER)).detach();
                         }
                         cx.notify();
                     } else {
@@ -2132,12 +2145,12 @@ impl Render for Border {
 /// video (`hidden` is false) only what is outside the recorded area is drawn.
 #[cfg(target_os = "linux")]
 fn open_borders(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, workflow: Option<&str>, cx: &mut App) -> Vec<WindowHandle<Border>> {
-    open_borders_phase(region, recorded, window, hidden, false, None, workflow, cx)
+    open_borders_phase(region, recorded, window, hidden, false, None, Vec::new(), workflow, cx)
 }
 
 #[cfg(target_os = "linux")]
 #[allow(clippy::too_many_arguments)]
-fn open_borders_phase(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, pre: bool, _editable: Option<std::sync::Arc<std::sync::Mutex<Rect>>>, workflow: Option<&str>, cx: &mut App) -> Vec<WindowHandle<Border>> {
+fn open_borders_phase(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, pre: bool, _editable: Option<std::sync::Arc<std::sync::Mutex<Rect>>>, _above: Vec<gpui::AnyWindowHandle>, workflow: Option<&str>, cx: &mut App) -> Vec<WindowHandle<Border>> {
     // Only these surfaces let the mouse through to the programs under them.
     if window || !captare_capture::has_layer_shell() {
         return Vec::new();
@@ -2220,27 +2233,30 @@ fn open_border(r: Rect, sides: [bool; 4], pre: bool, workflow: Option<&str>, m: 
 
 #[cfg(not(target_os = "linux"))]
 fn open_borders(region: Option<Rect>, recorded: Option<Rect>, window: bool, hidden: bool, workflow: Option<&str>, cx: &mut App) -> Vec<WindowHandle<Border>> {
-    open_borders_phase(region, recorded, window, hidden, false, None, workflow, cx)
+    open_borders_phase(region, recorded, window, hidden, false, None, Vec::new(), workflow, cx)
 }
 
+/// `above`: windows that stay in front of the frame, the last one foremost.
 #[cfg(not(target_os = "linux"))]
 #[allow(clippy::too_many_arguments)]
-fn open_borders_phase(region: Option<Rect>, _recorded: Option<Rect>, window: bool, _hidden: bool, pre: bool, editable: Option<std::sync::Arc<std::sync::Mutex<Rect>>>, workflow: Option<&str>, cx: &mut App) -> Vec<WindowHandle<Border>> {
+fn open_borders_phase(region: Option<Rect>, _recorded: Option<Rect>, window: bool, _hidden: bool, pre: bool, editable: Option<std::sync::Arc<std::sync::Mutex<Rect>>>, above: Vec<gpui::AnyWindowHandle>, workflow: Option<&str>, cx: &mut App) -> Vec<WindowHandle<Border>> {
     let areas = match region {
         Some(r) => vec![r],
         None if window => Vec::new(),
         None => crate::ui::window::known_layout().map(|l| l.monitors.iter().map(|m| m.logical).collect()).unwrap_or_default(),
     };
     let interactive = pre && region.is_some();
-    areas.into_iter().filter_map(|r| open_border(r, pre, workflow, if interactive { editable.clone() } else { None }, cx)).collect()
+    areas.into_iter().filter_map(|r| open_border(r, pre, workflow, if interactive { editable.clone() } else { None }, &above, cx)).collect()
 }
 
 /// Not on macOS, where the windows could not be made click-through and kept out of the
 /// recording.
 #[cfg(not(target_os = "linux"))]
-fn open_border(r: Rect, pre: bool, workflow: Option<&str>, editable: Option<std::sync::Arc<std::sync::Mutex<Rect>>>, cx: &mut App) -> Option<WindowHandle<Border>> {
+fn open_border(r: Rect, pre: bool, workflow: Option<&str>, editable: Option<std::sync::Arc<std::sync::Mutex<Rect>>>, above: &[gpui::AnyWindowHandle], cx: &mut App) -> Option<WindowHandle<Border>> {
     #[cfg(windows)]
     {
+        // Around a whole monitor it lets the mouse through: it would take every click there.
+        let editable = editable.filter(|_| !fills_a_monitor(r, crate::ui::window::known_layout().iter().flat_map(|l| l.monitors.iter().map(|m| m.logical))));
         let b = BORDER;
         // Opened on its monitor, so it has that monitor's scaling from the start.
         let monitor = crate::ui::window::known_layout().and_then(|l| l.monitor_at(r.x + r.w / 2, r.y + r.h / 2).cloned());
@@ -2279,9 +2295,13 @@ fn open_border(r: Rect, pre: bool, workflow: Option<&str>, editable: Option<std:
             })
         }) {
             Ok(h) => {
+                let above: Vec<isize> = above.iter().filter_map(|h| h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten()).collect();
                 if let Some(hwnd) = h.update(cx, |_, window, _| crate::ui::overlay::win32_handle(window)).ok().flatten() {
                     cx.spawn(async move |_| {
                         captare_capture::passive_frame(hwnd, r, BORDER);
+                        for w in above {
+                            captare_capture::set_topmost(w, true);
+                        }
                         if is_editable {
                             captare_capture::set_frame_interactive(hwnd, true);
                         }
@@ -2298,7 +2318,7 @@ fn open_border(r: Rect, pre: bool, workflow: Option<&str>, editable: Option<std:
     }
     #[cfg(not(windows))]
     {
-        let _ = (r, pre, workflow, editable, cx);
+        let _ = (r, pre, workflow, editable, above, cx);
         None
     }
 }
@@ -2753,6 +2773,18 @@ mod tests {
         assert_eq!(outline(left, left, true), Some((left, all)));
         assert_eq!(outline(left, left, false), None);
         assert_eq!(outline(left, right, true), None);
+    }
+
+    #[test]
+    fn a_frame_around_a_whole_monitor_leaves_the_mouse_alone() {
+        let monitors = [Rect::new(0, 0, 1536, 864), Rect::new(-1536, 0, 1536, 864)];
+        let fills = |r| fills_a_monitor(r, monitors.into_iter());
+        assert!(fills(monitors[1]));
+        // Picked a pixel too wide, and both.
+        assert!(fills(Rect::new(-1536, 0, 1537, 864)));
+        assert!(fills(Rect::new(-1536, 0, 3072, 864)));
+        assert!(!fills(Rect::new(-1518, 10, 1467, 803)));
+        assert!(!fills(Rect::new(-1536, 0, 1536, 816)));
     }
 
     #[test]

@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.47
+Version:        0.1.48
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -91,6 +91,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Tue Dec 29 2026 Captare contributors - 0.1.48-1
+- The recording bar works again over the selected area, and a stuck video decoder is got past
+
 * Sat Dec 26 2026 Captare contributors - 0.1.47-1
 - Recognized text and links are saved as files, and uploads can be anonymous
 
