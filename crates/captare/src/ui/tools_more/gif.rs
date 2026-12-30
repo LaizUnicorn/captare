@@ -449,12 +449,13 @@ impl GifTrimmer {
                                 &t,
                             ))
                             .child(muted(
-                                format!(
-                                    "{} × {} · {}",
-                                    self.shape.size(w, h).0,
-                                    self.shape.size(w, h).1,
-                                    trn!("Result: {n} frame · {duration} · loops forever", "Result: {n} frames · {duration} · loops forever", order.len(), duration = fmt_ms(out_ms))
-                                ),
+                                {
+                                    let (out_w, out_h) = self.shape.size(w, h);
+                                    format!(
+                                        "{out_w} × {out_h} · {}",
+                                        trn!("Result: {n} frame · {duration} · loops forever", "Result: {n} frames · {duration} · loops forever", order.len(), duration = fmt_ms(out_ms))
+                                    )
+                                },
                                 &t,
                             )),
                     )
