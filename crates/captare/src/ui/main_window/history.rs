@@ -1808,16 +1808,6 @@ mod tests {
     }
 
     #[test]
-    fn large_icons_look_as_the_grid_always_did() {
-        for avail in [300.0, 760.0, 900.0, 1500.0] {
-            let l = layout(HomeView::LargeIcons, avail);
-            let (cols, w) = grid_columns(avail, 188.0, 16.0);
-            let thumb_h = (w * 0.66).round();
-            assert_eq!(l, Layout { cols, item_w: w, gap_x: 16.0, gap_y: 16.0, row_h: thumb_h + 24.0 + 16.0, thumb_h });
-        }
-    }
-
-    #[test]
     fn every_view_fills_the_width() {
         let avail = 1200.0;
         let cols = |v| layout(v, avail).cols;

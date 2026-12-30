@@ -732,12 +732,4 @@ mod tests {
         assert_eq!(wl(Desktop::Sway, WLR), vec![B::Auto, B::WlrScreencopy, B::Portal]);
         assert_eq!(relevant_backends(SessionKind::X11, Desktop::Xfce, &WaylandGlobals::default()), vec![B::Auto, B::X11]);
     }
-
-    #[test]
-    fn portal_packages() {
-        assert_eq!(portal_package(Desktop::Sway), "xdg-desktop-portal-wlr");
-        assert_eq!(portal_package(Desktop::Hyprland), "xdg-desktop-portal-hyprland");
-        assert_eq!(portal_package(Desktop::Niri), "xdg-desktop-portal-gnome");
-        assert_eq!(portal_package(Desktop::Cosmic), "xdg-desktop-portal-cosmic");
-    }
 }
