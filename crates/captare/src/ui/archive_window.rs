@@ -936,7 +936,8 @@ fn once(d: &Path, take_out: impl FnOnce(&Path) -> anyhow::Result<PathBuf>) -> an
 /// A small picture of an image or video (saved with the other made thumbnails).
 fn make_thumb(f: &ArchivedFile, file: &Path) -> Option<PathBuf> {
     let pic = match f.kind {
-        EntryKind::Image => image::open(file).ok()?.thumbnail(360, 360).to_rgba8(),
+        // Weighs colours by their alpha: no dark edge around a freehand or ellipse capture.
+        EntryKind::Image => captare_image::encode::thumbnail(&image::open(file).ok()?.to_rgba8(), 360, 360),
         EntryKind::Video => {
             let frame = crate::headless::video_frame(file)?;
             image::DynamicImage::ImageRgba8(frame).thumbnail(360, 360).to_rgba8()
