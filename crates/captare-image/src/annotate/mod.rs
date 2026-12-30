@@ -26,7 +26,6 @@ mod image_cache;
 mod render;
 mod shape;
 mod turn;
-mod undo;
 #[cfg(test)]
 mod parity_tests;
 
@@ -34,7 +33,6 @@ pub use document::{Document, Patch};
 /// Re-exported for UIs that keep rendered layers ([`Document::render_pixmap_without`]).
 pub use tiny_skia::Pixmap;
 pub use turn::Turn;
-pub use undo::UndoStack;
 use render::*;
 
 // ---------------------------------------------------------------------------------------
@@ -716,23 +714,8 @@ mod tests {
     }
 
     #[test]
-    fn undo_redo_and_json() {
+    fn json_round_trip() {
         let mut d = doc();
-        let mut u = UndoStack::new();
-        assert!(!u.can_undo());
-        u.push(&d);
-        d.add(shape(ShapeKind::Step { number: d.next_step_number() }, (10.0, 10.0), (10.0, 10.0)));
-        u.push(&d);
-        d.add(shape(ShapeKind::Step { number: d.next_step_number() }, (30.0, 10.0), (30.0, 10.0)));
-        assert_eq!(d.next_step_number(), 3);
-        assert!(u.undo(&mut d));
-        assert_eq!(d.shapes.len(), 1);
-        assert!(u.redo(&mut d));
-        assert_eq!(d.shapes.len(), 2);
-        assert!(!u.redo(&mut d));
-        assert!(u.undo(&mut d) && u.undo(&mut d));
-        assert!(d.shapes.is_empty() && !u.can_undo() && u.can_redo());
-
         d.add(shape(ShapeKind::Image { png: Arc::new(vec![1, 2, 3]) }, (0.0, 0.0), (5.0, 5.0)));
         d.add(shape(ShapeKind::Text { text: "x\"y".into(), background: false, outline: false }, (0.0, 0.0), (0.0, 0.0)));
         d.crop = Some(Rect::new(1, 2, 3, 4));

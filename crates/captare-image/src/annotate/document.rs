@@ -365,15 +365,6 @@ impl Document {
         }
     }
 
-    pub fn next_step_number(&self) -> u32 {
-        self.shapes
-            .iter()
-            .filter_map(|s| if let ShapeKind::Step { number } = s.kind { Some(number) } else { None })
-            .max()
-            .unwrap_or(0)
-            + 1
-    }
-
     /// Serialize shapes, crop and canvas settings (not the base image) as JSON.
     pub fn to_json(&self) -> String {
         let p = Project {
