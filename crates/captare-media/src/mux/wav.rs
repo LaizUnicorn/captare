@@ -334,7 +334,6 @@ pub(crate) mod test_ffmpeg {
     }
 
     /// The "Duration: ..." ffmpeg reports for a file.
-    #[allow(dead_code)]
     pub fn duration(ff: &Path, path: &Path) -> String {
         let o = Command::new(ff).args(["-hide_banner", "-nostdin", "-i"]).arg(path).output().unwrap();
         let err = String::from_utf8_lossy(&o.stderr);

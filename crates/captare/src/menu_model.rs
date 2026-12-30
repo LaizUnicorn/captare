@@ -624,7 +624,6 @@ fn starts_recording(a: &HotkeyAction) -> bool {
 }
 
 /// The tray menu's buttons as entries, for menus the desktop draws (they have no buttons).
-#[cfg_attr(windows, allow(dead_code))]
 pub fn button_entries(cx: &App) -> Vec<Entry> {
     let mut v: Vec<Entry> = buttons(&AppState::config(cx).general.tray_buttons, cx).into_iter().map(|a| run(crate::i18n::action_label(&a), a, cx)).collect();
     if !v.is_empty() {

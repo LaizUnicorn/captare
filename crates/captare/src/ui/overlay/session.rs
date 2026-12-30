@@ -206,7 +206,6 @@ impl Session {
         .detach();
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// What a mouse button other than the left one does (Settings > Region Selection).
     fn clicked(&mut self, act: RegionClick, p: (f32, f32), cx: &mut Context<Self>) {
         // Nothing to capture in the other overlays: there the buttons only take back.

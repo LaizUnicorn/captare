@@ -106,7 +106,6 @@ impl Counted {
 }
 
 /// For Vorbis and Opus: how it is decoded, what it is, and for Vorbis how long its packets are.
-#[allow(clippy::type_complexity)]
 fn by_headers(format: &Format) -> Result<Option<(Packets, AudioInfo, Option<crate::audio::vorbis::Sizes>)>> {
     Ok(match format {
         Format::Vorbis(h) => {

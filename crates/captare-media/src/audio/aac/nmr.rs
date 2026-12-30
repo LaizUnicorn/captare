@@ -1205,7 +1205,6 @@ pub(crate) fn search_for_quantizers(s: &mut Ctx, chs: &mut [Sce; 2], ch: usize, 
 }
 
 /// nmr_apply_ms_band
-#[allow(clippy::too_many_arguments)]
 fn apply_ms_band(s: &mut Ctx, cpe: &mut ChannelElement, w: usize, g: usize, start: usize, len: usize, gl: usize) {
     let cur = s.cur_channel;
     cpe.ms_mask[w * 16 + g] = 1;

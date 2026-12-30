@@ -351,7 +351,6 @@ fn bare_ac3(head: &[u8]) -> Option<(usize, f64)> {
 }
 
 /// A FLAC file's first frame, what its STREAMINFO says and that itself.
-#[allow(clippy::type_complexity)]
 fn flac_start(f: &mut BufReader<File>, head: &[u8]) -> Result<Option<(u64, crate::audio::flac::Info, Vec<u8>)>> {
     let mut at = id3(head);
     let mut h = [0; 4];
@@ -2561,7 +2560,6 @@ pub(super) fn next_pes(f: &mut BufReader<File>) -> Result<Option<Vec<u8>>> {
 
 /// The first sound stream of a program stream, when it is AC-3 or MPEG audio: its number and,
 /// for AC-3 on DVDs, the number in front of its data.
-#[allow(clippy::type_complexity)]
 fn find_ps(f: &mut BufReader<File>) -> Result<Option<(u8, Option<u8>, Format)>> {
     f.seek(SeekFrom::Start(0))?;
     // The MPEG audio found first, and what looks like its layer.
