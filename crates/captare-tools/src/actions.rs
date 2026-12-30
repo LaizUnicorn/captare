@@ -227,12 +227,12 @@ mod tests {
         let input = d.path().join("; rm -rf ~ $(id) `id`.png");
         std::fs::write(&input, b"x").unwrap();
         let marker = d.path().join("argv.txt");
-        // A tiny script that records its argument count and arguments.
+        // A tiny script that records its argument count and arguments. `sh` reads it, so the
+        // file just written is never executed: a child forked by another test can still hold
+        // its write handle, and running it would then fail with "Text file busy".
         let script = d.path().join("rec.sh");
-        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}'\n", marker.display())).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let a = action(script.to_str().unwrap(), &["--file=$input", "$name"]);
+        std::fs::write(&script, format!("printf '%s\\n' \"$#\" \"$@\" > '{}'\n", marker.display())).unwrap();
+        let a = action("/bin/sh", &[script.to_str().unwrap(), "--file=$input", "$name"]);
         run(&a, &input, None, Duration::from_secs(10)).unwrap();
         let rec = std::fs::read_to_string(&marker).unwrap();
         let lines: Vec<&str> = rec.lines().collect();
