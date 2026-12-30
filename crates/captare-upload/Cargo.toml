@@ -37,7 +37,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 webpki-roots = "1"
 russh = { version = "0.65", default-features = false, features = ["aws-lc-rs", "flate2", "rsa"] }
 russh-sftp = "4"
-tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync", "macros"] }
+tokio = { version = "1", features = ["rt", "net", "io-util", "time"] }
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls", "aws-lc-rs", "webpki-roots"] }
 smb2 = "0.43"
 
