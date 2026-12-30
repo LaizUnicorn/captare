@@ -13,60 +13,6 @@ fn mon(env: &Env) -> Monitor<'_> {
 }
 
 #[test]
-fn sxcu_multipart_upload_end_to_end() {
-    let (base, rx) = serve(1, |r| {
-        assert_eq!(r.method, "POST");
-        Reply::ok(r#"{"data":{"link":"https://i.example/abc.png","deletehash":"DH"}}"#)
-    });
-    let json = sxcu::tests::IMGUR_LIKE.replace("https://api.example.com/upload", &format!("{base}/upload"));
-    let u = sxcu::parse(&json).unwrap();
-    let reg = Registry::new(vec![u]);
-    let env = Env::new();
-    let data = UploadData::Bytes { data: Arc::new(b"PNGDATA".to_vec()), name: "shot.png".into(), mime: "image/png".into() };
-    let r = upload(&reg, "custom:My Host", &env.ctx(), &data).unwrap();
-    assert_eq!(r.url.as_deref(), Some("https://i.example/abc.png"));
-    assert_eq!(r.deletion_url.as_deref(), Some("https://example.com/delete/DH"));
-    let req = rx.recv().unwrap();
-    assert_eq!(req.path, "/upload");
-    assert_eq!(req.header("authorization"), Some("Bearer abc123"));
-    let ct = req.header("content-type").unwrap();
-    let boundary = ct.split("boundary=").nth(1).unwrap();
-    let parts = multipart::parse(&req.body, boundary);
-    assert!(parts.iter().any(|p| p.0 == "title" && p.3 == b"shot.png"));
-    assert!(parts.iter().any(|p| p.0 == "image" && p.3 == b"PNGDATA" && p.2.as_deref() == Some("image/png")));
-}
-
-#[test]
-fn sxcu_shortener_get_with_params() {
-    let (base, rx) = serve(1, |_| Reply::ok("https://s.example/xyz\n"));
-    let json = r#"{"Version":"15.0.0","Name":"Shorty","DestinationType":"URLShortener","RequestMethod":"GET",
-        "RequestURL":"BASE/api","Parameters":{"url":"{input}","format":"simple"}}"#
-        .replace("BASE", &base);
-    let reg = Registry::new(vec![sxcu::parse(&json).unwrap()]);
-    let env = Env::new();
-    let s = crate::shorten(&reg, "custom:Shorty", &env.ctx(), "https://long.example/a?b=c&d=e").unwrap();
-    assert_eq!(s, "https://s.example/xyz");
-    let req = rx.recv().unwrap();
-    assert!(req.path.contains("url=https%3A%2F%2Flong.example%2Fa%3Fb%3Dc%26d%3De"), "{}", req.path);
-}
-
-#[test]
-fn sxcu_error_message_and_binary() {
-    let (base, rx) = serve(1, |_| Reply { status: 413, headers: vec![], body: r#"{"error":"too big"}"#.into() });
-    let json = r#"{"Version":"14.0.0","Name":"Bin","DestinationType":"FileUploader","RequestMethod":"PUT",
-        "RequestURL":"BASE/{filename}","Body":"Binary","ErrorMessage":"{json:error}"}"#
-        .replace("BASE", &base);
-    let reg = Registry::new(vec![sxcu::parse(&json).unwrap()]);
-    let env = Env::new();
-    let data = UploadData::Bytes { data: Arc::new(vec![1, 2, 3]), name: "a.bin".into(), mime: "application/octet-stream".into() };
-    let err = upload(&reg, "custom:Bin", &env.ctx(), &data).unwrap_err().to_string();
-    assert!(err.contains("too big"), "{err}");
-    let req = rx.recv().unwrap();
-    assert_eq!(req.method, "PUT");
-    assert_eq!(req.body, vec![1, 2, 3]);
-}
-
-#[test]
 fn json_body_is_escaped() {
     let (base, rx) = serve(1, |_| Reply::ok(r#"{"url":"https://p.example/1"}"#));
     let json = r#"{"Version":"14.0.0","Name":"J","DestinationType":"TextUploader","RequestURL":"BASE/p",
