@@ -656,16 +656,12 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         }
         opts.fps = if audio { opts.fps } else { frame_rate(&r, gif, shown) };
         let fps_used = opts.fps;
+        // A recording of only the sound has no picture settings worth logging.
+        let video = if audio { String::new() } else { format!(" {:?} {:?}, {} frames/s, quality {}, encoder {:?}, cursor {},", opts.format, opts.codec, opts.fps, opts.quality, opts.encoder, opts.show_cursor) };
         log::info!(
-            "{t}recording {} to {}: {:?} {:?}, {} frames/s, quality {}, encoder {:?}, cursor {}, system sound {}, microphone {}, limit {}",
+            "{t}recording {} to {}:{video} system sound {}, microphone {}, limit {}",
             opts.region.map_or(if audio { "only the sound".to_string() } else if opts.window { "the active window".to_string() } else { "the whole screen".to_string() }, |r| format!("{}×{} at {},{}", r.w, r.h, r.x, r.y)),
             output.display(),
-            opts.format,
-            opts.codec,
-            opts.fps,
-            opts.quality,
-            opts.encoder,
-            opts.show_cursor,
             opts.system_audio && !opts.sound_off,
             opts.microphone && !opts.sound_off,
             if opts.max_duration_secs > 0 { format!("{} s", opts.max_duration_secs) } else { "none".into() }
