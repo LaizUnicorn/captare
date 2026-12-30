@@ -160,17 +160,12 @@ impl Shape {
         }
     }
 
-    /// The on-curve center point of a bent line/arrow (absolute), if any. Legacy
-    /// `curved` arrows without an explicit bend use a gentle default.
+    /// The on-curve center point of a bent line/arrow (absolute), if any.
     pub fn bend_point(&self) -> Option<Point> {
         if !self.is_line_like() {
             return None;
         }
-        let rel = match (self.bend, &self.kind) {
-            (Some(b), _) if b.x.is_finite() && b.y.is_finite() => b,
-            (_, ShapeKind::Arrow { curved: true, .. }) => Point::new(0.5, 0.125),
-            _ => return None,
-        };
+        let rel = self.bend.filter(|b| b.x.is_finite() && b.y.is_finite())?;
         let d = self.end.sub(self.start);
         Some(self.start.add(d.mul(rel.x)).add(d.perp().mul(rel.y)))
     }
@@ -193,9 +188,6 @@ impl Shape {
         let across = (v.x * perp.x + v.y * perp.y) / l2;
         // Close to straight: snap back to a plain line.
         self.bend = if across.abs() * l2.sqrt() < 2.0 && (along - 0.5).abs() < 0.05 { None } else { Some(Point::new(along.clamp(0.05, 0.95), across)) };
-        if let ShapeKind::Arrow { curved, .. } = &mut self.kind {
-            *curved = false;
-        }
     }
 
     /// Curve sample points for lines/arrows: a quadratic through the bend point.

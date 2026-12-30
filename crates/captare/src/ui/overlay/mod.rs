@@ -171,7 +171,7 @@ impl ATool {
             ATool::Rectangle => ShapeKind::Rectangle,
             ATool::Ellipse => ShapeKind::Ellipse,
             ATool::Line => ShapeKind::Line,
-            ATool::Arrow => ShapeKind::Arrow { head: ArrowHead::End, curved: false },
+            ATool::Arrow => ShapeKind::Arrow { head: ArrowHead::End },
             ATool::Freehand => ShapeKind::Freehand { points: vec![] },
             ATool::Highlight => ShapeKind::Highlight,
             ATool::Eraser => ShapeKind::SmartEraser,

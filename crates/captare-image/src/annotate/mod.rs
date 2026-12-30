@@ -97,9 +97,6 @@ pub struct Style {
     /// Blur radius (Blur), block size (Pixelate), zoom factor 1-16 (Magnify),
     /// dim strength 0-100 (Spotlight).
     pub effect_strength: f32,
-    /// Dashed outlines (rectangles, ellipses, lines, arrows). Kept for older documents;
-    /// `border_style` is the full setting (a `Solid` style with `dashed` set draws `Dash`).
-    pub dashed: bool,
     pub step_style: StepStyle,
     pub border_style: BorderStyle,
     /// Horizontal alignment of Text and SpeechBalloon lines.
@@ -226,7 +223,6 @@ impl Default for Style {
             italic: false,
             corner_radius: 0.0,
             effect_strength: 10.0,
-            dashed: false,
             step_style: StepStyle::Number,
             border_style: BorderStyle::Solid,
             text_align: TextAlign::Left,
@@ -322,7 +318,7 @@ pub enum ShapeKind {
     Rectangle,
     Ellipse,
     Line,
-    Arrow { head: ArrowHead, curved: bool },
+    Arrow { head: ArrowHead },
     Freehand { points: Vec<Point> },
     /// Freehand stroke with an arrowhead at its end.
     FreehandArrow { points: Vec<Point> },
@@ -562,7 +558,7 @@ mod tests {
         let l = shape(ShapeKind::Line, (0.0, 0.0), (100.0, 0.0));
         assert!(l.hit_test(Point::new(50.0, 3.0), 2.0));
         assert!(!l.hit_test(Point::new(50.0, 20.0), 2.0));
-        let a = shape(ShapeKind::Arrow { head: ArrowHead::End, curved: false }, (0.0, 50.0), (100.0, 50.0));
+        let a = shape(ShapeKind::Arrow { head: ArrowHead::End }, (0.0, 50.0), (100.0, 50.0));
         assert!(a.bounds().right() > 100);
         let e = shape(ShapeKind::Ellipse, (0.0, 0.0), (100.0, 50.0));
         assert!(e.hit_test(Point::new(50.0, 25.0), 0.0));
@@ -621,7 +617,7 @@ mod tests {
             ShapeKind::Rectangle,
             ShapeKind::Ellipse,
             ShapeKind::Line,
-            ShapeKind::Arrow { head: ArrowHead::Both, curved: true },
+            ShapeKind::Arrow { head: ArrowHead::Both },
             ShapeKind::Freehand { points: vec![Point::new(5.0, 5.0), Point::new(20.0, 30.0), Point::new(40.0, 10.0)] },
             ShapeKind::Highlighter { points: vec![Point::new(5.0, 50.0), Point::new(90.0, 50.0)] },
             ShapeKind::SmartEraser,
@@ -637,7 +633,10 @@ mod tests {
             ShapeKind::Cursor,
         ];
         for k in kinds {
-            d.add(shape(k, (20.0, 20.0), (80.0, 70.0)));
+            let mut s = shape(k, (20.0, 20.0), (80.0, 70.0));
+            // Draws the arrow as a curve.
+            s.bend = Some(Point::new(0.5, 0.125));
+            d.add(s);
         }
         let out = d.render();
         assert_eq!(out.dimensions(), (200, 100));
@@ -645,7 +644,7 @@ mod tests {
         assert_eq!(small.dimensions(), (100, 50));
         // Degenerate shapes never panic.
         let mut z = doc();
-        for k in [ShapeKind::Rectangle, ShapeKind::Blur, ShapeKind::Magnify, ShapeKind::Arrow { head: ArrowHead::End, curved: false }] {
+        for k in [ShapeKind::Rectangle, ShapeKind::Blur, ShapeKind::Magnify, ShapeKind::Arrow { head: ArrowHead::End }] {
             z.add(shape(k, (300.0, 300.0), (300.0, 300.0)));
             z.add(shape(ShapeKind::Ellipse, (-50.0, -50.0), (-40.0, -40.0)));
         }
@@ -730,8 +729,8 @@ mod tests {
     #[test]
     fn new_kinds_render() {
         let mut d = Document::new(RgbaImage::from_pixel(120, 80, image::Rgba([255, 255, 255, 255])));
-        let mut a = shape(ShapeKind::Arrow { head: ArrowHead::Start, curved: false }, (10.0, 40.0), (110.0, 40.0));
-        a.style.dashed = true;
+        let mut a = shape(ShapeKind::Arrow { head: ArrowHead::Start }, (10.0, 40.0), (110.0, 40.0));
+        a.style.border_style = BorderStyle::Dash;
         d.add(a);
         d.add(shape(ShapeKind::FreehandArrow { points: vec![Point::new(10.0, 10.0), Point::new(40.0, 20.0), Point::new(80.0, 15.0)] }, (10.0, 10.0), (80.0, 15.0)));
         let out = d.render();
@@ -746,10 +745,9 @@ mod tests {
         // A style/shape written before border_style/text_align/cursor_type existed.
         let json = r##"{"id":1,"kind":{"type":"Rectangle"},"start":{"x":1.0,"y":2.0},"end":{"x":30.0,"y":40.0},
             "style":{"stroke":"#ff0000","fill":"#00000000","width":3.0,"shadow":false,"font_size":20.0,
-            "font_family":"sans-serif","bold":false,"italic":false,"corner_radius":0.0,"effect_strength":10.0,"dashed":true},
+            "font_family":"sans-serif","bold":false,"italic":false,"corner_radius":0.0,"effect_strength":10.0},
             "rotation":0.0}"##;
         let s: Shape = serde_json::from_str(json).unwrap();
-        assert!(s.style.dashed);
         assert_eq!(s.style.border_style, BorderStyle::Solid);
         assert_eq!(s.style.cursor_type, CursorType::Arrow);
         assert_eq!(s.style.shadow_color, Rgba([0, 0, 0, 105]));
@@ -938,7 +936,7 @@ mod tests {
     fn arrow_styles_differ_and_stay_in_their_bounds() {
         let mut seen = Vec::new();
         for style in [ArrowStyle::Classic, ArrowStyle::Triangle, ArrowStyle::Open, ArrowStyle::Tapered] {
-            let mut a = shape(ShapeKind::Arrow { head: ArrowHead::End, curved: false }, (30.0, 60.0), (160.0, 60.0));
+            let mut a = shape(ShapeKind::Arrow { head: ArrowHead::End }, (30.0, 60.0), (160.0, 60.0));
             a.style = Style { stroke: Rgba::BLACK, width: 8.0, shadow: false, arrow_style: style, ..Default::default() };
             let b = a.bounds();
             let mut doc = Document::new(RgbaImage::from_pixel(200, 120, image::Rgba([255, 255, 255, 255])));

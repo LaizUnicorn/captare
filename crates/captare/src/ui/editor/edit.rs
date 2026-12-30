@@ -337,15 +337,7 @@ impl Editor {
 
     /// Straighten / bend the selected lines (the center handle bends them freely).
     pub(super) fn set_curved(&mut self, curved: bool, cx: &mut Context<Self>) {
-        self.apply_kind(
-            move |s| {
-                if let ShapeKind::Arrow { curved: c, .. } = &mut s.kind {
-                    *c = false;
-                }
-                s.bend = curved.then_some(IPoint::new(0.5, 0.15));
-            },
-            cx,
-        );
+        self.apply_kind(move |s| s.bend = curved.then_some(IPoint::new(0.5, 0.15)), cx);
     }
 
     pub(super) fn set_text_flags(&mut self, background: Option<bool>, outline: Option<bool>, cx: &mut Context<Self>) {

@@ -142,17 +142,13 @@ pub(super) fn fill_and_stroke(pm: &mut Pixmap, path: &Path, s: &Shape, tf: Trans
     }
 }
 
-/// Stroke for shape outlines, honouring the dashed style.
+/// Stroke for shape outlines, in the shape's border style.
 pub(super) fn outline_stroke(s: &Shape) -> Stroke {
     let sw = s.stroke_w();
     let mut st = stroke_of(sw);
-    let style = match s.style.border_style {
-        BorderStyle::Solid if s.style.dashed => BorderStyle::Dash,
-        b => b,
-    };
     let w = sw.max(1.0);
     // Round caps make zero-length dashes into dots.
-    let pattern = match style {
+    let pattern = match s.style.border_style {
         BorderStyle::Solid => None,
         BorderStyle::Dash => Some((vec![w * 3.0, w * 2.2], LineCap::Butt)),
         BorderStyle::Dot => Some((vec![0.01, w * 2.0], LineCap::Round)),

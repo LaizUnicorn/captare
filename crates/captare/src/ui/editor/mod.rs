@@ -143,7 +143,7 @@ impl Tool {
             Tool::Rectangle => ShapeKind::Rectangle,
             Tool::Ellipse => ShapeKind::Ellipse,
             Tool::Line => ShapeKind::Line,
-            Tool::Arrow => ShapeKind::Arrow { head, curved: false },
+            Tool::Arrow => ShapeKind::Arrow { head },
             Tool::Freehand => ShapeKind::Freehand { points: vec![] },
             Tool::FreehandArrow => ShapeKind::FreehandArrow { points: vec![] },
             Tool::Highlighter => ShapeKind::Highlighter { points: vec![] },
@@ -508,7 +508,7 @@ impl Editor {
             e.doc.shapes.push(s);
         };
         add(self, ShapeKind::Rectangle, p(0.08, 0.1), p(0.35, 0.4));
-        let mut arrow = self.new_shape(ShapeKind::Arrow { head: ArrowHead::End, curved: false }, p(0.4, 0.75));
+        let mut arrow = self.new_shape(ShapeKind::Arrow { head: ArrowHead::End }, p(0.4, 0.75));
         arrow.end = p(0.7, 0.45);
         arrow.bend = Some(IPoint::new(0.5, 0.18));
         self.doc.shapes.push(arrow);
