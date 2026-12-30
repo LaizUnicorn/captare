@@ -41,6 +41,8 @@ About page and, when there is an update, in the update window.
 - Ellipse capture with **Multiple Regions** on: every area you draw is now outlined as an
   ellipse on screen and cut to it in the picture. Before, only the last one was, and the earlier
   ones were captured as whole rectangles
+- Scrolling sideways, or with Shift held, no longer makes the magnifier's sample smaller
+  when the wheel resizes it
 
 ## 0.1.48 - 2026-12-29
 

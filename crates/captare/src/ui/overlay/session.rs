@@ -673,7 +673,10 @@ impl Session {
             return;
         }
         let dy: f32 = ev.delta.pixel_delta(px(20.0)).y.into();
-        if self.mode == OverlayMode::Ruler && (ev.modifiers.control || ev.modifiers.platform) && dy != 0.0 {
+        if dy == 0.0 {
+            return;
+        }
+        if self.mode == OverlayMode::Ruler && (ev.modifiers.control || ev.modifiers.platform) {
             self.tolerance = if dy > 0.0 { self.tolerance.saturating_add(4) } else { self.tolerance.saturating_sub(4) };
             self.follow_edges();
             return cx.notify();
