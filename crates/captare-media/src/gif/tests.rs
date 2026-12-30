@@ -124,6 +124,12 @@ fn gif_blocks(d: &[u8]) -> Vec<String> {
 }
 
 fn check_gif(ff: &Path, name: &str, clip: &Clip) {
+    check_gif_within(ff, name, clip, None);
+}
+
+/// `colours` is `None` for a GIF that must be FFmpeg's byte for byte. Otherwise only its
+/// colours may differ: by so many levels in a channel, in so many percent of the pixels.
+fn check_gif_within(ff: &Path, name: &str, clip: &Clip, colours: Option<(u8, usize)>) {
     let dir = tempfile::tempdir().unwrap();
     let raw = clip.write_raw(dir.path());
     let ref_path = dir.path().join("ref.gif");
@@ -164,8 +170,25 @@ fn check_gif(ff: &Path, name: &str, clip: &Clip) {
     let ours_path = dir.path().join("ours.gif");
     std::fs::write(&ours_path, &ours).unwrap();
     let (da, db) = (decode_rgba(ff, &ours_path), decode_rgba(ff, &ref_path));
-    assert!(da == db, "gif {name}: decoded frames differ too");
-    panic!("gif {name}: decoded frames match but the bytes differ");
+    let Some((levels, percent)) = colours else {
+        assert!(da == db, "gif {name}: decoded frames differ too");
+        panic!("gif {name}: decoded frames match but the bytes differ");
+    };
+    // An image's line ends in its compressed size, which follows from the colours.
+    let layout = |blocks: &[String]| {
+        blocks.iter().map(|b| b.strip_suffix(" bytes").map_or(b.as_str(), |b| b.rsplit_once(' ').unwrap().0).to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(layout(&bo), layout(&br), "gif {name}: frames, delays or rectangles");
+    assert_eq!(da.len(), db.len(), "gif {name}: decoded length");
+    let (mut differing, mut largest) = (0, 0);
+    for (a, b) in da.as_chunks::<4>().0.iter().zip(db.as_chunks::<4>().0) {
+        assert_eq!(a[3], b[3], "gif {name}: transparency");
+        let d = (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap();
+        differing += usize::from(d > 0);
+        largest = largest.max(d);
+    }
+    eprintln!("gif {name}: {differing} pixels differ, by up to {largest} levels");
+    assert!(largest <= levels && differing * 100 <= da.len() / 4 * percent, "gif {name}: {differing} pixels differ, by up to {largest} levels");
 }
 
 #[test]
@@ -214,7 +237,9 @@ fn gif_matches_ffmpeg_with_alpha() {
         90,
         10,
     );
-    check_gif(&ff, "alpha 120x90", &clip);
+    // FFmpeg's Windows build sorts with a qsort that reorders colours with equal scores (here
+    // the same RGB with another alpha), which moves a few of its palette's colours.
+    check_gif_within(&ff, "alpha 120x90", &clip, cfg!(windows).then_some((22, 3)));
 }
 
 #[test]

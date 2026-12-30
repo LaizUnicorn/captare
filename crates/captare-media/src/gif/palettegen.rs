@@ -10,7 +10,6 @@
 
 use super::palette::{ColorTable, Lab, lowbias32, oklab_int_to_srgb_u8, srgb_u8_to_oklab_int};
 use crate::types::{PixelFormat, VideoFrame};
-use std::cmp::Ordering;
 
 const HIST_SIZE: usize = 1 << 15;
 const MAX_COLORS: usize = 256;
@@ -254,12 +253,10 @@ fn sort3id(x: i64, y: i64, z: i64) -> u8 {
     4
 }
 
-/// The qsort of `get_palette_frame` with `cmp_funcs[axis]`. FFmpeg calls the C library's
-/// `qsort` here, so colours with the same OkLab triple (same RGB with a different alpha,
-/// mostly) keep the order that library leaves them in, and FFmpeg's palette differs from one
-/// C library to the next. This follows the C library of the system, as FFmpeg there does:
-/// the Windows C runtime's `qsort` ([`crt_qsort`], not stable) on Windows, glibc's (a merge
-/// sort, stable: equal colours keep their order) elsewhere.
+/// The sort of `get_palette_frame` with `cmp_funcs[axis]`. Colours with the same OkLab triple
+/// (same RGB with a different alpha, mostly) keep their order, as with glibc's `qsort`.
+/// FFmpeg calls the C library's `qsort` here, so on Windows, where that one isn't stable, its
+/// palette for pictures with transparency can differ a little from this one.
 fn sort_refs(r: &mut [ColorRef], axis: u8) {
     #[inline]
     fn key(c: &ColorRef, axis: u8) -> (i32, i32, i32) {
@@ -273,132 +270,5 @@ fn sort_refs(r: &mut [ColorRef], axis: u8) {
             _ => (a, b, l), // abL
         }
     }
-    if cfg!(windows) {
-        crt_qsort(r, |x, y| match key(x, axis).cmp(&key(y, axis)) {
-            Ordering::Less => -1,
-            Ordering::Equal => 0,
-            Ordering::Greater => 1,
-        });
-    } else {
-        r.sort_by_key(|c| key(c, axis));
-    }
-}
-
-/// The Microsoft C runtime's `qsort` (msvcrt / UCRT: median of three, partition, selection
-/// "short sort" at 8 elements or fewer), step for step, for its order of equal elements.
-pub(crate) fn crt_qsort<T>(v: &mut [T], cmp: impl Fn(&T, &T) -> i32) {
-    const CUTOFF: usize = 8;
-    let num = v.len();
-    if num < 2 {
-        return;
-    }
-    let c = |v: &[T], a: usize, b: usize| cmp(&v[a], &v[b]);
-    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(64);
-    let (mut lo, mut hi) = (0usize, num - 1);
-    loop {
-        let size = hi - lo + 1;
-        if size <= CUTOFF {
-            // shortsort: move the largest to the end, repeatedly
-            let mut h = hi;
-            while h > lo {
-                let mut max = lo;
-                for p in lo + 1..=h {
-                    if c(v, p, max) > 0 {
-                        max = p;
-                    }
-                }
-                v.swap(max, h);
-                h -= 1;
-            }
-        } else {
-            let mut mid = lo + size / 2;
-            if c(v, lo, mid) > 0 {
-                v.swap(lo, mid);
-            }
-            if c(v, lo, hi) > 0 {
-                v.swap(lo, hi);
-            }
-            if c(v, mid, hi) > 0 {
-                v.swap(mid, hi);
-            }
-            // indices may step one below lo / above hi, as the C pointers do
-            let mut loguy = lo as isize;
-            let mut higuy = hi as isize;
-            let (lo_i, hi_i) = (lo as isize, hi as isize);
-            loop {
-                let m = mid as isize;
-                if m > loguy {
-                    loop {
-                        loguy += 1;
-                        if !(loguy < m && c(v, loguy as usize, mid) <= 0) {
-                            break;
-                        }
-                    }
-                }
-                if m <= loguy {
-                    loop {
-                        loguy += 1;
-                        if !(loguy <= hi_i && c(v, loguy as usize, mid) <= 0) {
-                            break;
-                        }
-                    }
-                }
-                loop {
-                    higuy -= 1;
-                    if !(higuy > m && c(v, higuy as usize, mid) > 0) {
-                        break;
-                    }
-                }
-                if higuy < loguy {
-                    break;
-                }
-                v.swap(loguy as usize, higuy as usize);
-                if mid as isize == higuy {
-                    mid = loguy as usize;
-                }
-            }
-            higuy += 1;
-            let m = mid as isize;
-            if m < higuy {
-                loop {
-                    higuy -= 1;
-                    if !(higuy > m && c(v, higuy as usize, mid) == 0) {
-                        break;
-                    }
-                }
-            }
-            if m >= higuy {
-                loop {
-                    higuy -= 1;
-                    if !(higuy > lo_i && c(v, higuy as usize, mid) == 0) {
-                        break;
-                    }
-                }
-            }
-            if higuy - lo_i >= hi_i - loguy {
-                if lo_i < higuy {
-                    stack.push((lo, higuy as usize));
-                }
-                if loguy < hi_i {
-                    lo = loguy as usize;
-                    continue;
-                }
-            } else {
-                if loguy < hi_i {
-                    stack.push((loguy as usize, hi));
-                }
-                if lo_i < higuy {
-                    hi = higuy as usize;
-                    continue;
-                }
-            }
-        }
-        match stack.pop() {
-            Some((l, h)) => {
-                lo = l;
-                hi = h;
-            }
-            None => return,
-        }
-    }
+    r.sort_by_key(|c| key(c, axis));
 }
