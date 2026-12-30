@@ -240,7 +240,7 @@ impl ExtraView {
                         .left_0()
                         .size_full(),
                     )
-                    .when(a_or_b_missing(&self.cmp_render), |d| {
+                    .when(self.cmp_render.iter().all(Option::is_none), |d| {
                         d.child(
                             div()
                                 .absolute()
@@ -444,10 +444,6 @@ impl ExtraView {
             .child(self.run_button("run", tr("Trim"), t, cx, |v, cx| v.trim(cx)))
             .into_any_element()
     }
-}
-
-fn a_or_b_missing(r: &[Option<Arc<RenderImage>>; 2]) -> bool {
-    r[0].is_none() && r[1].is_none()
 }
 
 fn anchor_grid(cur: Anchor, ent: gpui::Entity<ExtraView>, t: &Theme) -> gpui::Div {

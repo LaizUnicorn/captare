@@ -98,7 +98,7 @@ impl TaskWindow {
                 ToastClickAction::ALL
                     .into_iter()
                     .map(|a| {
-                        self.choice(crate::ui::toast::action_label(a), current == a, TaskGroup::Notifications, move |c| match button {
+                        self.choice(tr(a.label()), current == a, TaskGroup::Notifications, move |c| match button {
                             0 => c.notifications.left_click = a,
                             1 => c.notifications.right_click = a,
                             _ => c.notifications.middle_click = a,
@@ -111,7 +111,7 @@ impl TaskWindow {
                 let target = self.target.clone();
                 let mut items = vec![MenuItem::action(tr("Automatic"), move |_, cx| target.edit(TaskGroup::Notifications, |c| c.notifications.buttons.clear(), cx)).checked(now.is_empty()), MenuItem::Separator];
                 items.extend(ToastClickAction::ALL.into_iter().filter(|a| *a != ToastClickAction::Nothing).map(|a| {
-                    self.choice(crate::ui::toast::action_label(a), now.contains(&a), TaskGroup::Notifications, move |c| {
+                    self.choice(tr(a.label()), now.contains(&a), TaskGroup::Notifications, move |c| {
                         let b = &mut c.notifications.buttons;
                         if b.contains(&a) { b.retain(|x| *x != a) } else { b.push(a) }
                     })

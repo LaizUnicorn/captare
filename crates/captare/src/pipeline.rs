@@ -1686,7 +1686,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     if has(T::AnalyzeImage) {
         let img = image.clone();
         let png = cx.background_spawn(async move { captare_image::encode::encode_png(&img) }).await?;
-        let r = crate::ui::tools_more::analyze_image(png, cx).await;
+        let r = crate::ui::tools_remote::analyze_image(png, cx).await;
         match r {
             Ok(text) => {
                 log::info!("{t}image analyzed: {} characters", text.chars().count());

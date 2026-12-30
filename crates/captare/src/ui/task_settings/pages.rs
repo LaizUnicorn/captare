@@ -674,13 +674,13 @@ impl TaskWindow {
                             ))
                         })
                         .child(row(tr("Width"), None, self.step("notif-width", format!("{} px", n.width), 64.0, G, |c, dir, _| c.notifications.width = stepped(c.notifications.width, dir, 20, 260, 720), t, cx), t))
-                        .child(row(tr("Left Click"), None, self.pick(Pick::Click(0), crate::ui::toast::action_label(n.left_click), t, cx), t))
-                        .child(row(tr("Right Click"), None, self.pick(Pick::Click(1), crate::ui::toast::action_label(n.right_click), t, cx), t))
-                        .child(row(tr("Middle Click"), None, self.pick(Pick::Click(2), crate::ui::toast::action_label(n.middle_click), t, cx), t))
+                        .child(row(tr("Left Click"), None, self.pick(Pick::Click(0), tr(n.left_click.label()), t, cx), t))
+                        .child(row(tr("Right Click"), None, self.pick(Pick::Click(1), tr(n.right_click.label()), t, cx), t))
+                        .child(row(tr("Middle Click"), None, self.pick(Pick::Click(2), tr(n.middle_click.label()), t, cx), t))
                         .child(row(
                             tr("Buttons"),
                             Some(tr("On pop-ups about a capture or an upload, in the order you tick them")),
-                            self.pick(Pick::Buttons, if n.buttons.is_empty() { tr("Automatic").to_string() } else { n.buttons.iter().map(|a| crate::ui::toast::action_label(*a)).collect::<Vec<_>>().join(", ") }, t, cx),
+                            self.pick(Pick::Buttons, if n.buttons.is_empty() { tr("Automatic").to_string() } else { n.buttons.iter().map(|a| tr(a.label())).collect::<Vec<_>>().join(", ") }, t, cx),
                             t,
                         ))
                 })

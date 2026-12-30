@@ -120,10 +120,6 @@ pub struct TrayMenu {
 }
 
 impl TrayMenu {
-    fn close(window: &mut Window) {
-        window.remove_window();
-    }
-
     /// Move into or out of a submenu.
     fn go(&mut self, path: Vec<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.path = path;
@@ -218,14 +214,14 @@ impl Render for TrayMenu {
                         p.pop();
                         v.go(p, window, cx);
                     }
-                    "escape" => TrayMenu::close(window),
+                    "escape" => window.remove_window(),
                     _ => {}
                 }
             }))
             .border_1()
             .border_color(t.border)
             .text_sm()
-            .on_mouse_down(MouseButton::Right, |_, w, _| TrayMenu::close(w))
+            .on_mouse_down(MouseButton::Right, |_, w, _| w.remove_window())
             .when(top && self.menu == Menu::Tray, |d| d.child(header(&t, cx)))
             // An id per level: each one opens at its top.
             .child(crate::ui::scroll::scrolls(ElementId::Name(format!("tray-list-{:?}", self.path).into()), list))
@@ -265,7 +261,7 @@ impl TrayMenu {
             };
             AppState::get(cx).commands.from(from).send(cmd.clone());
             if !keep {
-                TrayMenu::close(window);
+                window.remove_window();
             }
         }))
         .into_any_element()
@@ -305,7 +301,7 @@ fn header(t: &Theme, cx: &App) -> gpui::Div {
                 .tooltip(text_tooltip(crate::i18n::action_label(&a)))
                 .on_click(move |_, window, cx| {
                     AppState::get(cx).commands.from("the tray menu").send(cmd.clone());
-                    TrayMenu::close(window);
+                    window.remove_window();
                 }),
         );
     }
@@ -330,7 +326,7 @@ fn header(t: &Theme, cx: &App) -> gpui::Div {
                 .when(recording, |d| d.child(div().text_xs().text_color(t.danger).child(tr("Recording"))))
                 .child(bare_icon_button("edit", "tray-customize".into(), t).size(px(20.0)).tooltip(tooltip_text(tr("Customize Buttons…"))).on_click(|_, window, cx| {
                     AppState::get(cx).commands.from("the tray menu").send(Command::ShowSetting { search: tr("Tray Menu Buttons").into() });
-                    TrayMenu::close(window);
+                    window.remove_window();
                 })),
         )
         .when(any, |d| d.child(tiles))
