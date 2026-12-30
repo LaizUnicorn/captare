@@ -142,26 +142,6 @@ pub enum LinkFormat {
 }
 
 impl LinkFormat {
-    pub const ALL: [LinkFormat; 17] = [
-        LinkFormat::Url,
-        LinkFormat::ShortUrl,
-        LinkFormat::ThumbnailUrl,
-        LinkFormat::DeletionUrl,
-        LinkFormat::MarkdownLink,
-        LinkFormat::MarkdownImage,
-        LinkFormat::MarkdownLinkedThumbnail,
-        LinkFormat::HtmlLink,
-        LinkFormat::HtmlImage,
-        LinkFormat::HtmlLinkedThumbnail,
-        LinkFormat::ForumLink,
-        LinkFormat::ForumImage,
-        LinkFormat::ForumLinkedThumbnail,
-        LinkFormat::WikiImage,
-        LinkFormat::WikiLinkedThumbnail,
-        LinkFormat::LocalPath,
-        LinkFormat::LocalPathUri,
-    ];
-
     pub fn label(self) -> &'static str {
         match self {
             LinkFormat::Url => "Link",
