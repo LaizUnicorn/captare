@@ -10,14 +10,14 @@ use super::*;
 
 impl Editor {
     /// Render the finished image in the background (a big image with many shapes takes a
-    /// while), then hand it to `then` in this window. The image is the document as it is
-    /// now; edits made while it renders aren't in it.
-    fn with_output(&mut self, window: &Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Editor, RgbaImage, &mut Window, &mut Context<Editor>) + 'static) {
+    /// while), then hand it to `then` in this window with the revision it came from.
+    fn with_output(&mut self, window: &Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Editor, RgbaImage, u64, &mut Window, &mut Context<Editor>) + 'static) {
         let doc = self.doc.clone();
+        let revision = self.revision;
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let img = cx.background_spawn(async move { doc.render() }).await;
-            let _ = handle.update(cx, |_, window, cx| this.update(cx, |e, cx| then(e, img, window, cx)));
+            let _ = handle.update(cx, |_, window, cx| this.update(cx, |e, cx| then(e, img, revision, window, cx)));
         })
         .detach();
     }
@@ -48,7 +48,12 @@ impl Editor {
         self.apply_crop(cx);
         self.finish_text(cx);
         match self.mode.clone() {
-            EditorMode::Pipeline => self.with_output(window, cx, |e, img, window, cx| {
+            EditorMode::Pipeline => self.with_output(window, cx, |e, img, revision, window, cx| {
+                if e.revision != revision || e.editing_now() {
+                    log::info!("editor: Done not applied, image was edited while rendering");
+                    crate::pipeline::notify_text(tr("Not finished"), tr("The image was edited while rendering. Click Done again."), cx);
+                    return;
+                }
                 if e.prefs.auto_copy {
                     copy_image(img.clone(), cx, |_| {});
                 }
@@ -79,31 +84,41 @@ impl Editor {
     /// in a dialog. With ShareX's "Auto close editor on task" the window closes once the
     /// image is safely written.
     pub(super) fn save_to(&mut self, path: PathBuf, own: bool, window: &Window, cx: &mut Context<Self>) {
+        use std::sync::atomic::Ordering;
         let doc = self.doc.clone();
         let revision = self.revision;
+        let save_gen = self.save_gen.clone();
+        let save_id = save_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let close = self.prefs.auto_close.then(|| window.window_handle());
         let output = &AppState::config(cx).output;
         let opts = EncodeOptions { jpeg_quality: output.jpeg_quality, png_compression: output.png_compression, ..Default::default() };
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
-                    let img = doc.render();
-                    if own {
-                        return replace_file(&path, &img, opts);
+                    if save_gen.load(Ordering::SeqCst) != save_id {
+                        return Ok(None);
                     }
-                    write_as(&path, &img, opts)
+                    let img = doc.render();
+                    if save_gen.load(Ordering::SeqCst) != save_id {
+                        return Ok(None);
+                    }
+                    if own {
+                        return replace_file(&path, &img, opts).map(Some);
+                    }
+                    write_as(&path, &img, opts).map(Some)
                 })
                 .await;
             // Reported even when the window is gone.
             cx.update(|cx| match res {
-                Ok(p) => {
+                Ok(None) => log::debug!("editor: skipped stale save #{save_id}"),
+                Ok(Some(p)) => {
                     log::info!("editor: saved {}", p.display());
                     // Saved over a file Captare keeps a hash of: the new contents are what it is now.
                     crate::integrity::rewritten(p.clone(), cx);
                     let all_saved = this.update(cx, |e, _| {
                         // After Save As, Save writes to the file just chosen (a capture's
                         // editor still hands its image back to the task).
-                        if own || !matches!(e.mode, EditorMode::Pipeline) {
+                        if e.save_gen.load(Ordering::SeqCst) == save_id && (own || !matches!(e.mode, EditorMode::Pipeline)) {
                             e.mode = EditorMode::File(p.clone());
                         }
                         // Drawn on while it was being written: that part isn't saved.
@@ -111,7 +126,7 @@ impl Editor {
                             e.dirty = false;
                             e.copied = None;
                         }
-                        e.revision == revision && e.text_edit.is_none()
+                        e.revision == revision && !e.editing_now() && !e.op_busy()
                     });
                     crate::pipeline::notify(tr("Image saved"), p.display().to_string(), Some(p), vec![], cx);
                     if let (Some(w), Ok(true)) = (close, all_saved) {
@@ -151,12 +166,13 @@ impl Editor {
         self.apply_crop(cx);
         self.finish_text(cx);
         let revision = self.revision;
-        self.copied = Some(self.doc.clone());
+        let doc = self.doc.clone();
         let this = cx.entity().downgrade();
-        copy_doc(self.doc.clone(), cx, move |cx| {
+        copy_doc(doc.clone(), cx, move |cx| {
             let _ = this.update(cx, |e, _| {
                 if e.revision == revision {
                     e.dirty = false;
+                    e.copied = Some(doc);
                 }
             });
             crate::pipeline::notify_text(tr("Image copied to clipboard"), "", cx);
@@ -170,9 +186,13 @@ impl Editor {
         }
         self.apply_crop(cx);
         self.finish_text(cx);
-        let revision = self.revision;
-        self.with_output(window, cx, move |e, img, window, cx| {
+        self.with_output(window, cx, move |e, img, revision, window, cx| {
             log::info!("editor: uploading the image ({}×{})", img.width(), img.height());
+            if e.revision != revision || e.editing_now() {
+                log::info!("editor: Upload not started, image was edited while rendering");
+                crate::pipeline::notify_text(tr("Upload not started"), tr("The image was edited while rendering. Click Upload again."), cx);
+                return;
+            }
             if matches!(e.mode, EditorMode::Pipeline) || e.prefs.auto_close {
                 e.close(Edited::Cancelled, window);
             }
@@ -192,7 +212,7 @@ impl Editor {
     pub(super) fn action_pin(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.apply_crop(cx);
         self.finish_text(cx);
-        self.with_output(window, cx, |_, img, _, cx| crate::ui::pin::open(img, None, cx));
+        self.with_output(window, cx, |_, img, _, _, cx| crate::ui::pin::open(img, None, cx));
     }
 
     /// Print through CUPS (`lp`), like ShareX's "Print image".
