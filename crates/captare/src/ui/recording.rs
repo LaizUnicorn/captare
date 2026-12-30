@@ -673,7 +673,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         // the recording (system loopback or microphone).
         let play_start = cx.update(|cx| crate::pipeline::wants_sound(&AppState::config(cx).task_for(workflow.as_deref()), cx));
         if play_start {
-            if (opts.system_audio || opts.microphone) && !opts.sound_off {
+            if opts.system_audio || opts.microphone {
                 cx.background_spawn(async { captare_tools::sound::play_blocking(captare_tools::sound::Sound::RecordStart) }).await;
                 // Let the audio output buffer / loopback tail drain before capture opens.
                 cx.background_executor().timer(Duration::from_millis(120)).await;
@@ -720,7 +720,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                 // A sound button may have been pressed while the recorder was starting.
                 if !gif {
                     let now = sources_of(&settings_for(workflow.as_deref(), cx), audio);
-                    for source in SOURCES.into_iter().filter(|s| now[*s as usize] != asked[*s as usize]) {
+                    for source in SoundSource::ALL.into_iter().filter(|s| now[*s as usize] != asked[*s as usize]) {
                         switch_sound(own.clone(), source, now[source as usize], cx);
                     }
                 }
@@ -852,13 +852,15 @@ pub(crate) fn settings_for(workflow: Option<&str>, cx: &App) -> captare_core::co
     c.task_for(workflow).recording.unwrap_or_else(|| c.recording.clone())
 }
 
-/// The sound sources, in the order of the values kept for each (`source as usize`).
-const SOURCES: [SoundSource; 2] = [SoundSource::System, SoundSource::Microphone];
+/// The sources `r` asks for, muted or not, as (system, microphone). Only the sound (`audio`)
+/// records the system's when none is chosen.
+fn asked_for(r: &captare_core::config::RecordingSettings, audio: bool) -> [bool; 2] {
+    [r.record_system_audio || audio && !r.record_microphone, r.record_microphone]
+}
 
-/// Which sources a recording with `r` begins with, as (system, microphone). Only the sound
-/// (`audio`) is never off, and records the system's when none is chosen.
+/// Which of them a recording with `r` begins with: only the sound is never muted.
 fn sources_of(r: &captare_core::config::RecordingSettings, audio: bool) -> [bool; 2] {
-    if audio { [r.record_system_audio || !r.record_microphone, r.record_microphone] } else { [r.system_audio(), r.microphone()] }
+    asked_for(r, audio).map(|asked| asked && (audio || !r.sound_off))
 }
 
 /// Choose whether recordings have `source`, leaving the other one as it is.
@@ -962,6 +964,7 @@ fn options(origin: &Origin, shown: Option<Rect>, task: &TaskSettings, names: Nam
             o
         }
     };
+    let [system, microphone] = asked_for(r, audio);
     let opts = RecordingOptions {
         region: origin.area.region,
         monitor: None,
@@ -981,9 +984,8 @@ fn options(origin: &Origin, shown: Option<Rect>, task: &TaskSettings, names: Nam
         fps: frame_rate(r, gif, shown),
         quality: r.quality.min(51),
         show_cursor: r.show_cursor,
-        // Only the sound, and none chosen: what is played.
-        system_audio: (r.record_system_audio || audio && !r.record_microphone) && !gif,
-        microphone: r.record_microphone && !gif,
+        system_audio: system && !gif,
+        microphone: microphone && !gif,
         sound_off: r.sound_off && !audio,
         max_duration_secs: r.max_duration,
         upscale: captare_capture::record::Upscale { factor: r.resolution.factor(), sharp: r.resolution_filter == captare_core::config::ResolutionFilter::Sharp },
@@ -1296,13 +1298,18 @@ impl Bar {
         let (workflow, audio) = (self.workflow.clone(), self.audio);
         AppState::update_config(cx, move |c| save_rec(c, workflow.as_deref(), |r| choose_source(r, audio, source, on)));
         if self.phase == Phase::Recording {
-            if let Some(heard) = &mut self.heard {
-                heard[source as usize] = on;
-            }
-            switch_sound(self.slot.clone(), source, on, cx);
+            self.switch_live(source, on, cx);
         }
         // Task Settings and the main window show the same switches.
         cx.refresh_windows();
+    }
+
+    /// Switch a source of the recording that runs.
+    fn switch_live(&mut self, source: SoundSource, on: bool, cx: &App) {
+        if let Some(heard) = &mut self.heard {
+            heard[source as usize] = on;
+        }
+        switch_sound(self.slot.clone(), source, on, cx);
     }
 
     /// The sound key: all sound off, or back on, for this recording and the ones after it.
@@ -1316,9 +1323,8 @@ impl Bar {
         AppState::update_config(cx, move |c| save_sound(c, workflow.as_deref(), on));
         if self.phase == Phase::Recording {
             let now = sources_of(&settings_for(self.workflow.as_deref(), cx), false);
-            self.heard = self.heard.map(|_| now);
-            for source in SOURCES {
-                switch_sound(self.slot.clone(), source, now[source as usize], cx);
+            for source in SoundSource::ALL {
+                self.switch_live(source, now[source as usize], cx);
             }
         }
         cx.refresh_windows();
@@ -1358,7 +1364,6 @@ impl Bar {
             (Phase::PreRecord, BarKey::Sound) if !self.gif => {
                 let on = !self.sources(&settings_for(self.workflow.as_deref(), cx))[SoundSource::System as usize];
                 self.set_source(SoundSource::System, on, cx);
-                cx.notify();
             }
             (Phase::Countdown, BarKey::Discard) => CANCEL.store(true, Ordering::SeqCst),
             (Phase::Recording, BarKey::Pause) if self.can_pause => pause_with(Some(!self.paused), None, cx),

@@ -519,9 +519,14 @@ fn write_sound(mut pipe: Option<Pipe>, sound: Sound, launch: &str, file: std::fs
         };
         // Waits for sound; the timeout only lets a stop be seen.
         pipe.pull(200_000_000, |data, _| {
-            // Before the first picture: not part of the recording. Nor is what comes in once
-            // the source is switched off.
-            let Some(&t0) = start.get().filter(|_| on.load(Ordering::Relaxed)) else { return Ok(()) };
+            // Before the first picture: not part of the recording.
+            let Some(&t0) = start.get() else { return Ok(()) };
+            // Nor is what comes in once the source is switched off. Should it be on again
+            // before the pipe is closed, the next block is placed by its time.
+            if !on.load(Ordering::Relaxed) {
+                first = true;
+                return Ok(());
+            }
             let mut data = &data[..data.len() - data.len() % SOUND_FRAME_BYTES as usize];
             if first {
                 first = false;

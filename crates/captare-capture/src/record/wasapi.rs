@@ -154,7 +154,7 @@ impl Drop for Track {
 
 /// Start recording `source` into a raw file of its own.
 fn start_track(source: SoundSource, sound: &SoundOptions, id: &str, clock: &Clock) -> Result<Track> {
-    let name = if source == SoundSource::System { "system" } else { "mic" };
+    let name = source.file_name();
     let dir = crate::util::runtime_dir().context("no folder for recording audio")?;
     Track::start(source, sound.of(source), dir.join(format!("rec-{id}-{name}.raw")), clock).with_context(|| format!("cannot record {name} audio"))
 }
@@ -196,7 +196,7 @@ impl AudioMux {
     /// on.
     pub fn start(video: PathBuf, on: [bool; 2], sound: SoundOptions, id: &str) -> (AudioMux, Vec<SoundSource>) {
         let mut a = AudioMux { video, tracks: Vec::new(), sound, id: id.into(), on: [false; 2], clock: Clock::default(), parts: Duration::ZERO };
-        let missing = [SoundSource::System, SoundSource::Microphone].into_iter().filter(|s| on[*s as usize]).filter_map(|s| a.set_on(s, true)).collect();
+        let missing = SoundSource::ALL.into_iter().filter(|s| on[*s as usize]).filter_map(|s| a.set_on(s, true)).collect();
         (a, missing)
     }
 

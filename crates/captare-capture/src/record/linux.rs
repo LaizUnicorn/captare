@@ -293,10 +293,7 @@ fn last_line(log: &Path) -> String {
 fn sound_files(dir: &Path, id: &str, run: usize, sources: &[SoundSource]) -> Vec<RawSound> {
     sources
         .iter()
-        .map(|&s| {
-            let name = if s == SoundSource::System { "system" } else { "mic" };
-            RawSound::new(s, dir.join(format!("rec-{id}-{name}-{run}.raw")))
-        })
+        .map(|&s| RawSound::new(s, dir.join(format!("rec-{id}-{}-{run}.raw", s.file_name()))))
         .collect()
 }
 
@@ -309,7 +306,7 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
     let intermediate = animated.then(|| dir.join(format!("rec-{id}.cap")));
     // A video gets a file for each source, so that either can be switched on while it records;
     // the helper opens a source only while it is on.
-    let sources: Vec<SoundSource> = if animated { Vec::new() } else { vec![SoundSource::System, SoundSource::Microphone] };
+    let sources: &'static [SoundSource] = if animated { &[] } else { &SoundSource::ALL };
     let heard = opts.heard();
     let late = Late::default();
     // With sound the video goes to a temporary file, muxed with the sound at the end. One
@@ -324,7 +321,7 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
     });
     let video_out = intermediate.clone().or(audio_video.clone()).unwrap_or_else(|| opts.output.clone());
     let plan = Plan { log: dir.join(format!("rec-{id}-media.log")), ..plan };
-    let first_sound = sound_files(&dir, &id, 1, &sources);
+    let first_sound = sound_files(&dir, &id, 1, sources);
     let (child, missing) = match spawn(&plan, &video_out, fd, &first_sound, heard, &late) {
         Ok(x) => x,
         Err(e) => {
@@ -348,7 +345,7 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
     rec.late_missing = late.clone();
     let runs = Arc::new(Mutex::new(vec![first_sound]));
     // One that could not start is off (the helper has switched it off too).
-    let started = [SoundSource::System, SoundSource::Microphone].map(|s| heard[s as usize] && !missing.contains(&s));
+    let started = SoundSource::ALL.map(|s| heard[s as usize] && !missing.contains(&s));
     let on = Arc::new(AtomicU8::new(sound_bits(started)));
     if !animated {
         rec.audio = Some(AudioMux { video: video_out.clone(), runs: runs.clone(), on: on.clone(), used: started });
@@ -359,7 +356,7 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
         video_out,
         Box::new(move |out: &Path| {
             let mut runs = runs.lock().map_err(|_| anyhow!("the recording's state is lost"))?;
-            let sound = sound_files(&dir, &id, runs.len() + 1, &sources);
+            let sound = sound_files(&dir, &id, runs.len() + 1, sources);
             // A PipeWire remote serves one client: each run gets its own.
             let remote = match &keepalive {
                 Some(k) => Some(k.lock().map_err(|_| anyhow!("the screen cast is lost"))?.open_remote()?),
@@ -425,7 +422,7 @@ impl AudioMux {
         let Ok(mut runs) = self.runs.lock() else { return Vec::new() };
         let runs = std::mem::take(&mut *runs);
         let mut out = Vec::new();
-        for source in [SoundSource::System, SoundSource::Microphone].into_iter().filter(|s| self.used[*s as usize]) {
+        for source in SoundSource::ALL.into_iter().filter(|s| self.used[*s as usize]) {
             let mut files = runs.iter().flat_map(|r| r.iter().filter(|s| s.source == source));
             let Some(first) = files.next() else { continue };
             let joined = (|| -> std::io::Result<()> {

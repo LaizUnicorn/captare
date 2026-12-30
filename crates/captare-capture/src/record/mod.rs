@@ -48,6 +48,20 @@ pub enum SoundSource {
     Microphone,
 }
 
+impl SoundSource {
+    /// Each source, in that order.
+    pub const ALL: [SoundSource; 2] = [SoundSource::System, SoundSource::Microphone];
+
+    /// Its name in the names of its raw files.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn file_name(self) -> &'static str {
+        match self {
+            SoundSource::System => "system",
+            SoundSource::Microphone => "mic",
+        }
+    }
+}
+
 /// Which devices the sound comes from, and how loud it is recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoundOptions {
