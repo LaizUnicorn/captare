@@ -79,8 +79,8 @@ pub(crate) fn save_secrets(updated: Vec<(String, String)>, cx: &mut App) {
         return;
     }
     let st = AppState::get_mut(cx);
-    for (k, v) in updated {
-        st.secrets.set(k, v);
+    if captare_upload::oauth::store_updated(&mut st.secrets, updated).is_empty() {
+        return;
     }
     let saved = st.secrets.save();
     crate::app::report_save(&saved, cx);

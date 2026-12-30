@@ -97,6 +97,8 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
         None => {}
     }
     result.file = file.clone();
+    // Its hash is recorded only after the upload, during which anything can write the file.
+    let written = file.as_deref().map(crate::integrity::stamp_of);
 
     // What went wrong beside the capture itself: the other steps go on, and the result is
     // printed before these.
@@ -149,8 +151,8 @@ pub fn run(cli: &Cli, a: &CaptureArgs, out: Out) -> anyhow::Result<()> {
             Ok(h) => {
                 let h = std::sync::Mutex::new(h);
                 result.history_id = headless::record_history(&h, &config.history, &entry, Some(&image));
-                if let (Some(_), Some(p)) = (result.history_id, &file) {
-                    crate::integrity::record_bytes(&h, &config.integrity, p, &bytes);
+                if let (Some(_), Some(p), Some(written)) = (result.history_id, &file, written) {
+                    crate::integrity::record_bytes(&h, &config.integrity, p, &bytes, written);
                 }
             }
             Err(e) => errors.push(e),

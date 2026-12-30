@@ -75,9 +75,7 @@ impl AccountUploader {
 
     fn run<T>(&self, ctx: &UploadContext, f: impl FnOnce(&UploadContext) -> Result<T>) -> Result<T> {
         let (b, a) = self.ids();
-        let secrets = view(ctx.secrets, &b, &a);
-        let inner = UploadContext { secrets: &secrets, ..*ctx };
-        f(&inner)
+        crate::browse::via_account(&a, &b, ctx, f)
     }
 }
 

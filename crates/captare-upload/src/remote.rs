@@ -119,13 +119,7 @@ pub fn run(registry: &Registry, id: &str, ctx: &UploadContext, remote: &Remote, 
         return Ok(Done::Done);
     }
     log::info!("{id}: {action:?} of {}", remote.url.as_deref().or(remote.remote_name.as_deref()).map(crate::http::redact_url).unwrap_or_default());
-    crate::oauth::take_refreshed();
     let r = up.remote_action(ctx, remote, action);
-    let fresh = crate::oauth::take_refreshed();
-    crate::browse::queue_updated_secrets(match up.account() {
-        Some((base, _)) => crate::accounts::unmap(fresh, &base, id),
-        None => fresh,
-    });
     match &r {
         Ok(_) => log::info!("{id}: {action:?} done"),
         Err(e) => log::warn!("{id}: {action:?} failed: {e:#}"),

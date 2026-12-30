@@ -94,7 +94,7 @@ fn account_base(id: &str) -> Option<&str> {
 
 /// Run `f` for the base service with the account's secrets; secrets it changes are
 /// remembered under the account's keys.
-fn via_account<R>(acct: &str, base: &str, ctx: &UploadContext, f: impl FnOnce(&UploadContext) -> Result<R>) -> Result<R> {
+pub(crate) fn via_account<R>(acct: &str, base: &str, ctx: &UploadContext, f: impl FnOnce(&UploadContext) -> Result<R>) -> Result<R> {
     let secrets = crate::accounts::view(ctx.secrets, base, acct);
     let inner = UploadContext { secrets: &secrets, ..*ctx };
     let before = ACCOUNT.replace(Some((base.to_string(), acct.to_string())));
@@ -169,7 +169,8 @@ pub fn queue_updated_secrets(v: Vec<(String, String)>) {
     remember(v);
 }
 
-/// Secret values changed by browse operations or failed uploads (full `"<id>.<field>"` keys); save them.
+/// Secret values changed by browse operations, and tokens renewed by uploads, also by those that
+/// still run or failed (full `"<id>.<field>"` keys); save them.
 pub fn take_updated_secrets() -> Vec<(String, String)> {
     UPDATED.lock().map(|mut u| std::mem::take(&mut *u)).unwrap_or_default()
 }

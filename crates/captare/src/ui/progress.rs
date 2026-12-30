@@ -92,7 +92,12 @@ fn watch(cx: &mut App) {
                     shown = fraction;
                     cx.update(crate::ui::main_window::redraw);
                 }
-                cx.update(|cx| tell(&mut popup, cx));
+                cx.update(|cx| {
+                    tell(&mut popup, cx);
+                    // Tokens an upload renewed, at once: quitting before it ends would lose them,
+                    // and the ones they replace may be spent.
+                    crate::ui::tools_remote::save_secrets(captare_upload::browse::take_updated_secrets(), cx);
+                });
                 marks.show(mark(&RUNNING.lock().unwrap_or_else(|e| e.into_inner()), Instant::now()), cx);
             }
             marks.show(Progress::None, cx);

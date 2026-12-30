@@ -53,10 +53,22 @@ struct Area {
     chosen: Option<captare_capture::WindowInfo>,
 }
 
-type Slot = Arc<Mutex<Option<Recorder>>>;
+/// Where a recording keeps its recorder. Each recording has its own: one that is still being
+/// stopped (it waits for a pause to end) and one started meanwhile never meet in it.
+type Slot<R = Recorder> = Arc<Mutex<Option<R>>>;
+
+/// The recording that runs, known by its slot; `None` while nothing is recorded.
+struct Current<R = Recorder>(Option<Slot<R>>);
+
+impl<R> Current<R> {
+    /// Whether `slot` belongs to the recording that runs, not to one before it.
+    fn is(&self, slot: &Slot<R>) -> bool {
+        self.0.as_ref().is_some_and(|s| Arc::ptr_eq(s, slot))
+    }
+}
 
 struct RecordingGlobal {
-    active: bool,
+    current: Current,
     bar: Option<WindowHandle<Bar>>,
     borders: Vec<WindowHandle<Border>>,
     cam: Option<gpui::AnyWindowHandle>,
@@ -71,7 +83,24 @@ struct RecordingGlobal {
 impl Global for RecordingGlobal {}
 
 pub fn is_recording(cx: &App) -> bool {
-    cx.try_global::<RecordingGlobal>().is_some_and(|g| g.active)
+    cx.try_global::<RecordingGlobal>().is_some_and(|g| g.current.0.is_some())
+}
+
+/// The slot of the recording that runs.
+fn current_slot(cx: &App) -> Option<Slot> {
+    cx.try_global::<RecordingGlobal>().and_then(|g| g.current.0.clone())
+}
+
+/// Whether the recording that runs is the one of `slot`.
+fn is_current(slot: &Slot, cx: &App) -> bool {
+    cx.try_global::<RecordingGlobal>().is_some_and(|g| g.current.is(slot))
+}
+
+/// The recorder in `slot` once it has started, if the recording was cancelled by then: it is
+/// taken out again, to be discarded. Asked on the UI thread, where every cancel comes from, in
+/// the same step that makes the recording the current one, so no cancel falls in between.
+fn cancelled_start<R>(slot: &Slot<R>, cancel: &AtomicBool) -> Option<R> {
+    if cancel.load(Ordering::SeqCst) { slot.lock().ok()?.take() } else { None }
 }
 
 /// A recording is being set up (region selection, countdown, portal dialog).
@@ -205,10 +234,18 @@ fn quit_waits(writing: bool, processing: bool, waited: Duration, saved: Duration
     if writing { waited < QUIT_WRITING } else { processing && saved < QUIT_PROCESSING }
 }
 
+type Then = Box<dyn FnOnce(&mut App)>;
+
+thread_local! {
+    /// What [`finish_then`] does once its wait ends, set only while it waits: that may fail
+    /// (a restart), and quitting must work then.
+    static THEN: std::cell::RefCell<Option<Then>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Before quitting: stop and save a running recording and let one being finished end,
-/// then call `quit`. At once when there is none.
-pub fn finish_then(quit: fn(&mut App), cx: &mut App) {
-    static QUITTING: AtomicBool = AtomicBool::new(false);
+/// then call `quit`. At once when there is none. Asked again during the wait, the later
+/// `quit` counts: Quit after Restart quits.
+pub fn finish_then(quit: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     // Counting down or starting the recorder (`stop` cancels that).
     fn starting(cx: &App) -> bool {
         STARTING.load(Ordering::SeqCst) && !AppState::get(cx).overlay_open
@@ -216,12 +253,14 @@ pub fn finish_then(quit: fn(&mut App), cx: &mut App) {
     fn pending(cx: &App) -> bool {
         is_recording(cx) || starting(cx) || WRITING.load(Ordering::SeqCst) > 0
     }
+    if THEN.with_borrow(Option::is_some) {
+        log::info!("quitting waits already; what was asked for last counts");
+        return THEN.set(Some(Box::new(quit)));
+    }
     if !pending(cx) && PROCESSING.load(Ordering::SeqCst) == 0 {
         return quit(cx);
     }
-    if QUITTING.swap(true, Ordering::SeqCst) {
-        return;
-    }
+    THEN.set(Some(Box::new(quit)));
     log::info!("quitting waits for a recording and its tasks");
     cx.spawn(async move |cx| {
         let begun = Instant::now();
@@ -250,7 +289,11 @@ pub fn finish_then(quit: fn(&mut App), cx: &mut App) {
             }
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
-        cx.update(quit);
+        cx.update(|cx| {
+            if let Some(quit) = THEN.take() {
+                quit(cx);
+            }
+        });
     })
     .detach();
 }
@@ -398,7 +441,8 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         let mut reused_borders: Vec<WindowHandle<Border>> = Vec::new();
         let mut reused_cam: Option<gpui::AnyWindowHandle> = None;
         if picked_interactively && !audio && reply.is_none() && !known && pre_enabled {
-            let slot = cx.update(|cx| AppState::get(cx).recorder.clone());
+            // Nothing is recorded yet: the bar gets the recording's own slot below.
+            let slot = Slot::default();
             #[cfg(target_os = "linux")]
             let hidden = cx.background_spawn(async { captare_capture::can_hide_from_recording() }).await;
             #[cfg(not(target_os = "linux"))]
@@ -531,7 +575,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
             let r = settings_for(workflow.as_deref(), cx);
             (r.countdown.min(30), r.max_duration)
         });
-        let slot = cx.update(|cx| AppState::get(cx).recorder.clone());
+        let slot = Slot::default();
         // Whether windows can be left out of the video: always on Windows, on Linux the desktop
         // says (KDE Plasma 6.6 and later).
         #[cfg(target_os = "linux")]
@@ -546,6 +590,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                 Some(h) => {
                     let _ = h.update(cx, |bar, _, cx| {
                         bar.phase = Phase::Countdown;
+                        bar.slot = slot.clone();
                         bar.max = max;
                         bar.starts_at = starts_at;
                         bar.shown = region;
@@ -639,7 +684,7 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                 cx.update(|cx| crate::pipeline::play_for(&AppState::config(cx).task_for(workflow.as_deref()), captare_tools::sound::Sound::RecordStart, cx));
             }
         }
-        let watch_slot = slot.clone();
+        let own = slot.clone();
         let begun = Instant::now();
         let started = cx
             .background_spawn(t.follow(async move {
@@ -656,11 +701,23 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
             .await;
         match started {
             Ok(Some(missing)) => cx.update(|cx| {
+                if let Some(rec) = cancelled_start(&own, &CANCEL) {
+                    log::info!("{t}recording cancelled just as it started");
+                    close_windows(bar, borders, cam, cx);
+                    // It holds the file's name until its files are gone.
+                    let writing = (reserved, Counted::new(&WRITING));
+                    cx.background_spawn(async move {
+                        rec.abort();
+                        drop(writing);
+                    })
+                    .detach();
+                    return crate::command::reply(reply, Reply::cancelled());
+                }
                 log::info!("{t}recording runs after {} ms", ms(begun));
                 tell_missing(missing, cx);
                 // The sound button may have been pressed while the recorder was starting.
                 if !gif && !audio {
-                    switch_sound(settings_for(workflow.as_deref(), cx).sound(), cx);
+                    switch_sound(own.clone(), settings_for(workflow.as_deref(), cx).sound(), cx);
                 }
                 AppState::update_config(cx, |c| c.output.auto_increment += 1);
                 if let Some(h) = bar {
@@ -676,9 +733,9 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                         cx.notify();
                     });
                 }
-                cx.set_global(RecordingGlobal { active: true, bar, borders, cam, origin: Some(origin), workflow, task: Some(t), output: Some(reserved), names: recorded_names });
+                cx.set_global(RecordingGlobal { current: Current(Some(own.clone())), bar, borders, cam, origin: Some(origin), workflow, task: Some(t), output: Some(reserved), names: recorded_names });
                 crate::app::set_tray_recording(true, cx);
-                watch(watch_slot, cx);
+                watch(own, cx);
                 crate::command::reply(reply, Reply::data(serde_json::json!({ "file": output })));
             }),
             Ok(None) => {
@@ -724,12 +781,11 @@ fn tell_missing(missing: Vec<SoundSource>, cx: &App) {
     }
 }
 
-/// Switch the sound of the running recording.
-fn switch_sound(on: bool, cx: &App) {
+/// Switch the sound of the recording of `slot`.
+fn switch_sound(slot: Slot, on: bool, cx: &App) {
     /// The last wish: presses in a row end with it, in whatever order they get the lock.
     static WANTED: AtomicBool = AtomicBool::new(false);
     WANTED.store(on, Ordering::SeqCst);
-    let slot = AppState::get(cx).recorder.clone();
     cx.background_spawn(async move {
         if let Ok(mut g) = slot.lock()
             && let Some(r) = g.as_mut()
@@ -762,8 +818,13 @@ fn watch(slot: Slot, cx: &mut App) {
                 // Stopped by the user (the slot was emptied) or the lock is poisoned.
                 None => break,
                 Some(false) => {
-                    log::info!("recording ended on its own; finishing it");
-                    cx.update(|cx| stop(false, cx));
+                    // Not when it is being stopped already: that would stop the next one.
+                    cx.update(|cx| {
+                        if is_current(&slot, cx) {
+                            log::info!("recording ended on its own; finishing it");
+                            stop(false, cx);
+                        }
+                    });
                     break;
                 }
             }
@@ -907,7 +968,7 @@ pub enum Ask {
 /// Discard the recording, or start it again; the bar asks first (a second press is the
 /// answer), unless that is switched off or no bar is shown.
 pub fn discard(what: Ask, cx: &mut App) {
-    if let Some(g) = cx.try_global::<RecordingGlobal>().filter(|g| g.active)
+    if let Some(g) = cx.try_global::<RecordingGlobal>().filter(|g| g.current.0.is_some())
         && let Some(bar) = g.bar
         && settings_for(g.workflow.as_deref(), cx).confirm_discard
         && let Ok(true) = bar.update(cx, |b, _, cx| {
@@ -932,14 +993,15 @@ fn restart(cx: &mut App) {
     if !is_recording(cx) {
         return log::info!("nothing to restart: not recording");
     }
-    let Some(g) = take_recording(cx) else { return };
-    let (t, Some(o)) = (g.task.unwrap_or_else(Task::start), g.origin) else { return };
+    // Asked first: the recorder is kept only here, so what is taken has to be stopped too.
     if STARTING.swap(true, Ordering::SeqCst) {
-        return log::info!("{t}restart skipped: another recording is already starting");
+        return log::info!("restart skipped: another recording is already starting");
     }
+    let Some(RecordingGlobal { current: Current(Some(slot)), origin: Some(o), workflow, task, output, .. }) = take_recording(cx) else {
+        return STARTING.store(false, Ordering::SeqCst);
+    };
+    let t = task.unwrap_or_else(Task::start);
     log::info!("{t}recording discarded, to start again");
-    let slot = AppState::get(cx).recorder.clone();
-    let (workflow, output) = (g.workflow, g.output);
     cx.spawn(async move |cx| {
         // The old one is out of the way first: the new one takes its place and its name.
         cx.background_spawn(async move {
@@ -959,7 +1021,7 @@ fn restart(cx: &mut App) {
 
 /// The recording that runs, no longer Captare's current one: its windows close.
 fn take_recording(cx: &mut App) -> Option<RecordingGlobal> {
-    let none = RecordingGlobal { active: false, bar: None, borders: Vec::new(), cam: None, origin: None, workflow: None, task: None, output: None, names: NameContext::default() };
+    let none = RecordingGlobal { current: Current(None), bar: None, borders: Vec::new(), cam: None, origin: None, workflow: None, task: None, output: None, names: NameContext::default() };
     let mut g = std::mem::replace(cx.try_global::<RecordingGlobal>().is_some().then(|| cx.global_mut::<RecordingGlobal>())?, none);
     close_windows(g.bar.take(), std::mem::take(&mut g.borders), g.cam.take(), cx);
     crate::app::set_tray_recording(false, cx);
@@ -972,7 +1034,7 @@ pub fn stop(abort: bool, cx: &mut App) {
 
 /// [`stop`] answering `reply` once the file has been processed (with its path and link).
 pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
-    if !is_recording(cx) {
+    let Some(slot) = current_slot(cx) else {
         // During the countdown: cancel it.
         if STARTING.load(Ordering::SeqCst) && !AppState::get(cx).overlay_open {
             log::info!("the recording being started is cancelled");
@@ -981,11 +1043,10 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
         }
         log::info!("nothing to stop: not recording");
         return crate::command::reply(reply, Reply::error("not recording"));
-    }
+    };
     let Some(RecordingGlobal { workflow, task, output, names, .. }) = take_recording(cx) else { return };
     let t = task.unwrap_or_else(Task::start);
     log::info!("{t}recording {}", if abort { "discarded" } else { "stopped; finishing the file" });
-    let slot = AppState::get(cx).recorder.clone();
     let task = AppState::config(cx).task_for(workflow.as_deref());
     let writing = Counted::new(&WRITING);
     t.spawn(cx, async move |cx| {
@@ -1046,13 +1107,13 @@ pub fn stop_with(abort: bool, reply: Option<Responder>, cx: &mut App) {
 /// Pause (`Some(true)`), resume (`Some(false)`) or toggle (`None`) the recording,
 /// answering `reply` with whether it is paused.
 pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
-    if !is_recording(cx) {
+    let Some(slot) = current_slot(cx) else {
         log::info!("nothing to pause: not recording");
         return crate::command::reply(reply, Reply::error("not recording"));
-    }
-    let slot = AppState::get(cx).recorder.clone();
+    };
     let t = cx.try_global::<RecordingGlobal>().and_then(|g| g.task).unwrap_or_else(Task::start);
     t.spawn(cx, async move |cx| {
+        let own = slot.clone();
         let res = cx
             .background_spawn(async move {
                 let mut g = slot.lock().map_err(|_| anyhow::anyhow!("recorder lock poisoned"))?;
@@ -1073,7 +1134,8 @@ pub fn pause_with(want: Option<bool>, reply: Option<Responder>, cx: &mut App) {
         cx.update(|cx| match res {
             Ok(paused) => {
                 log::info!("{t}recording {}", if paused { "paused" } else { "goes on" });
-                if let Some(g) = cx.try_global::<RecordingGlobal>() {
+                // Stopped meanwhile: the bar on the screen may be the next recording's.
+                if let Some(g) = cx.try_global::<RecordingGlobal>().filter(|g| g.current.is(&own)) {
                     let (bar, borders) = (g.bar, g.borders.clone());
                     if let Some(h) = bar {
                         let _ = h.update(cx, |b, _, cx| {
@@ -1196,7 +1258,7 @@ impl Bar {
         let workflow = self.workflow.clone();
         AppState::update_config(cx, move |c| save_sound(c, workflow.as_deref(), on));
         if self.phase == Phase::Recording {
-            switch_sound(on, cx);
+            switch_sound(self.slot.clone(), on, cx);
         }
         // Task Settings and the main window show the same switches.
         cx.refresh_windows();
@@ -1418,7 +1480,9 @@ impl Render for Bar {
         };
         let wf_cam = self.workflow.clone();
         let wf_sys = self.workflow.clone();
+        let slot_sys = self.slot.clone();
         let wf_mic = self.workflow.clone();
+        let slot_mic = self.slot.clone();
         let wf_cur = self.workflow.clone();
         let mut el = self
             .root(&t, cx)
@@ -1485,7 +1549,7 @@ impl Render for Bar {
                                     }
                                 }));
                                 if phase == Phase::Recording {
-                                    switch_sound(settings_for(wf_sys.as_deref(), cx).sound(), cx);
+                                    switch_sound(slot_sys.clone(), settings_for(wf_sys.as_deref(), cx).sound(), cx);
                                 }
                                 cx.refresh_windows();
                             }),
@@ -1515,7 +1579,7 @@ impl Render for Bar {
                                     }
                                 }));
                                 if phase == Phase::Recording {
-                                    switch_sound(settings_for(wf_mic.as_deref(), cx).sound(), cx);
+                                    switch_sound(slot_mic.clone(), settings_for(wf_mic.as_deref(), cx).sound(), cx);
                                 }
                                 cx.refresh_windows();
                             }),
@@ -2576,6 +2640,35 @@ mod tests {
         let a = crate::ui::widgets::with_key(tip, "P");
         assert_eq!(a, "Pause (P)");
         assert!(std::ptr::eq(a, crate::ui::widgets::with_key(tip, "P")), "made once");
+    }
+
+    #[test]
+    fn a_recording_still_being_stopped_never_gets_the_next_ones_recorder() {
+        let start = |name: &'static str| Slot::<&str>::new(Mutex::new(Some(name)));
+        let first = start("first");
+        let mut current = Current(Some(first.clone()));
+        // A pause holds the first one's recorder while it is stopped...
+        let pause = first.lock().unwrap();
+        let stopped = current.0.take().unwrap();
+        let stopping = std::thread::spawn(move || stopped.lock().unwrap().take());
+        // ...and another recording starts before the pause has ended.
+        let second = start("second");
+        current = Current(Some(second.clone()));
+        drop(pause);
+        assert_eq!(stopping.join().unwrap(), Some("first"));
+        assert_eq!(*second.lock().unwrap(), Some("second"), "goes on");
+        // What still watches the first one doesn't take the second for it.
+        assert!(!current.is(&first) && current.is(&second));
+        assert!(!Current(None).is(&first));
+    }
+
+    #[test]
+    fn a_cancel_while_the_recorder_is_put_in_place_still_counts() {
+        let slot = Slot::<&str>::new(Mutex::new(Some("recorder")));
+        assert_eq!(cancelled_start(&slot, &AtomicBool::new(false)), None);
+        assert!(slot.lock().unwrap().is_some(), "it runs");
+        assert_eq!(cancelled_start(&slot, &AtomicBool::new(true)), Some("recorder"), "to be discarded");
+        assert!(slot.lock().unwrap().is_none());
     }
 
     #[test]

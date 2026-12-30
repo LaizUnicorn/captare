@@ -42,6 +42,27 @@ pub struct Binding {
 
 pub(crate) type Callback = Arc<dyn Fn(String) + Send + Sync>;
 
+/// Tells when a shortcut thread, which holds the other half, has ended and released its keys.
+#[cfg(any(windows, target_os = "linux"))]
+struct Ended(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
+
+#[cfg(any(windows, target_os = "linux"))]
+impl Ended {
+    /// The half for the thread, to be dropped as the last thing it does, and the other one.
+    fn new() -> (std::sync::mpsc::Sender<()>, Ended) {
+        let (running, ended) = std::sync::mpsc::channel();
+        (running, Ended(std::sync::Mutex::new(ended)))
+    }
+
+    /// Wait for that: milliseconds, and never long, as the UI thread may be the one waiting.
+    fn wait(&self) {
+        let ended = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if ended.recv_timeout(std::time::Duration::from_secs(1)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            log::warn!("the shortcut thread takes long to release its keys");
+        }
+    }
+}
+
 /// A shortcut key changed in the desktop's own settings (KDE System Settings), to be
 /// written to Captare's settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +233,16 @@ impl HotkeyManager {
         }
     }
 
+    /// Whether the desktop's side is gone, so that [`rebind`](Self::rebind) can only fail and the
+    /// shortcuts have to be registered afresh.
+    pub fn has_ended(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Imp::Portal(p) = &self.imp {
+            return p.has_ended();
+        }
+        false
+    }
+
     /// Temporarily ignore triggers (ShareX "Disable hotkeys").
     pub fn set_enabled(&self, enabled: bool) {
         if self.enabled.swap(enabled, Ordering::Relaxed) != enabled {
@@ -350,10 +381,25 @@ pub(crate) fn parse_bindings(bindings: &[Binding]) -> Vec<(Binding, Option<Accel
 
 #[cfg(test)]
 mod tests {
-    use super::{kept_keys_in, Binding, KeptKey};
+    use super::*;
 
     fn b(id: &str, key: &str) -> Binding {
         Binding { id: id.into(), label: id.into(), accelerator: key.into() }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn dropped_shortcuts_are_waited_for() {
+        let (running, ended) = Ended::new();
+        let released = Arc::new(AtomicBool::new(false));
+        let r = released.clone();
+        std::thread::spawn(move || {
+            let _running = running;
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            r.store(true, Ordering::SeqCst);
+        });
+        ended.wait();
+        assert!(released.load(Ordering::SeqCst));
     }
 
     #[test]

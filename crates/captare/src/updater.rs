@@ -586,23 +586,12 @@ pub fn check_now(cx: &mut App) {
     cx.spawn(async move |cx| check(true, cx).await).detach();
 }
 
-static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Held by a check, and by the download and installation of an update.
+static CHECKING: smol::lock::Mutex<()> = smol::lock::Mutex::new(());
 
 /// Whether a check or an update download is running (Settings disables "Check Now").
 pub fn busy() -> bool {
-    CHECKING.load(std::sync::atomic::Ordering::SeqCst)
-}
-
-struct Busy;
-impl Busy {
-    fn take() -> Option<Busy> {
-        (!CHECKING.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(Busy)
-    }
-}
-impl Drop for Busy {
-    fn drop(&mut self) {
-        CHECKING.store(false, std::sync::atomic::Ordering::SeqCst);
-    }
+    CHECKING.try_lock().is_none()
 }
 
 static OFFERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -627,7 +616,7 @@ async fn check(manual: bool, cx: &mut AsyncApp) {
         }
         return log::debug!("no update check: turned off by the administrator");
     }
-    let Some(_busy) = Busy::take() else { return log::debug!("update check left out: one is running already") };
+    let Some(_busy) = CHECKING.try_lock() else { return log::debug!("update check left out: one is running already") };
     log::info!("{} update check (running {})", if manual { "manual" } else { "automatic" }, current());
     cx.update(|cx| cx.refresh_windows());
     let settings = cx.update(|cx| AppState::config(cx).upload.clone());
@@ -701,7 +690,6 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
         type_to_confirm: None,
     };
     let answer = crate::ui::confirm::ask(spec, cx).await;
-    drop(offering);
     log::info!("update to {}: {}{}", rel.version, if answer.confirmed { "accepted" } else { "not now" }, if answer.checked { ", skip this version" } else { "" });
     if answer.checked {
         update_state(|s| s.skipped = rel.version.clone());
@@ -716,7 +704,9 @@ async fn offer(rel: Release, manual: bool, cx: &mut AsyncApp) {
         }
         return;
     }
-    let Some(_busy) = Busy::take() else { return log::warn!("the update to {} is not downloaded: a check is running", rel.version) };
+    // A check that began while the dialog was open ends first; it doesn't offer the same again.
+    let _busy = CHECKING.lock().await;
+    drop(offering);
     cx.update(|cx| {
         crate::pipeline::notify_text(trf!("Downloading Captare {version}…", version = rel.version), "", cx);
         cx.refresh_windows();
