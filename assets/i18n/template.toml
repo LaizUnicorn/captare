@@ -8264,6 +8264,15 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "AI image analysis is not configured: set an API key in Tools → Analyze Image…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Set an API key in the settings below first (nothing has been sent)" = "Set an API key in the settings below first (nothing has been sent)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Set the address in the settings below first (nothing has been sent)" = "Set the address in the settings below first (nothing has been sent)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Choose a model in the settings below first (nothing has been sent)" = "Choose a model in the settings below first (nothing has been sent)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "Loading image…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -8286,15 +8295,6 @@
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Choose or capture an image first" = "Choose or capture an image first"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Set an API key in the settings below first (nothing has been sent)" = "Set an API key in the settings below first (nothing has been sent)"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Set the address in the settings below first (nothing has been sent)" = "Set the address in the settings below first (nothing has been sent)"
-
-# crates/captare/src/ui/tools_remote/analyze.rs
-"Choose a model in the settings below first (nothing has been sent)" = "Choose a model in the settings below first (nothing has been sent)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Sending image to {host}…" = "Sending image to {host}…"
