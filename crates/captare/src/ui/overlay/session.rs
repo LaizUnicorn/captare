@@ -482,6 +482,10 @@ impl Session {
         if self.dragging() && p != self.cursor {
             self.on_move(p, modifiers, cx);
         }
+        // Ctrl let go while the pointer was still brought no move to notice it.
+        if let Some(Drag::New { held, .. }) = &mut self.drag {
+            *held &= modifiers.control || modifiers.platform;
+        }
         self.on_up(p, cx);
     }
 
