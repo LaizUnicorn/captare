@@ -12,7 +12,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use captare_core::Rect;
 use fontdb::{Database, Family, Query, Stretch, Style, Weight, ID};
 use swash::scale::ScaleContext;
 use swash::shape::{Direction, ShapeContext};
@@ -275,7 +274,6 @@ pub struct TextLayout {
     pub height: f32,
     pub line_height: f32,
     pub ascent: f32,
-    pub lines: usize,
     /// Horizontal extent `(x, width)` of each line (after alignment), for underlines.
     pub line_spans: Vec<(f32, f32)>,
 }
@@ -378,7 +376,7 @@ pub fn layout(text: &str, size: f32, family: &str, bold: bool, italic: bool, max
 pub fn layout_aligned(text: &str, size: f32, family: &str, bold: bool, italic: bool, max_width: Option<f32>, align: f32) -> TextLayout {
     let align = if align.is_finite() { align.clamp(0.0, 1.0) } else { 0.0 };
     let size = if size.is_finite() { size.clamp(1.0, 2048.0) } else { 16.0 };
-    let empty = TextLayout { path: None, width: 0.0, height: size * 1.2, line_height: size * 1.2, ascent: size, lines: 1, line_spans: Vec::new() };
+    let empty = TextLayout { path: None, width: 0.0, height: size * 1.2, line_height: size * 1.2, ascent: size, line_spans: Vec::new() };
     let Ok(mut f) = fonts().lock() else { return empty };
     let Some(primary) = f.resolve(family, bold, italic) else { return empty };
     let mut faces: Vec<FaceData> = Vec::new();
@@ -477,15 +475,13 @@ pub fn layout_aligned(text: &str, size: f32, family: &str, bold: bool, italic: b
             }
         }
     }
-    let n = lines.len().max(1);
     let line_spans = lines.iter().map(|l| ((width - l.width) * align, l.width)).collect();
     TextLayout {
         path: pb.finish(),
         width,
-        height: n as f32 * line_height,
+        height: lines.len().max(1) as f32 * line_height,
         line_height,
         ascent,
-        lines: n,
         line_spans,
     }
 }
@@ -607,7 +603,7 @@ pub fn render_emoji(emoji: &str, size: f32) -> Option<image::RgbaImage> {
     Some(out)
 }
 
-/// Draw `text` with its top-left corner at (`x`, `y`). Returns the laid-out box.
+/// Draw `text` with its top-left corner at (`x`, `y`).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_text(
     canvas: &mut Pixmap,
@@ -619,7 +615,7 @@ pub fn draw_text(
     family: &str,
     bold: bool,
     italic: bool,
-) -> Rect {
+) {
     let l = layout(text, size, family, bold, italic, None);
     if let Some(path) = &l.path {
         let mut paint = Paint::default();
@@ -627,7 +623,6 @@ pub fn draw_text(
         paint.anti_alias = true;
         canvas.fill_path(path, &paint, FillRule::Winding, Transform::from_translate(x, y), None);
     }
-    Rect::new(x.floor() as i32, y.floor() as i32, l.width.ceil() as i32, l.height.ceil() as i32)
 }
 
 /// Installed font family names, sorted and de-duplicated (for font pickers).
@@ -668,7 +663,7 @@ mod tests {
         assert!(measure("x", 12.0, "Definitely Not A Font", false).0 > 0.0);
         // Wrapping makes more lines.
         let l = layout("one two three four five six", 16.0, "sans-serif", false, false, Some(60.0));
-        assert!(l.lines > 2);
+        assert!(l.height > l.line_height * 2.0);
     }
 
     #[test]
