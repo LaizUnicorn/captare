@@ -837,7 +837,7 @@ impl ArchiveWindow {
                 let archive = f.archive.clone();
                 let member = f.member.clone();
                 vec![
-                    MenuItem::action(tr("View"), move |_, cx| e0.update(cx, |w, cx| w.view_file(id, cx))).icon("magnify"),
+                    MenuItem::action(tr("View"), move |_, cx| e0.update(cx, |w, cx| w.view_file(id, cx))).icon("zoom-in"),
                     MenuItem::action(tr("Open With Default App"), move |_, cx| e1.update(cx, |w, cx| w.run(Job::Open(id), cx))).icon("open"),
                     MenuItem::action(tr("Save To…"), move |_, cx| e2.update(cx, |w, cx| w.save_to(id, cx))).icon("save"),
                     MenuItem::Separator,

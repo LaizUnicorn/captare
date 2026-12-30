@@ -223,7 +223,7 @@ pub fn capture(cx: &App) -> Vec<Entry> {
     let mut delays: Vec<Entry> =
         [0u32, 1, 2, 3, 4, 5, 10].into_iter().map(|d| Item::new(format!("{d} s"), "timer").set(Setting::Delay(d)).checked((delay - d as f32).abs() < 0.01).into()).collect();
     delays.push(Entry::Separator);
-    delays.push(Item::new(tr("Just Once"), "last").set(Setting::DelayOnce).checked(c.capture.delay_once).into());
+    delays.push(Item::new(tr("Just Once"), "history").set(Setting::DelayOnce).checked(c.capture.delay_once).into());
 
     let mut items = vec![
         run(tr("Fullscreen"), A::Capture(C::Fullscreen), cx),
@@ -562,7 +562,7 @@ pub fn tray(cx: &App) -> Vec<Entry> {
     }
     let recent = recent(cx);
     if !recent.is_empty() {
-        v.push(sub(tr("Recent Items"), "last", recent));
+        v.push(sub(tr("Recent Items"), "history", recent));
     }
     v.push(Entry::Separator);
     if cfg!(windows) && !elevated() {
@@ -800,7 +800,7 @@ mod tests {
     #[test]
     fn every_icon_exists() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/ui");
-        let mut icons = vec!["grid", "timer", "last", "shield", "cloud", "archive", "keyboard", "open", "copy"];
+        let mut icons = vec!["grid", "timer", "history", "shield", "cloud", "archive", "keyboard", "open", "copy"];
         icons.extend(AfterCaptureTask::all().iter().map(|t| after_capture_icon(*t)));
         icons.extend(AfterUploadTask::all().iter().map(|t| after_upload_icon(*t)));
         icons.extend(tool_groups().iter().map(|g| g.icon));

@@ -91,7 +91,7 @@ impl Tool {
         Some((Tool::TextBackground, "text", n_("Text (Background) (T)"), "t")),
         Some((Tool::Balloon, "balloon", n_("Speech Balloon (S)"), "s")),
         Some((Tool::Step, "step", n_("Step (I)"), "i")),
-        Some((Tool::Magnify, "magnify", n_("Magnify (G)"), "g")),
+        Some((Tool::Magnify, "zoom-in", n_("Magnify (G)"), "g")),
         None,
         Some((Tool::Sticker, "image", n_("Image (File) (N)"), "n")),
         Some((Tool::ScreenImage, "screen-image", n_("Image (Screen) (J)"), "j")),

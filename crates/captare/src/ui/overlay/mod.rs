@@ -161,7 +161,7 @@ impl ATool {
         (ATool::Eraser, "eraser", n_("Smart Eraser (Z)"), "z"),
         (ATool::Blur, "blur", n_("Blur (U)"), "u"),
         (ATool::Pixelate, "pixelate", n_("Pixelate (X)"), "x"),
-        (ATool::Magnify, "magnify", n_("Magnify (G)"), "g"),
+        (ATool::Magnify, "zoom-in", n_("Magnify (G)"), "g"),
         (ATool::Spotlight, "spotlight", n_("Spotlight (S)"), "s"),
     ];
 

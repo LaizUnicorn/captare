@@ -583,7 +583,7 @@ impl Analyze {
             .text_sm()
             .text_color(t.text);
 
-        let analyze_btn = icon_text_button("an-go", "magnify", if self.busy { tr("Analyzing…") } else { tr("Analyze") }, ButtonKind::Primary, t);
+        let analyze_btn = icon_text_button("an-go", "zoom-in", if self.busy { tr("Analyzing…") } else { tr("Analyze") }, ButtonKind::Primary, t);
         let analyze_btn = if can_analyze { analyze_btn.on_click(cx.listener(|v, _, _, cx| v.analyze(cx))) } else { analyze_btn.opacity(0.5).cursor_default() };
 
         let result_box = crate::ui::scroll::scrolls("result-bar", div()

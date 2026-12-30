@@ -381,7 +381,7 @@ impl ToolView {
                             .gap_2()
                             .child(muted(self.s.status.clone(), &t))
                             .child(div().flex_1())
-                            .child(icon_text_button("refresh", "last", tr("Refresh"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.refresh_clipboard(cx))))
+                            .child(icon_text_button("refresh", "history", tr("Refresh"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, _, cx| v.refresh_clipboard(cx))))
                             .child(icon_text_button("upc", "upload", tr("Upload"), ButtonKind::Primary, &t).when(crate::state::AppState::config(cx).upload.off(), |b| b.opacity(0.4)).on_click(cx.listener(|v, _, _, cx| match v.s.clipboard.clone() {
                                 // What is shown, not what was copied since.
                                 Some(c) => pipeline::upload_content(Ok(c), v.workflow.clone(), cx),

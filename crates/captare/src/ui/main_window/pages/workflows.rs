@@ -85,7 +85,7 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
         A::Capture(C::WindowPick) => "select",
         A::Capture(C::RegionFreehand) => "freehand",
         A::Capture(C::CustomRegion) => "crop",
-        A::Capture(C::LastRegion) => "last",
+        A::Capture(C::LastRegion) => "history",
         A::Capture(_) => "region",
         A::StartAutoCapture | A::StopAutoCapture | A::AutoCapture => "timer",
         A::ScrollingCapture => "scroll",
