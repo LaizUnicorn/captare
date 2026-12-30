@@ -137,7 +137,7 @@ int cvpx_enc_encode(cvpx_enc *c, const uint8_t *const *planes, const int *stride
 /* The next frame packet from the last encode: 1 with the packet (valid until the next encoder
  * call), 0 when there are no more. Other packet kinds are skipped, as libvpxenc.c does
  * without -flags +psnr or two-pass. */
-int cvpx_enc_next(cvpx_enc *c, const uint8_t **data, size_t *size, int64_t *pts, int *key, int *invisible)
+int cvpx_enc_next(cvpx_enc *c, const uint8_t **data, size_t *size, int64_t *pts, int *key)
 {
     const vpx_codec_cx_pkt_t *pkt;
     while ((pkt = vpx_codec_get_cx_data(&c->ctx, &c->iter))) {
@@ -146,7 +146,6 @@ int cvpx_enc_next(cvpx_enc *c, const uint8_t **data, size_t *size, int64_t *pts,
         *size = pkt->data.frame.sz;
         *pts = pkt->data.frame.pts;
         *key = !!(pkt->data.frame.flags & VPX_FRAME_IS_KEY);
-        *invisible = !!(pkt->data.frame.flags & VPX_FRAME_IS_INVISIBLE);
         return 1;
     }
     return 0;

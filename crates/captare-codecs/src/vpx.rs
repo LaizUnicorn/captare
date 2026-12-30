@@ -57,7 +57,7 @@ unsafe extern "C" {
         err: *mut c_char,
         errlen: c_int,
     ) -> c_int;
-    fn cvpx_enc_next(c: *mut RawEnc, data: *mut *const u8, size: *mut usize, pts: *mut i64, key: *mut c_int, invisible: *mut c_int) -> c_int;
+    fn cvpx_enc_next(c: *mut RawEnc, data: *mut *const u8, size: *mut usize, pts: *mut i64, key: *mut c_int) -> c_int;
     fn cvpx_enc_close(c: *mut RawEnc);
     fn cvpx_enc_colour(c: *mut RawEnc, cs: c_int, range: c_int, warn: *mut c_char, warnlen: c_int);
     fn cvpx_dec_open(vp8: c_int, threads: c_int, err: *mut c_char, errlen: c_int) -> *mut RawDec;
@@ -255,9 +255,9 @@ impl Encoder {
         }
         let mut out = Vec::new();
         loop {
-            let (mut data, mut size, mut opts, mut key, mut invisible) = (std::ptr::null(), 0usize, 0i64, 0, 0);
+            let (mut data, mut size, mut opts, mut key) = (std::ptr::null(), 0usize, 0i64, 0);
             // SAFETY: valid handle and out pointers.
-            if unsafe { cvpx_enc_next(self.raw, &mut data, &mut size, &mut opts, &mut key, &mut invisible) } == 0 {
+            if unsafe { cvpx_enc_next(self.raw, &mut data, &mut size, &mut opts, &mut key) } == 0 {
                 break;
             }
             // SAFETY: libvpx gave `size` bytes valid until the next encoder call.

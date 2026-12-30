@@ -36,7 +36,6 @@ typedef struct csvt {
     EbBufferHeaderType *held; /* the last packet given out, released on the next call */
     int eos;
     int gop_size;
-    int raw_size;
 } csvt;
 
 /* svt_av1_enc_release_out_buffer leaves the pointer as it was: forget it here, or it would be
@@ -129,7 +128,6 @@ csvt *csvt_open(int width, int height, int fps_num, int fps_den, int preset, int
     *hdr_len = (int)sh->n_filled_len;
     svt_av1_enc_stream_header_release(sh);
 
-    c->raw_size = width * height * 3 / 2;
     c->in.size = sizeof(c->in);
     c->in.p_buffer = (uint8_t *)&c->io;
     return c;
@@ -141,7 +139,7 @@ void csvt_free_buf(uint8_t *p) { free(p); }
  * ask for one packet. Returns the packet's size with *out valid until the next call, 0 when none
  * is ready yet, -1 at the end of the stream, < -1 on error. */
 int csvt_step(csvt *c, const uint8_t *const *planes, const int *strides, int64_t pts, int force_key, uint8_t **out, int64_t *opts,
-              int64_t *odts, int *pic_type, uint32_t *flags)
+              int64_t *odts, int *pic_type)
 {
     EbErrorType e;
     release_held(c);
@@ -190,6 +188,5 @@ int csvt_step(csvt *c, const uint8_t *const *planes, const int *strides, int64_t
     *opts = pkt->pts;
     *odts = pkt->dts;
     *pic_type = (int)pkt->pic_type;
-    *flags = pkt->flags;
     return (int)pkt->n_filled_len;
 }

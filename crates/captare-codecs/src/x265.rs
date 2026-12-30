@@ -34,8 +34,7 @@ unsafe extern "C" {
         err: *mut c_char,
         errlen: c_int,
     ) -> *mut Raw;
-    fn cx265_headers(c: *mut Raw, out: *mut *mut u8, len: *mut c_int) -> c_int;
-    fn cx265_free_buf(p: *mut u8);
+    fn cx265_headers(c: *mut Raw, out: *mut *mut u8) -> c_int;
     fn cx265_encode(
         c: *mut Raw,
         planes: *const *const u8,
@@ -169,16 +168,14 @@ impl Encoder {
             bail!("{}", unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
         }
         let mut enc = Encoder { raw, width: s.width, height: s.height, headers: Vec::new(), flushing: false, first: Vec::new() };
-        let (mut p, mut len) = (std::ptr::null_mut(), 0);
-        // SAFETY: valid handle and out pointers; the buffer is freed below.
-        if unsafe { cx265_headers(raw, &mut p, &mut len) } < 0 {
+        let mut p = std::ptr::null_mut();
+        // SAFETY: valid handle and out pointer.
+        let len = unsafe { cx265_headers(raw, &mut p) };
+        if len < 0 {
             bail!("x265 gave no headers");
         }
-        // SAFETY: the shim allocated `len` bytes.
-        unsafe {
-            enc.headers = std::slice::from_raw_parts(p, len as usize).to_vec();
-            cx265_free_buf(p);
-        }
+        // SAFETY: x265 keeps the `len` bytes until the next call into it.
+        enc.headers = unsafe { std::slice::from_raw_parts(p, len as usize) }.to_vec();
         Ok(enc)
     }
 

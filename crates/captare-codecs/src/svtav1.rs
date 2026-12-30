@@ -50,7 +50,6 @@ unsafe extern "C" {
         opts: *mut i64,
         odts: *mut i64,
         pic_type: *mut c_int,
-        flags: *mut u32,
     ) -> c_int;
     fn csvt_close(c: *mut Raw);
 }
@@ -217,9 +216,9 @@ impl Encoder {
     }
 
     fn step(&mut self, planes: *const *const u8, strides: *const c_int, pts: i64, force_key: bool) -> Result<Option<Frame>> {
-        let (mut out, mut opts, mut odts, mut pic_type, mut flags) = (std::ptr::null_mut(), 0i64, 0i64, 0, 0u32);
+        let (mut out, mut opts, mut odts, mut pic_type) = (std::ptr::null_mut(), 0i64, 0i64, 0);
         // SAFETY: the planes outlive the call (SVT-AV1 copies the picture).
-        let r = unsafe { csvt_step(self.raw, planes, strides, pts, force_key as c_int, &mut out, &mut opts, &mut odts, &mut pic_type, &mut flags) };
+        let r = unsafe { csvt_step(self.raw, planes, strides, pts, force_key as c_int, &mut out, &mut opts, &mut odts, &mut pic_type) };
         match r {
             -1 | 0 => Ok(None),
             r if r < 0 => bail!("SVT-AV1 failed to encode (step {r})"),

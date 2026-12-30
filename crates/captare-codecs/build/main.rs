@@ -136,11 +136,10 @@ pub fn nasm(t: &Target, objdir: &Path, files: &[(PathBuf, Vec<String>)], flags: 
     let next = std::sync::atomic::AtomicUsize::new(0);
     let objs: Vec<PathBuf> = files
         .iter()
-        .map(|(f, extra)| {
+        .map(|(f, _)| {
             let stem = f.file_stem().unwrap().to_string_lossy();
-            let tag = extra.iter().find_map(|e| e.strip_prefix("-DBIT_DEPTH=")).map(|b| format!("-{b}")).unwrap_or_default();
             let parent = f.parent().unwrap().file_name().unwrap().to_string_lossy();
-            objdir.join(format!("{parent}-{stem}{tag}.o"))
+            objdir.join(format!("{parent}-{stem}.o"))
         })
         .collect();
     std::thread::scope(|s| {
