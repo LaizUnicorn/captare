@@ -4,17 +4,16 @@
 #
 #   scripts/strip-i18n.sh             every translation
 #   scripts/strip-i18n.sh --resolve   the same, after first redoing the translations
-#                                     that conflict in a merge or rebase
+#                                     that conflict in a merge or rebase. Run it before
+#                                     editing a conflict: it starts each file over.
 set -e
 cd "$(dirname "$0")/.."
 
 # The header, up to the first blank line, stays. Translator notes stay too.
 strip() {
     awk '
-        !body { if ($0 == "") body = 1 }
-        body && /^# (crates\/|captare-)/ { next }
-        body == 2 && $0 == "" { next }
-        body == 1 { body = 2 }
+        body && ($0 == "" || /^# (crates\/|captare-)/) { next }
+        $0 == "" { body = 1 }
         !body && /^# GENERATED from the sources/ { next }
         !body && sub(/Comments say where each string$/, "template.toml says where each") { print; next }
         !body && $0 == "# appears." { print "# string appears."; next }
