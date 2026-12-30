@@ -1,6 +1,7 @@
 LAME 3.100 (https://lame.sourceforge.io), from lame-3.100.tar.gz
 (SHA-256 ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e):
-only libmp3lame/ and include/ are kept, without build-system files and without
-libmp3lame/mpglib_interface.c (the decoder, which Captare does not build), libmp3lame/lameerror.h
-and include/libmp3lame.sym (which nothing reads). LGPL-2.0-or-later (COPYING).
+only libmp3lame/ and include/ are kept, without build-system files and without three files
+Captare does not use: libmp3lame/mpglib_interface.c (LAME's interface to the mpglib decoder, which
+is empty without HAVE_MPGLIB), libmp3lame/lameerror.h and include/libmp3lame.sym.
+LGPL-2.0-or-later (COPYING).
 Built by crates/captare-codecs/build/lame.rs for Captare's MP3 conversion.
