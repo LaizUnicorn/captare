@@ -75,6 +75,18 @@ fn adapter_output(index: u32) -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
     }
 }
 
+/// The Windows name of output `index` of the first adapter (`\\.\DISPLAY1`).
+pub fn output_name(index: u32) -> Result<[u16; 32]> {
+    let (_, output) = adapter_output(index)?;
+    // SAFETY: a valid output.
+    Ok(unsafe { output.GetDesc() }?.DeviceName)
+}
+
+/// The number the output named `name` has now.
+pub fn output_named(name: &[u16; 32]) -> Option<u32> {
+    (0..).map_while(|i| output_name(i).ok().map(|n| (i, n))).find(|(_, n)| n == name).map(|(i, _)| i)
+}
+
 /// A Direct3D 11 device on `adapter` that can also run the video processor and hardware
 /// encoders.
 pub fn device(adapter: &IDXGIAdapter) -> Result<(ID3D11Device, ID3D11DeviceContext)> {

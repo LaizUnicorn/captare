@@ -6,6 +6,7 @@
 //!
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
+use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -128,18 +129,24 @@ impl<S: Screen, F: FnMut() -> Result<S>> Pictures for Reopening<S, F> {
             Ok(s) => {
                 self.screen = Some(s);
                 if self.failed.take().is_some() {
-                    eprintln!("captare-media: the screen can be captured again");
+                    say(format_args!("the screen is open again"));
                 }
                 Ok(Latest::New)
             }
             Err(e) => {
                 if self.failed.replace(Instant::now()).is_none() {
-                    eprintln!("captare-media: the screen can't be captured ({e:#}); the last picture stays until it can");
+                    say(format_args!("the screen can't be captured ({e:#}); the last picture stays until it can"));
                 }
                 Ok(Latest::Same)
             }
         }
     }
+}
+
+/// A message on stderr that may be lost: Captare sends it to a file, and on a full disk
+/// `eprintln!` would panic, with the video not finished yet.
+fn say(message: std::fmt::Arguments) {
+    let _ = writeln!(std::io::stderr(), "captare-media: {message}");
 }
 
 #[cfg(test)]

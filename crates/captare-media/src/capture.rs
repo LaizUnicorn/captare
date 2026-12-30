@@ -8,7 +8,7 @@
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use crate::cfr::{Reopening, Screen, TRY_AGAIN};
 use crate::record::Output;
@@ -105,8 +105,23 @@ impl Screen for Grabber {
 /// (Captare then tries the next way of recording). `on_start` is called at the first
 /// picture's time. A screen that can't be captured later is waited for ([`Reopening`]).
 pub fn record(source: &Source, cursor: bool, out: Output, stop: &AtomicBool, on_start: &mut dyn FnMut()) -> Result<(u64, Option<anyhow::Error>)> {
-    let screen = Reopening::new(|| Grabber::open(source, cursor), TRY_AGAIN);
+    let mut monitor = None;
+    let screen = Reopening::new(|| Grabber::open(&same_monitor(source, &mut monitor)?, cursor), TRY_AGAIN);
     out.record(screen, stop, &mut |_| on_start())
+}
+
+/// `source` with the number its monitor has now. Windows numbers the monitors anew when one
+/// comes or goes, and a screen opened again must not be another one. `name`: the monitor's,
+/// kept from the first call.
+fn same_monitor(source: &Source, name: &mut Option<[u16; 32]>) -> Result<Source> {
+    let mut source = source.clone();
+    if let Source::Dda { output, .. } = &mut source {
+        match name {
+            Some(name) => *output = crate::win::dda::output_named(name).context("the monitor is gone")?,
+            None => *name = Some(crate::win::dda::output_name(*output)?),
+        }
+    }
+    Ok(source)
 }
 
 /// Whether the graphics card's encoder works here: three black 256x256 pictures, as

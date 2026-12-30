@@ -235,19 +235,25 @@ impl Output {
             l.finish()?;
             return Ok(self.frames);
         }
-        if let Some(mut e) = self.encoder.take() {
-            let rest = e.finish()?;
-            self.encoder = Some(e);
-            self.mux(rest)?;
-        }
+        // The file is finished also when the encoder can't give its last pictures (a hardware
+        // one that failed): without its index an MP4 doesn't play.
+        let flushed = match self.encoder.take() {
+            Some(mut e) => e.finish().and_then(|rest| {
+                self.encoder = Some(e);
+                self.mux(rest)
+            }),
+            None => Ok(()),
+        };
         match self.writer.take() {
             Some(Writer::Mp4(w)) => drop(w.finish()?),
             Some(Writer::Mkv(w)) => drop(w.finish()?),
             None => {
+                flushed?;
                 let _ = std::fs::remove_file(&self.path);
                 bail!("nothing was recorded");
             }
         }
+        flushed?;
         Ok(self.frames)
     }
 }
