@@ -108,6 +108,8 @@ pub(crate) struct NativeHotkeys {
     state: std::sync::Mutex<MacState>,
     #[cfg(target_os = "macos")]
     ids: std::sync::Arc<std::sync::Mutex<HashMap<u32, String>>>,
+    #[cfg(target_os = "macos")]
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(target_os = "macos")]
@@ -244,11 +246,15 @@ impl NativeHotkeys {
         let manager = GlobalHotKeyManager::new().map_err(|e| anyhow!("{e}"))?;
         let mut registered = Vec::new();
         let ids = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         register(&manager, &mut registered, &mut ids.lock().unwrap(), &bindings)?;
-        let ids2 = ids.clone();
+        let (ids2, stop2) = (ids.clone(), stop.clone());
         std::thread::Builder::new().name("captare-hotkeys".into()).spawn(move || {
             let events = GlobalHotKeyEvent::receiver();
             while let Ok(ev) = events.recv() {
+                if stop2.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
                 if ev.state() == HotKeyState::Pressed {
                     let id = ids2.lock().ok().and_then(|m| m.get(&ev.id()).cloned());
                     if let Some(id) = id {
@@ -258,7 +264,7 @@ impl NativeHotkeys {
                 }
             }
         })?;
-        Ok(NativeHotkeys { state: std::sync::Mutex::new(MacState { manager, registered }), ids })
+        Ok(NativeHotkeys { state: std::sync::Mutex::new(MacState { manager, registered }), ids, stop })
     }
 
     pub fn rebind(&self, bindings: Vec<Binding>) -> Result<()> {
@@ -288,6 +294,21 @@ impl Drop for NativeHotkeys {
             // The next registration may want the same keys.
             Ok(()) => self.ended.wait(),
             Err(e) => log::debug!("{e}"),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for NativeHotkeys {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut ids) = self.ids.lock() {
+            ids.clear();
+        }
+        if let Ok(mut g) = self.state.lock() {
+            let MacState { manager, registered } = &mut *g;
+            let _ = manager.unregister_all(registered);
+            registered.clear();
         }
     }
 }

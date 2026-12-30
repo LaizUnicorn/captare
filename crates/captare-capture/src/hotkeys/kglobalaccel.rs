@@ -159,6 +159,7 @@ struct State {
 struct Inner {
     conn: Connection,
     state: Mutex<State>,
+    op_lock: Mutex<()>,
     stop: AtomicBool,
     cb: Callback,
     on_change: ChangeCallback,
@@ -205,6 +206,21 @@ impl Inner {
 
     /// Register `bindings` with Plasma and bring both sides in line ([`plan`]).
     fn register(&self, bindings: Vec<Binding>) -> Result<()> {
+        let _op = self.op_lock.lock().map_err(|_| anyhow!("hotkey state poisoned"))?;
+        self.register_locked(bindings)
+    }
+
+    /// Re-register whatever bindings are currently stored (used when KWin restarts).
+    fn reregister_current(&self) -> Result<()> {
+        let _op = self.op_lock.lock().map_err(|_| anyhow!("hotkey state poisoned"))?;
+        if self.stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let bindings = self.state.lock().map(|s| s.bindings.clone()).unwrap_or_default();
+        self.register_locked(bindings)
+    }
+
+    fn register_locked(&self, bindings: Vec<Binding>) -> Result<()> {
         // One action per id (the app already keeps names unique).
         let mut seen = HashSet::new();
         let bindings: Vec<Binding> = bindings.into_iter().filter(|b| seen.insert(b.id.clone())).collect();
@@ -401,6 +417,7 @@ impl KGlobalAccelHotkeys {
         let inner = Arc::new(Inner {
             conn,
             state: Mutex::new(State { bindings: Vec::new(), last: load_last(store.as_ref()), assigned: Vec::new(), new_signals: false }),
+            op_lock: Mutex::new(()),
             stop: AtomicBool::new(false),
             cb,
             on_change,
@@ -419,7 +436,12 @@ impl KGlobalAccelHotkeys {
                     break;
                 }
                 match msg {
-                    Ok(m) => i.handle(&m),
+                    Ok(m) => {
+                        if i.stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        i.handle(&m);
+                    }
                     Err(e) => {
                         log::warn!("kglobalaccel signal stream ended: {e}");
                         break;
@@ -434,6 +456,9 @@ impl KGlobalAccelHotkeys {
                     break;
                 }
                 let Ok(msg) = msg else { break };
+                if i.stop.load(Ordering::SeqCst) {
+                    break;
+                }
                 let Ok((_, _, new)) = msg.body().deserialize::<(String, String, String)>() else { continue };
                 if let Ok(mut o) = i.owner.lock() {
                     *o = (!new.is_empty()).then_some(new.clone());
@@ -441,8 +466,7 @@ impl KGlobalAccelHotkeys {
                 // KWin (or the daemon) restarted: it lost the presence of our actions.
                 if !new.is_empty() {
                     log::info!("kglobalaccel restarted; registering the shortcuts again");
-                    let bindings = i.state.lock().map(|s| s.bindings.clone()).unwrap_or_default();
-                    if let Err(e) = i.register(bindings) {
+                    if let Err(e) = i.reregister_current() {
                         log::warn!("registering the KDE shortcuts again: {e:#}");
                     }
                 }

@@ -423,7 +423,13 @@ impl AudioMux {
             match joined {
                 Ok(()) if std::fs::metadata(&first.path).is_ok_and(|m| m.len() > 0) => out.push(RawSound::new(source, first.path.clone())),
                 Ok(()) => log::debug!("{source:?} sound: nothing recorded"),
-                Err(e) => log::warn!("the {source:?} sound of the recording's parts could not be joined: {e}"),
+                Err(e) => {
+                    log::warn!("the {source:?} sound of the recording's parts could not be joined: {e}");
+                    // Keep the intact first part rather than deleting all recorded sound.
+                    if std::fs::metadata(&first.path).is_ok_and(|m| m.len() > 0) {
+                        out.push(RawSound::new(source, first.path.clone()));
+                    }
+                }
             }
         }
         // What is not used is removed.
@@ -948,5 +954,20 @@ mod tests {
         let mut left = left;
         left.sort();
         assert_eq!(left, ["clip-system.wav", "v.mp4"]);
+    }
+
+    #[test]
+    fn joined_keeps_first_part_when_later_part_fails() {
+        let dir = super::super::finish::tests::Dir::new();
+        let d = dir.0.as_path();
+        let runs = vec![sound_files(d, "t", 1, &[SoundSource::System]), sound_files(d, "t", 2, &[SoundSource::System])];
+        std::fs::write(&runs[0][0].path, vec![7u8; 8]).unwrap();
+        // Second part is missing so joining fails.
+        let video = d.join("v.mp4");
+        std::fs::write(&video, b"video").unwrap();
+        let mut m = AudioMux { video, sources: vec![SoundSource::System], runs: Arc::new(Mutex::new(runs.clone())), on: Arc::default(), used: true };
+        let joined = m.joined();
+        assert_eq!(joined.len(), 1);
+        assert_eq!(std::fs::read(&joined[0].path).unwrap(), [7u8; 8]);
     }
 }

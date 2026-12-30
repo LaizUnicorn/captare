@@ -49,10 +49,10 @@ pub fn copy(payload: Payload) -> anyhow::Result<()> {
         c.process_group(0);
     }
     let mut child = c.spawn().context("starting the clipboard helper")?;
-    {
+    let write_err = {
         let mut stdin = child.stdin.take().context("clipboard helper stdin")?;
-        stdin.write_all(&bytes).context("sending data to the clipboard helper")?;
-    }
+        stdin.write_all(&bytes).err()
+    };
     let stdout = child.stdout.take().context("clipboard helper stdout")?;
     // Wait (bounded) for "ok": the clipboard is ours once the helper says so.
     let (tx, rx) = std::sync::mpsc::channel();
@@ -63,16 +63,23 @@ pub fn copy(payload: Payload) -> anyhow::Result<()> {
     });
     match rx.recv_timeout(Duration::from_secs(10)) {
         Ok(Ok(l)) if l.trim() == "ok" => {
+            if let Some(e) = write_err {
+                return Err(e).context("sending data to the clipboard helper");
+            }
             log::info!("copied to the clipboard: {kind}, {} bytes", bytes.len());
             Ok(())
         }
         Ok(Ok(l)) if !l.trim().is_empty() => bail!("clipboard: {}", l.trim()),
         Ok(_) => {
+            if let Some(e) = write_err {
+                return Err(e).context("sending data to the clipboard helper");
+            }
             let status = child.wait().ok();
             bail!("the clipboard helper failed{}", status.map(|s| format!(" ({s})")).unwrap_or_default())
         }
         Err(_) => {
             let _ = child.kill();
+            let _ = child.wait();
             bail!("timed out setting the clipboard")
         }
     }
@@ -95,8 +102,9 @@ pub fn serve(kind: Kind) -> anyhow::Result<()> {
         let _ = o.write_all(b"ok\n").and_then(|_| o.flush());
     });
     if let Err(e) = &r {
-        // The parent may still be waiting for a line.
-        println!("{e:#}");
+        // The parent may still be waiting for a line; ignore broken pipe once detached.
+        let mut o = std::io::stdout().lock();
+        let _ = writeln!(o, "{e:#}").and_then(|_| o.flush());
     }
     r
 }

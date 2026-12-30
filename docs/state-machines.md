@@ -22,6 +22,9 @@ page was written, with the evidence and what became of each.
 - [Updates](#updates)
 - [Backups and Archiving](#backups-and-archiving)
 - [Jobs in Windows](#jobs-in-windows)
+- [Annotation Editor](#annotation-editor)
+- [Video Player and Media Helper](#video-player-and-media-helper)
+- [Recorders, Shortcut Backends, and Clipboard](#recorders-shortcut-backends-and-clipboard)
 - [Problems Found](#problems-found)
 
 ## Rules They Share
@@ -356,15 +359,58 @@ are Idle or Busy, with a cancel flag for each job. A job started while the windo
 ignored: its buttons are off. A late result is told apart by its cancel flag's identity or by
 a counter (`load_gen`, `preview_gen`, `generation`) and is dropped.
 
+## Annotation Editor
+
+Code: `crates/captare/src/ui/editor/` (`mod.rs`, `edit.rs`, `input.rs`, `selection.rs`, `output.rs`, `render.rs`, `live.rs`, `menus.rs`, `dialogs.rs`).
+
+- **Undo / Redo:** Empty, Undoable (`history`, capped at 200 snapshots / 512 MiB), Redoable (`future`), Drag undo pending (`drag_future`).
+- **Selection / Drag:** Idle, Drawing, Moving (`Drag::Move`), Handle drag (`Drag::Handle`), Panning, Marquee, Crop/CropBox, CutOut, Clone, Eyedropper.
+- **Text Edit:** Inactive, New text, Editing existing (`text_under` gated by `text_under_token`).
+- **Save / Output / Close:** Clean, Dirty (`revision`), Confirming (`asking_discard`), Closing (`done.take()`), `save_gen` for serialized disk writes, `op_busy` (`OpGuard`) for whole-image ops.
+
+Invariants:
+
+- `save_to` skips disk writes and mode updates whose `save_gen` is older than the newest save.
+- `action_done`, `action_upload`, and `save_to` auto-close only act when `revision` matches and no edit/drag/image op is active.
+- `action_copy` sets `copied` only after `copy_doc` succeeds.
+- `undo_`, `redo`, and `set_tool` cancel any stuck drag before mutating `history`, `doc`, or `sel`.
+- `Drag::Move` takes an undo step and sets `moved = true` only when the pointer moves.
+- `insert_image`, `insert_text`, `paste_shapes_text`, and `paste_shapes_local` finish active text edits so `text_under` never masks newly added shapes.
+- `op_busy` is cleared by an RAII `OpGuard` and refuses concurrent image ops aloud.
+
+## Video Player and Media Helper
+
+Code: `crates/captare/src/ui/player.rs`, `crates/captare-tools/src/playback.rs`, `crates/captare-media/src/bin/captare-media.rs`.
+
+States: Loading, Still, Decoded, Starting (`at < 0.0`), Playing, Paused, EOF (audio tail), EOF, Failed, Closed (`closed = true`).
+
+Invariants:
+
+- `close()` sets `closed = true`, clears `scrub`, bumps `seeks` and `runs`, and prevents in-flight `open()`, `scrub_to()`, `show_last_picture()`, or `has_controls()` from restarting decoding or audio.
+- `Helper::finish()` keeps stderr warnings and non-zero exit errors; `Helper::stop()` sets `cancelled = true` and suppresses expected shutdown noise.
+- `tick()` checks `Pictures::error()` on channel disconnect and transitions to `Failed` instead of silently showing EOF; it drops active `Sound` if global `MUTED` is turned on from another player.
+- `decode_still` checks `w * h * 4` with `checked_mul` and cancels its `STILL_WAIT` watchdog only after `child.wait()`.
+
+## Recorders, Shortcut Backends, and Clipboard
+
+Code: `crates/captare-capture/src/record/` (`mod.rs`, `linux.rs`, `native.rs`, `wasapi.rs`, `finish.rs`), `crates/captare-capture/src/hotkeys/` (`native.rs`, `kglobalaccel.rs`), `crates/captare-capture/src/clipboard/x11.rs`, `crates/captare/src/cli/clipboard.rs`.
+
+Invariants:
+
+- macOS `NativeHotkeys` unregisters all hotkeys and sets `stop` on `Drop`, stopping its listener thread from misrouting future presses.
+- KDE `KGlobalAccelHotkeys` serializes `register()` with `op_lock` and re-checks `stop` immediately after receiving each D-Bus signal or owner-change event.
+- Linux `AudioMux::joined()` preserves an intact non-empty first sound part even when appending a later part fails.
+- Audio-only recordings attempt to save captured sound even if the blank intermediate video file is empty or missing.
+- X11 `INCR` clipboard transfers refresh their 30 s inactivity timer on every chunk sent.
+- CLI clipboard `copy()` reads helper error lines even after `BrokenPipe` on stdin and reaps timed-out helpers; `serve()` ignores broken pipe when writing errors after `"ok\n"`.
+
 ## Problems Found
 
 Found in a review of commit `90d5cba` by reading the code. Line numbers are those of that
 commit. "Test" names the regression test. Each of these tests was seen to fail with its fix
 taken out, except those marked with a star: they test a part that the old code didn't have.
 
-**Not covered in depth:** the annotation editor's undo and selection states, the video
-player, the X11 clipboard, the Windows and macOS recorders and shortcut backends, and the
-media helper's own process. A bug there is not ruled out.
+**Not covered in depth:** macOS/Windows `Record` internal capture loops (beyond `record/mod.rs` and `AudioMux`) and `captare-media` internal decoder pipelines (covered separately in PR #90's stuck-decoder fixes).
 
 ### Issue 1: Recordings Meet Each Other (high: a recording is lost or goes on unseen)
 
@@ -433,6 +479,52 @@ media helper's own process. A bug there is not ruled out.
 | Wrong state | How it is reached | Evidence | Status |
 | --- | --- | --- | --- |
 | Another program's file is deleted | It gets the recording's name while a GIF, or a video with sound, is recorded: that is written to its name only at the end, but discarding deleted the name | `record/mod.rs:631` | Fixed. Test: `a_discarded_recording_deletes_only_what_it_wrote` |
+
+### Issue 9: Annotation Editor Saves, Closes, and Edits Collide (high: silent data loss)
+
+| Wrong state | How it is reached | Evidence | Status |
+| --- | --- | --- | --- |
+| An older save overwrites a newer save or reverts `e.mode` | Two overlapping `save_to` calls finish out of order | `ui/editor/output.rs:82-122` | Fixed with `save_gen` checked before writing and before updating `e.mode` |
+| `Done` or `Upload` closes the window and drops edits made during render | `with_output` never captured or checked `revision` / `editing_now()` | `ui/editor/output.rs:14-21, 50-56, 162-182` | Fixed: checks `e.revision == revision && !e.editing_now()` before closing |
+| `save_to` with `auto_close` closes mid-drag or during an image op | Checked `e.text_edit.is_none()` instead of `!e.editing_now() && !e.op_busy()` | `ui/editor/output.rs:112` | Fixed |
+| Failed copy still reports `Edited::Copied` on close | `self.copied` was set synchronously before `copy_doc` succeeded | `ui/editor/output.rs:143-157` | Fixed: set inside success callback |
+
+### Issue 10: Annotation Editor Undo, Drag, and Text-Edit Desync (medium)
+
+| Wrong state | How it is reached | Evidence | Status |
+| --- | --- | --- | --- |
+| Double-pop of `history` or empty live preview during a stuck drag | `undo_`, `redo`, and `set_tool` did not cancel an active `self.drag` | `ui/editor/edit.rs:194-208`, `input.rs:265-272, 483-500` | Fixed: calls `cancel_drag()` first |
+| Whole-image ops silently dropped or permanently stuck if a task panics | `op_busy` had no RAII guard and returned silently when set | `ui/editor/edit.rs:492-515, 633-636` | Fixed with `OpGuard` and user notification |
+| `text_under` hides newly inserted/pasted shapes | `insert_image`, `insert_text`, `paste_shapes_text`, and `paste_shapes_local` did not call `finish_text` | `ui/editor/edit.rs:372, 449`, `selection.rs:256, 276` | Fixed |
+| Zero-pixel `Drag::Move` pushes a phantom undo step and sets `dirty` | `Drag::Move` called `push_drag_undo()` before the pointer moved | `ui/editor/input.rs:154-157, 223-233` | Fixed: waits until `raw != last` |
+
+### Issue 11: Video Player `close()` Leaks Loads, Timers, and Helper Errors (medium)
+
+| Wrong state | How it is reached | Evidence | Status |
+| --- | --- | --- | --- |
+| `open()` or `scrub_to()` restarts decoding after `close()` | No `closed` flag; `close()` left `scrub`, `seeks`, and `runs` unchanged | `ui/player.rs:123-137, 213-217, 456-470` | Fixed: `closed = true`, clears `scrub`, bumps `seeks`/`runs` |
+| Helper stderr warnings suppressed and crashes shown as EOF | `Helper::stop()` set `stopped = true` at EOF; `tick()` ignored exit error | `captare-tools/src/playback.rs:45-74, 134`, `ui/player.rs:433-453` | Fixed with `Helper::finish()` / `cancelled` / `Pictures::error()`. Test: `helper_error_survives_finish_and_stop_sets_cancelled` |
+| `close()` leaves `has_controls() == true` | `has_controls()` ignored `closed` | `ui/player.rs:206-212` | Fixed |
+| Global `MUTED` desyncs icon from active `Sound` in second player | `tick()` did not check `MUTED` while `self.sound.is_some()` | `ui/player.rs:24, 417` | Fixed |
+| Stale `show_last_picture` updates a closed/re-seeked player | Guarded with `p.from == from` instead of `runs` and `!closed` | `ui/player.rs:373-385` | Fixed |
+| `decode_still` cancels watchdog before `wait()` and multiplies `w * h * 4` unchecked | `done.send(())` preceded `child.wait()`; unchecked `u64` math | `ui/player.rs:541-575` | Fixed. Test: `still_dimensions_reject_overflow` |
+
+### Issue 12: Dropped Shortcut Backends Keep Running and Re-Register Keys (high)
+
+| Wrong state | How it is reached | Evidence | Status |
+| --- | --- | --- | --- |
+| macOS hotkeys stay registered and leaked listener thread steals presses | `Drop` was Windows-only; listener thread had no stop flag | `hotkeys/native.rs:107-111, 238-255, 277-287` | Fixed: added macOS `Drop` and `stop` flag |
+| KDE `KGlobalAccelHotkeys` threads handle signals or re-register after `Drop` | Threads checked `stop` only before blocking, never after receiving | `hotkeys/kglobalaccel.rs:176-186, 407-446` | Fixed: re-checks `stop` immediately after each received message |
+| KDE `register()` race between `rebind()` and owner-change thread | `allActionsForComponent` and reading `bindings` were unsynchronized | `hotkeys/kglobalaccel.rs:212-298, 438-441` | Fixed with `op_lock` and `reregister_current()` |
+
+### Issue 13: Recording Sound Loss & Clipboard Helper Failure Modes (medium)
+
+| Wrong state | How it is reached | Evidence | Status |
+| --- | --- | --- | --- |
+| Linux `AudioMux::joined()` deletes valid first part when a later part fails | Cleanup loop removed every file not pushed to `out` on `Err` | `record/linux.rs:389-435` | Fixed: keeps non-empty first part on `Err`. Test: `joined_keeps_first_part_when_later_part_fails` |
+| Audio-only recording deletes captured sound when blank video fails | `!ok` branch unconditionally called `a.discard()` | `record/mod.rs:659-670` | Fixed: tries `a.finish(..., true)` for `audio_only` |
+| Slow large X11 `INCR` clipboard transfer times out mid-stream | `t.started` was never refreshed on `Property::DELETE` progress | `clipboard/x11.rs:155, 175-191` | Fixed: refreshes `t.started = Instant::now()` on each chunk |
+| CLI clipboard loses helper error on `BrokenPipe`, leaks zombie on timeout, or panics on `println!` after `"ok\n"` | Synchronous `write_all` failed before reading stdout; missing `wait()` after `kill()`; unchecked `println!` | `cli/clipboard.rs:51-99` | Fixed |
 
 ### Known and Left as They Are
 
