@@ -949,6 +949,16 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_report_left_from_before_does_not_switch_a_source_off() {
+        let mut rec = Recorder::from_parts(Vec::new(), RecordingOptions::default(), None, None, StopMode::Quit);
+        rec.audio = Some(AudioMux { video: PathBuf::new(), runs: Arc::default(), on: Arc::default(), used: [false; 2] });
+        rec.late_missing.lock().unwrap().push(SoundSource::Microphone);
+        rec.set_sound(SoundSource::Microphone, true);
+        assert_eq!(rec.take_late_missing(), []);
+        assert_eq!(rec.sound(), Some([false, true]));
+    }
+
+    #[test]
     fn sound_of_paused_parts_is_appended() {
         let dir = super::super::finish::tests::Dir::new();
         let d = dir.0.as_path();

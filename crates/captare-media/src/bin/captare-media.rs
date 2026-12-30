@@ -27,8 +27,8 @@ Usage:
                                                                 stops on q or the end of stdin
                        Linux: --source x11 [--display D] --rect X,Y,W,H, or --source pipewire
                        --pipewire-fd N --pipewire-node N --frame WxH [--rect X,Y,W,H]; encoders
-                       x264|x265|vp9; [--sound-system RAW] [--sound-mic RAW] [--sound-off 1]: f32le 48 kHz stereo;
-                       [--sound-system-device NAME] [--sound-system-volume 0-4], the same for --sound-mic-;
+                       x264|x265|vp9; [--sound-system RAW] [--sound-mic RAW]: f32le 48 kHz stereo; [--sound-system-device NAME]
+                       [--sound-system-volume 0-4] [--sound-system-off 1], the same for --sound-mic-;
                        --source blank records the sound with black pictures
   captare-media animate --format gif|apng|webp --fps F [--scale 1-4] [--scale-filter sharp|smooth] --output OUTPUT INPUT
                                                                 a lossless recording to an animation

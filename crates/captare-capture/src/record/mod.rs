@@ -504,6 +504,10 @@ impl Recorder {
         #[cfg(any(windows, target_os = "linux"))]
         if let Some(a) = self.audio.as_mut().filter(|a| a.is_on()[source as usize] != on) {
             log::info!("recording {source:?} sound switched {}", if on { "on" } else { "off" });
+            // A report that it was missing, not yet read, is about an earlier try.
+            if on && let Ok(mut m) = self.late_missing.lock() {
+                m.retain(|&s| s != source);
+            }
             #[cfg(windows)]
             {
                 let missing = a.set_on(source, on);

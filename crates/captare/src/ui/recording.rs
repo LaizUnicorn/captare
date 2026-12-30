@@ -863,15 +863,25 @@ fn sources_of(r: &captare_core::config::RecordingSettings, audio: bool) -> [bool
     asked_for(r, audio).map(|asked| asked && (audio || !r.sound_off))
 }
 
-/// Choose whether recordings have `source`, leaving the other one as it is.
-fn choose_source(r: &mut captare_core::config::RecordingSettings, audio: bool, source: SoundSource, on: bool) {
-    let mut chosen = sources_of(r, audio);
-    chosen[source as usize] = on;
-    let sound_off = r.sound_off;
-    r.set_sources(chosen[0], chosen[1]);
-    // Only the sound ignores "sound off": switching a source off there leaves it for videos.
-    if audio && !on {
-        r.sound_off = sound_off;
+/// Choose whether recordings have `source`, leaving the other one as it is. `running` says
+/// that the recording is under way, not still to begin.
+fn choose_source(r: &mut captare_core::config::RecordingSettings, audio: bool, source: SoundSource, on: bool, running: bool) {
+    if !audio {
+        let mut chosen = sources_of(r, false);
+        chosen[source as usize] = on;
+        r.set_sources(chosen[0], chosen[1]);
+        return;
+    }
+    // Only the sound needs a source to begin with: the only one stays.
+    let mut left = sources_of(r, true);
+    left[source as usize] = false;
+    if !on && !running && left == [false; 2] {
+        return;
+    }
+    // It ignores "sound off" and may take a source nobody chose: videos get neither change.
+    match source {
+        SoundSource::System => r.record_system_audio = on,
+        SoundSource::Microphone => r.record_microphone = on,
     }
 }
 
@@ -907,10 +917,11 @@ fn reserve_in(task: &TaskSettings, ctx: &NameContext, ext: &str, dir: &Path) -> 
     Reserved::new(&output)
 }
 
-/// Use the default device, and say so, where the chosen one isn't connected.
+/// Use the default device where the chosen one isn't connected, also for a source that may be
+/// switched on later, and say so for one that is asked for.
 async fn check_devices(opts: &mut RecordingOptions, cx: &mut gpui::AsyncApp) {
     let wanted = |o: &RecordingOptions| [(SoundSource::System, o.system_audio, o.sound.system_device.clone()), (SoundSource::Microphone, o.microphone, o.sound.microphone_device.clone())];
-    let chosen: Vec<_> = wanted(opts).into_iter().filter(|(_, on, id)| *on && !id.is_empty()).collect();
+    let chosen: Vec<_> = wanted(opts).into_iter().filter(|(_, _, id)| !id.is_empty()).collect();
     if chosen.is_empty() {
         return;
     }
@@ -919,11 +930,11 @@ async fn check_devices(opts: &mut RecordingOptions, cx: &mut gpui::AsyncApp) {
         // The recorder falls back by itself where it can.
         Err(e) => return log::warn!("the sound devices could not be listed: {e:#}"),
     };
-    for (source, _, id) in chosen {
+    for (source, asked, id) in chosen {
         if there.iter().any(|d| d.source == source && d.id == id) {
             continue;
         }
-        log::warn!("the chosen {source:?} device is not connected: the default one is recorded");
+        log::warn!("the chosen {source:?} device is not connected: the default one is used");
         let what = match source {
             SoundSource::System => {
                 opts.sound.system_device.clear();
@@ -934,7 +945,9 @@ async fn check_devices(opts: &mut RecordingOptions, cx: &mut gpui::AsyncApp) {
                 tr("The chosen microphone is not connected, so the default one is recorded.")
             }
         };
-        cx.update(|cx| crate::pipeline::notify_text(tr("Another sound device is used"), what, cx));
+        if asked {
+            cx.update(|cx| crate::pipeline::notify_text(tr("Another sound device is used"), what, cx));
+        }
     }
 }
 
@@ -1295,9 +1308,9 @@ impl Bar {
     /// A source's button: switches it for this recording, and the ones after it.
     fn set_source(&mut self, source: SoundSource, on: bool, cx: &mut Context<Self>) {
         log::info!("{source:?} sound switched {} on the recording bar", if on { "on" } else { "off" });
-        let (workflow, audio) = (self.workflow.clone(), self.audio);
-        AppState::update_config(cx, move |c| save_rec(c, workflow.as_deref(), |r| choose_source(r, audio, source, on)));
-        if self.phase == Phase::Recording {
+        let (workflow, audio, running) = (self.workflow.clone(), self.audio, self.phase == Phase::Recording);
+        AppState::update_config(cx, move |c| save_rec(c, workflow.as_deref(), |r| choose_source(r, audio, source, on, running)));
+        if running {
             self.switch_live(source, on, cx);
         }
         // Task Settings and the main window show the same switches.
@@ -2665,26 +2678,45 @@ mod tests {
         use captare_core::config::RecordingSettings;
         let mut r = RecordingSettings::default();
         r.set_sources(true, true);
-        choose_source(&mut r, false, SoundSource::Microphone, false);
+        choose_source(&mut r, false, SoundSource::Microphone, false, false);
         assert_eq!(sources_of(&r, false), [true, false]);
         // With all sound muted, switching one source on leaves the other off.
         for (on, expected) in [(SoundSource::System, [true, false]), (SoundSource::Microphone, [false, true])] {
             r.set_sources(true, true);
             r.set_sound(false);
-            choose_source(&mut r, false, on, true);
+            choose_source(&mut r, false, on, true, false);
             assert_eq!(sources_of(&r, false), expected);
         }
         // With the default settings, the microphone button gives the microphone alone.
         let mut r = RecordingSettings::default();
-        choose_source(&mut r, false, SoundSource::Microphone, true);
+        choose_source(&mut r, false, SoundSource::Microphone, true, false);
         assert_eq!(sources_of(&r, false), [false, true]);
-        // Only the sound: with nothing chosen it is the system's, and videos stay muted.
+    }
+
+    #[test]
+    fn a_sound_recording_changes_only_the_source_pressed() {
+        use captare_core::config::RecordingSettings;
+        // With nothing chosen it takes the system's sound; choosing the microphone takes that.
         let mut r = RecordingSettings::default();
         assert_eq!(sources_of(&r, true), [true, false]);
+        choose_source(&mut r, true, SoundSource::Microphone, true, false);
+        assert!(!r.record_system_audio && sources_of(&r, true) == [false, true]);
+        // Before it runs, the only source stays.
+        choose_source(&mut r, true, SoundSource::Microphone, false, false);
+        assert_eq!(sources_of(&r, true), [false, true]);
+        r.set_sources(true, true);
+        choose_source(&mut r, true, SoundSource::System, false, false);
+        choose_source(&mut r, true, SoundSource::Microphone, false, false);
+        assert_eq!(sources_of(&r, true), [false, true]);
+        // While it runs, it can be muted too.
+        choose_source(&mut r, true, SoundSource::Microphone, false, true);
+        assert!(!r.record_system_audio && !r.record_microphone);
+        // Videos stay muted.
         r.set_sources(true, true);
         r.set_sound(false);
-        choose_source(&mut r, true, SoundSource::Microphone, false);
-        assert!(r.sound_off && sources_of(&r, true) == [true, false]);
+        choose_source(&mut r, true, SoundSource::Microphone, false, true);
+        choose_source(&mut r, true, SoundSource::Microphone, true, true);
+        assert!(r.sound_off);
     }
 
     #[test]
