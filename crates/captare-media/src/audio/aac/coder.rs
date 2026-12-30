@@ -535,7 +535,6 @@ pub(crate) fn mark_pns(s: &Ctx, sce: &mut Sce) {
     let cutoff = s.bandwidth * 2 * wlen / s.sample_rate;
     let bands = &s.psy.ch[s.cur_channel].psy_bands;
 
-    sce.band_alt = sce.band_type;
     let mut w = 0;
     while w < sce.ics.num_windows {
         for g in 0..sce.ics.num_swb {

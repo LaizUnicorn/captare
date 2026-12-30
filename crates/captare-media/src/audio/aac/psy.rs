@@ -55,10 +55,6 @@ const PSY_3GPP_AH_ACTIVE: i32 = 2;
 fn bits_to_pe(bits: f32) -> f32 {
     bits * 1.18
 }
-#[inline]
-fn pe_to_bits(pe: f32) -> f32 {
-    pe / 1.18
-}
 
 const PSY_LAME_FIR_LEN: usize = 21;
 const AAC_BLOCK_SIZE_LONG: usize = 1024;
@@ -113,9 +109,6 @@ const PSY_FIR_COEFFS: [f32; 10] = [
     (-0.313819 * 2.0) as f32,
 ];
 
-/// Window grouping bits per first-attack position (0 = new group, 1 = group continues).
-const WINDOW_GROUPING: [u8; 9] = [0xB6, 0x6C, 0xD8, 0xB2, 0x66, 0xC6, 0x96, 0x36, 0x36];
-
 const M_LOG2_10: f64 = std::f64::consts::LOG2_10;
 
 #[inline]
@@ -152,7 +145,6 @@ fn fmin(a: f32, b: f32) -> f32 {
 /// What the model tells the coder about one band (FFPsyBand).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct PsyBand {
-    pub bits: i32,
     pub energy: f32,
     pub threshold: f32,
     pub spread: f32,
@@ -171,7 +163,6 @@ pub(crate) struct WindowInfo {
     pub window_shape: i32,
     pub num_windows: i32,
     pub grouping: [i32; 8],
-    pub clipping: [f32; 8],
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -720,7 +711,6 @@ impl Psy {
                 pb.threshold = band.thr;
                 pb.energy = band.energy;
                 pb.spread = band.active_lines * 2.0 / band_sizes[g] as f32;
-                pb.bits = pe_to_bits(band.pe) as i32;
             }
             w += 16;
         }
@@ -1090,14 +1080,6 @@ fn lame_apply(pch: &mut AacPsyChannel, uselongblock: bool, attacks: &[i32; 9], p
             wi.grouping[lastgrp] += 1;
         }
     }
-    let mut grouping = 0;
-    for (i, &a) in attacks.iter().enumerate() {
-        if a != 0 {
-            grouping = i;
-            break;
-        }
-    }
-    pch.next_grouping = WINDOW_GROUPING[grouping];
     {
         let mut bits = 0u8;
         let mut glen = 1;

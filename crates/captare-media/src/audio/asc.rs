@@ -78,7 +78,6 @@ pub struct Config {
     /// -1 unknown (implicit signalling possible), 0 absent, 1 present.
     pub sbr: i32,
     pub ps: i32,
-    pub ext_object_type: u32,
     pub ext_sample_rate: u32,
     /// Samples per frame at the core rate (960/1024, 480/512 for LD and ELD; 0 for others).
     pub frame_length: u32,
@@ -123,7 +122,7 @@ pub fn parse(asc: &[u8], sync_extension: bool) -> Result<Config> {
             g.bits(24);
         }
         specific = g.pos;
-        return Ok(Config { object_type, sampling_index, sample_rate, chan_config, channels, sbr, ps, ext_object_type, ext_sample_rate, frame_length, specific });
+        return Ok(Config { object_type, sampling_index, sample_rate, chan_config, channels, sbr, ps, ext_sample_rate, frame_length, specific });
     }
     match object_type {
         AOT_AAC_MAIN | AOT_AAC_LC | AOT_AAC_SSR | AOT_AAC_LTP | AOT_ER_AAC_LC => {
@@ -180,7 +179,7 @@ pub fn parse(asc: &[u8], sync_extension: bool) -> Result<Config> {
     if (ps == -1 && object_type != AOT_AAC_LC) || channels & !1 != 0 {
         ps = 0;
     }
-    Ok(Config { object_type, sampling_index, sample_rate, chan_config, channels, sbr, ps, ext_object_type, ext_sample_rate, frame_length, specific })
+    Ok(Config { object_type, sampling_index, sample_rate, chan_config, channels, sbr, ps, ext_sample_rate, frame_length, specific })
 }
 
 /// An AAC track's frame size as FFmpeg's demuxer knows it after probing (used for the

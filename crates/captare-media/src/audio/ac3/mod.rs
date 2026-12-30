@@ -846,7 +846,7 @@ impl Ac3Decoder {
 
     /// `parse_frame_header`
     fn header(&mut self, b: &mut Bits) -> Result<(), Refused> {
-        let mut h = Header::parse(b)?;
+        let h = Header::parse(b)?;
         let s = &mut *self.s;
         s.alloc.sr_code = h.sr_code;
         s.alloc.sr_shift = h.sr_shift;
@@ -859,10 +859,6 @@ impl Ac3Decoder {
         s.num_blocks = h.num_blocks;
         s.frame_type = h.frame_type;
         let ac3 = h.bitstream_id <= 10;
-        if ac3 {
-            // (Not used: no downmix is preferred.)
-            (h.center_mix_level_ltrt, h.surround_mix_level_ltrt) = (4, 4);
-        }
         s.header = h;
         if s.lfe_on {
             let l = s.lfe_ch;
