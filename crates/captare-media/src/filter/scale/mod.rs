@@ -36,8 +36,6 @@ pub enum Filter {
     Bicubic,
     /// `lanczos` (3 lobes).
     Lanczos,
-    /// `bilinear`.
-    Bilinear,
     /// `neighbor`.
     Point,
 }

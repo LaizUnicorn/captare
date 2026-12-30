@@ -97,7 +97,6 @@ pub(super) fn init_filter(
     } else {
         let size_factor: i64 = match scaler {
             Filter::Bicubic => 4,
-            Filter::Bilinear => 2,
             Filter::Lanczos => 6,
             Filter::Point => unreachable!(),
         };
@@ -149,13 +148,6 @@ pub(super) fn init_filter(
                             1.0
                         };
                         if floatd > p { 0 } else { (v * fone as f64) as i64 }
-                    }
-                    Filter::Bilinear => {
-                        let mut coeff = (1i64 << 30) - d;
-                        if coeff < 0 {
-                            coeff = 0;
-                        }
-                        coeff * (fone >> 30)
                     }
                     Filter::Point => unreachable!(),
                 };
