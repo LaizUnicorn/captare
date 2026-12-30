@@ -36,7 +36,8 @@ captare capture region -o sel.png --upload      # select, save, upload, print th
 captare capture active-window --clipboard --no-cursor
 
 # Uploads without the app (configured destinations, history recorded). Image metadata is
-# removed when the setting is "Ask" (the CLI can't ask); --keep-metadata keeps it.
+# removed when the setting is "Ask" (the CLI can't ask); --keep-metadata keeps it. A photo
+# that can't be cleaned (a camera raw file, say) is then not uploaded.
 captare upload --print a.png b.zip              # one link per line
 echo hello | captare upload --text              # text host
 captare upload -d imgur --json shot.png

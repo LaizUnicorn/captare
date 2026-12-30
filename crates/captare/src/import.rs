@@ -5,9 +5,10 @@
 //! either cleaned automatically, left alone, or the user is asked - per
 //! `general.import_metadata`. Cleaning works on a private copy; the user's original file
 //! is never modified. Images Captare made itself never carry metadata, so re-uploading
-//! them never asks.
+//! them never asks. An image that can't be checked or cleaned is asked about like one that
+//! carries metadata, and never sent when the metadata is to be removed.
 
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use captare_core::config::ImportMetadata;
@@ -20,7 +21,7 @@ use crate::state::AppState;
 use crate::trail::{self, Task};
 use crate::ui::confirm::{self, Confirm};
 
-/// Largest file inspected (bigger files are passed through untouched).
+/// Largest image read through; bigger ones are reported as unchecked.
 const MAX_SCAN: u64 = 256 * 1024 * 1024;
 /// Clean copies older than this are removed at startup.
 const KEEP_SECS: u64 = 24 * 3600;
@@ -54,25 +55,28 @@ fn clean_root() -> PathBuf {
     captare_core::paths::cache_dir().join("clean")
 }
 
-/// The private metadata `p` carries, if it is an image Captare can clean.
+/// The private metadata `p` carries, or that it couldn't be checked, if it is an image of
+/// a format that may carry any.
 pub fn scan(p: &Path) -> Option<Report> {
     let t = trail::current();
     let unread = |e: std::io::Error| log::debug!("{t}{} not checked for metadata: {e}", p.display());
     let meta = std::fs::metadata(p).map_err(unread).ok()?;
-    if !meta.is_file() || meta.len() > MAX_SCAN {
-        if meta.is_file() {
-            log::debug!("{t}{} not checked for metadata: {} bytes is over the limit", p.display(), meta.len());
-        }
+    if !meta.is_file() {
         return None;
     }
     // Sniff the header first: videos and archives are not read whole.
-    let mut head = [0u8; 16];
-    let n = std::io::Read::read(&mut std::fs::File::open(p).map_err(unread).ok()?, &mut head).map_err(unread).ok()?;
-    if !metadata::can_strip(&head[..n]) {
+    let mut head = Vec::new();
+    std::fs::File::open(p).map_err(unread).ok()?.take(4096).read_to_end(&mut head).map_err(unread).ok()?;
+    if !metadata::can_strip(&head) {
         return None;
     }
-    let bytes = std::fs::read(p).map_err(unread).ok()?;
-    let found = metadata::can_strip(&bytes).then(|| metadata::inspect(&bytes)).filter(Report::any);
+    let unchecked = Report { unchecked: true, ..Report::default() };
+    if meta.len() > MAX_SCAN {
+        log::debug!("{t}{} not checked for metadata: {} bytes is over the limit", p.display(), meta.len());
+        return Some(unchecked);
+    }
+    let Ok(bytes) = std::fs::read(p).map_err(unread) else { return Some(unchecked) };
+    let found = Some(metadata::inspect(&bytes)).filter(Report::any);
     if let Some(r) = &found {
         log::debug!("{t}{} carries metadata: {}", p.display(), r.summary());
     }
@@ -81,8 +85,11 @@ pub fn scan(p: &Path) -> Option<Report> {
 
 /// Write a metadata-free copy of `p` into a fresh private directory, same file name.
 fn clean_copy(p: &Path) -> anyhow::Result<PathBuf> {
+    if std::fs::metadata(p)?.len() > MAX_SCAN {
+        anyhow::bail!("too large to be checked (over {} MB)", MAX_SCAN >> 20);
+    }
     let bytes = std::fs::read(p)?;
-    let clean = metadata::strip(&bytes).ok_or_else(|| anyhow::anyhow!("unsupported or damaged image"))?;
+    let clean = metadata::try_strip(&bytes).map_err(anyhow::Error::msg)?;
     let root = clean_root();
     fsutil::ensure_private_dir(&root)?;
     let dir = root.join(format!("{:016x}", rand::random::<u64>()));
@@ -167,11 +174,22 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
                 all.date |= r.date;
                 all.author |= r.author;
                 all.other |= r.other;
+                all.unchecked |= r.unchecked;
             }
             let (heading, message) = if flagged.len() == 1 {
-                (tr("Remove metadata from this image?").to_string(), trf!("It contains {metadata} that would be uploaded with it. Your original files are not changed.", metadata = summary(&all)))
+                let message = if all.only_unchecked() {
+                    tr("It could not be checked, so a location or other private data could be uploaded with it. Your original files are not changed.").to_string()
+                } else {
+                    trf!("It contains {metadata} that would be uploaded with it. Your original files are not changed.", metadata = summary(&all))
+                };
+                (tr("Remove metadata from this image?").to_string(), message)
             } else {
-                (trn!("Remove metadata from {n} image?", "Remove metadata from {n} images?", flagged.len()), trf!("They contain {metadata} that would be uploaded with them. Your original files are not changed.", metadata = summary(&all)))
+                let message = if all.only_unchecked() {
+                    tr("They could not be checked, so a location or other private data could be uploaded with them. Your original files are not changed.").to_string()
+                } else {
+                    trf!("They contain {metadata} that would be uploaded with them. Your original files are not changed.", metadata = summary(&all))
+                };
+                (trn!("Remove metadata from {n} image?", "Remove metadata from {n} images?", flagged.len()), message)
             };
             let details = flagged.iter().map(|(p, r)| format!("{} - {}", p.file_name().unwrap_or_default().to_string_lossy(), summary(r))).collect();
             let answer = confirm::ask(
@@ -201,7 +219,7 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
             answer.confirmed
         };
         if !flagged.is_empty() {
-            log::info!("{t}{} of {} files carry metadata: it is {} ({})", flagged.len(), scanned.len(), if strip { "removed" } else { "kept" }, if mode == ImportMetadata::Strip { "from the settings" } else { "as answered" });
+            log::info!("{t}{} of {} files carry metadata or couldn't be checked: it is {} ({})", flagged.len(), scanned.len(), if strip { "removed" } else { "kept" }, if mode == ImportMetadata::Strip { "from the settings" } else { "as answered" });
         }
         let (prepared, failed) = cx.background_spawn(t.follow(async move { resolve(scanned, strip) })).await;
         cx.update(|cx| {
@@ -234,6 +252,9 @@ fn summary(r: &Report) -> String {
     // "Other" only matters when nothing more specific was found.
     if parts.is_empty() && r.other {
         parts.push(tr("other metadata"));
+    }
+    if parts.is_empty() && r.unchecked {
+        parts.push(tr("could not be checked"));
     }
     // TRANSLATORS: separator between list items ("GPS location, camera details")
     parts.join(tr(", "))
@@ -268,4 +289,58 @@ pub(crate) fn jpeg_with_gps() -> Vec<u8> {
     with_gps.extend_from_slice(&exif);
     with_gps.extend_from_slice(&jpeg[2..]);
     with_gps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEIC: &[u8] = include_bytes!("../../captare-image/testdata/gps.heic");
+    const AVIF: &[u8] = include_bytes!("../../captare-image/testdata/gps.avif");
+
+    #[test]
+    fn removing_metadata_never_sends_the_location() {
+        let dir = tempfile::tempdir().unwrap();
+        let place: Vec<u8> = [47u32, 1, 37, 1, 3123, 100].iter().flat_map(|v| v.to_be_bytes()).collect();
+        for (name, data) in [("a.heic", HEIC), ("b.avif", AVIF)] {
+            let p = dir.path().join(name);
+            std::fs::write(&p, data).unwrap();
+            let found = scan(&p);
+            assert!(found.is_some_and(|r| r.gps), "{name}: {found:?}");
+            let (sent, failed) = resolve(vec![(p.clone(), found)], true);
+            assert!(failed.is_empty(), "{failed:?}");
+            let body = std::fs::read(&sent[0].path).unwrap();
+            assert!(!body.windows(place.len()).any(|w| w == place), "{name}");
+            assert_eq!(sent[0].path.file_name(), p.file_name());
+            sent[0].cleanup();
+            assert_eq!(std::fs::read(&p).unwrap(), data, "the original is never changed");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_checked_is_not_sent_as_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        // Cut off, BigTIFF, and too large to be read (a sparse file).
+        let cut = dir.path().join("cut.heic");
+        std::fs::write(&cut, &HEIC[..HEIC.len() - 100]).unwrap();
+        let big = dir.path().join("big.tif");
+        std::fs::write(&big, b"II+\0\x08\0\0\0\x10\0\0\0\0\0\0\0").unwrap();
+        let huge = dir.path().join("huge.jpg");
+        std::fs::write(&huge, jpeg_with_gps()).unwrap();
+        std::fs::File::options().write(true).open(&huge).unwrap().set_len(MAX_SCAN + 1).unwrap();
+        for p in [&cut, &big, &huge] {
+            let found = scan(p);
+            assert!(found.is_some_and(|r| r.unchecked), "{}: {found:?}", p.display());
+            let (sent, failed) = resolve(vec![(p.clone(), found)], true);
+            assert!(sent.is_empty() && failed.len() == 1, "{}: {sent:?} {failed:?}", p.display());
+            // Keeping metadata sends the file as it is.
+            let (sent, failed) = resolve(vec![(p.clone(), found)], false);
+            assert!(failed.is_empty() && sent[0].path == *p);
+        }
+        // Videos and other files are not looked at, whatever their size.
+        let video = dir.path().join("v.mp4");
+        std::fs::write(&video, b"\0\0\0\x18ftypmp42\0\0\0\0isommp42").unwrap();
+        std::fs::File::options().write(true).open(&video).unwrap().set_len(MAX_SCAN + 1).unwrap();
+        assert_eq!(scan(&video), None);
+    }
 }

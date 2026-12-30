@@ -4,3 +4,5 @@
 *.svg text eol=lf
 *.jp2 binary
 *.j2k binary
+*.heic binary
+*.avif binary

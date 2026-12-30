@@ -323,7 +323,8 @@ Captare doesn't collect anything, and has nothing to collect it with.
   passwords at another server or proxy.
 - **Image Metadata:** when you bring in a photo with location, camera or date
   information, Captare asks whether to remove it before uploading (or always removes or
-  keeps it, as you choose).
+  keeps it, as you choose). This covers JPEG, PNG, WebP, HEIC, AVIF and TIFF. A photo it
+  can't clean, such as a camera raw file, isn't uploaded when you choose to remove it.
 - **Redaction:** blur and pixelate tools in the editor and capture overlay hide secrets
   before you share.
 - **Screen Access Goes Through Your Desktop:** on Wayland, the desktop grants screen

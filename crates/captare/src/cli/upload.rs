@@ -349,7 +349,12 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
     for ((_, r), n) in scanned.iter().zip(&names) {
         if let Some(r) = r {
             if strip {
-                out.info(format!("Removing {} from {n} before uploading (the original is not changed; --keep-metadata keeps it)", r.summary()));
+                // One that couldn't be checked is not uploaded, and reported below.
+                if !r.unchecked {
+                    out.info(format!("Removing {} from {n} before uploading (the original is not changed; --keep-metadata keeps it)", r.summary()));
+                }
+            } else if r.only_unchecked() {
+                out.info(format!("Note: {n} could not be checked for metadata and is uploaded as it is"));
             } else {
                 out.info(format!("Note: {n} contains {} and is uploaded with it", r.summary()));
             }

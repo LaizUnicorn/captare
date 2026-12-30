@@ -185,11 +185,11 @@ pub fn metadata(cmd: &MetadataCmd, out: Out) -> anyhow::Result<()> {
         MetadataCmd::Show { file } => {
             let bytes = read_input(file)?;
             if !metadata::can_strip(&bytes) {
-                bail!("{}: not a JPEG, PNG or WebP image", file.display());
+                bail!("{}: not a JPEG, PNG, WebP, HEIC, AVIF or TIFF image", file.display());
             }
             let r = metadata::inspect(&bytes);
             if out.json {
-                out.json(&json!({ "file": path_text(file), "gps": r.gps, "camera": r.camera, "date": r.date, "author": r.author, "other": r.other, "any": r.any() }));
+                out.json(&json!({ "file": path_text(file), "gps": r.gps, "camera": r.camera, "date": r.date, "author": r.author, "other": r.other, "unchecked": r.unchecked, "any": r.any() }));
             } else if r.any() {
                 out.line(format!("{}: {}", file.display(), r.summary()));
             } else {
@@ -200,10 +200,10 @@ pub fn metadata(cmd: &MetadataCmd, out: Out) -> anyhow::Result<()> {
         MetadataCmd::Strip { file, output, in_place } => {
             let bytes = read_input(file)?;
             if !metadata::can_strip(&bytes) {
-                bail!("{}: not a JPEG, PNG or WebP image", file.display());
+                bail!("{}: not a JPEG, PNG, WebP, HEIC, AVIF or TIFF image", file.display());
             }
             let had = metadata::inspect(&bytes);
-            let clean = metadata::strip(&bytes).ok_or_else(|| anyhow!("{}: damaged or unsupported image", file.display()))?;
+            let clean = metadata::try_strip(&bytes).map_err(|e| anyhow!("{}: {e}", file.display()))?;
             let target = if *in_place {
                 if is_dash(file) {
                     return Err(usage("--in-place needs a file, not standard input"));

@@ -278,6 +278,15 @@
 "Remove metadata from this image?" = "Bu görüntüden meta veriler kaldırılsın mı?"
 
 # crates/captare/src/import.rs
+"It could not be checked, so a location or other private data could be uploaded with it. Your original files are not changed." = "Denetlenemedi; bu yüzden konum veya başka özel veriler de birlikte yüklenebilir. Özgün dosyalarınız değiştirilmez."
+
+# crates/captare/src/import.rs
+"They could not be checked, so a location or other private data could be uploaded with them. Your original files are not changed." = "Denetlenemediler; bu yüzden konum veya başka özel veriler de birlikte yüklenebilir. Özgün dosyalarınız değiştirilmez."
+
+# crates/captare/src/import.rs
+"could not be checked" = "denetlenemedi"
+
+# crates/captare/src/import.rs
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "Görüntüyle birlikte yüklenecek şu bilgileri içeriyor: {metadata}. Orijinal dosyalarınız değiştirilmez."
 
 # crates/captare/src/import.rs
@@ -7200,7 +7209,7 @@
 "Files are saved as <name>_resized.<ext>; originals are never replaced." = "Dosyalar <name>_resized.<ext> olarak kaydedilir; orijinaller asla değiştirilmez."
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "EXIF, GPS, kamera ve metin meta verilerini kaldırır. JPEG, PNG ve WebP resmini aynen korur; diğer türler yeniden kodlanır. Temiz kopyalar <name>_clean.<ext> olarak kaydedilir."
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG, WebP, HEIC, AVIF and TIFF keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "EXIF, GPS, kamera ve metin meta verilerini kaldırır. JPEG, PNG, WebP, HEIC, AVIF ve TIFF resmini aynen korur; diğer türler yeniden kodlanır. Temiz kopyalar <name>_clean.<ext> olarak kaydedilir."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "Kare ekle…"

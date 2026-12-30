@@ -221,7 +221,8 @@ pub(super) fn read_metadata(p: &Path) -> anyhow::Result<Vec<(String, String)>> {
         found += 1;
     }
     if found == 0 {
-        out.push((tr("Metadata").into(), tr("None found").into()));
+        let none = if captare_image::metadata::inspect(&bytes).unchecked { tr("could not be checked") } else { tr("None found") };
+        out.push((tr("Metadata").into(), none.into()));
     }
     Ok(out)
 }

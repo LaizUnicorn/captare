@@ -292,6 +292,15 @@
 "Remove metadata from this image?" = "Supprimer les métadonnées de cette image ?"
 
 # crates/captare/src/import.rs
+"It could not be checked, so a location or other private data could be uploaded with it. Your original files are not changed." = "Elle n'a pas pu être vérifiée : un lieu ou d'autres données privées pourraient être envoyés avec elle. Vos fichiers d'origine ne sont pas modifiés."
+
+# crates/captare/src/import.rs
+"They could not be checked, so a location or other private data could be uploaded with them. Your original files are not changed." = "Elles n'ont pas pu être vérifiées : un lieu ou d'autres données privées pourraient être envoyés avec elles. Vos fichiers d'origine ne sont pas modifiés."
+
+# crates/captare/src/import.rs
+"could not be checked" = "vérification impossible"
+
+# crates/captare/src/import.rs
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "Elle contient {metadata} qui seraient envoyés avec elle. Vos fichiers d'origine ne sont pas modifiés."
 
 # crates/captare/src/import.rs
@@ -7214,7 +7223,7 @@
 "Files are saved as <name>_resized.<ext>; originals are never replaced." = "Les fichiers sont enregistrés sous <name>_resized.<ext> ; les originaux ne sont jamais remplacés."
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "Supprime les métadonnées EXIF, GPS, d'appareil photo et de texte. JPEG, PNG et WebP gardent leur image exacte ; les autres types sont réencodés. Les copies propres sont enregistrées sous <name>_clean.<ext>."
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG, WebP, HEIC, AVIF and TIFF keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "Supprime les métadonnées EXIF, GPS, d'appareil photo et de texte. JPEG, PNG, WebP, HEIC, AVIF et TIFF gardent leur image exacte ; les autres types sont réencodés. Les copies propres sont enregistrées sous <name>_clean.<ext>."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "Ajouter des images…"

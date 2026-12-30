@@ -278,6 +278,15 @@
 "Remove metadata from this image?" = "이 이미지에서 메타데이터를 제거할까요?"
 
 # crates/captare/src/import.rs
+"It could not be checked, so a location or other private data could be uploaded with it. Your original files are not changed." = "확인할 수 없어 위치 정보나 다른 개인 데이터가 함께 업로드될 수 있습니다. 원본 파일은 변경되지 않습니다."
+
+# crates/captare/src/import.rs
+"They could not be checked, so a location or other private data could be uploaded with them. Your original files are not changed." = "확인할 수 없어 위치 정보나 다른 개인 데이터가 함께 업로드될 수 있습니다. 원본 파일은 변경되지 않습니다."
+
+# crates/captare/src/import.rs
+"could not be checked" = "확인할 수 없음"
+
+# crates/captare/src/import.rs
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "이미지와 함께 업로드될 메타데이터({metadata})가 포함되어 있습니다. 원본 파일은 변경되지 않습니다."
 
 # crates/captare/src/import.rs
@@ -7200,7 +7209,7 @@
 "Files are saved as <name>_resized.<ext>; originals are never replaced." = "파일은 <name>_resized.<ext>로 저장되며 원본은 바뀌지 않습니다."
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "EXIF, GPS, 카메라, 텍스트 메타데이터를 제거합니다. JPEG, PNG, WebP는 그림이 그대로 유지되고 다른 형식은 다시 인코딩됩니다. 정리된 사본은 <name>_clean.<ext>로 저장됩니다."
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG, WebP, HEIC, AVIF and TIFF keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "EXIF, GPS, 카메라, 텍스트 메타데이터를 제거합니다. JPEG, PNG, WebP, HEIC, AVIF, TIFF는 그림이 그대로 유지되고 다른 형식은 다시 인코딩됩니다. 정리된 사본은 <name>_clean.<ext>로 저장됩니다."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "프레임 추가…"

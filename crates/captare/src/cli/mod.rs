@@ -736,7 +736,7 @@ pub enum MetadataCmd {
         /// Image file
         file: PathBuf,
     },
-    /// Write a copy without metadata (lossless for JPEG, PNG and WebP)
+    /// Write a copy without metadata (lossless for JPEG, PNG, WebP, HEIC, AVIF and TIFF)
     Strip {
         /// Image file
         file: PathBuf,
