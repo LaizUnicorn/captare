@@ -191,7 +191,6 @@ fn open_with<V: 'static + gpui::Render>(
     }
     // Where it was left (saved with the title bar already in its size).
     let restored = remember.is_some_and(|r| crate::ui::placement::apply(&title, r, &mut opts, cx));
-    log::debug!("{}window \"{title}\" opens", crate::trail::current());
     cx.open_window(opts, move |window, cx| {
         let key = title.to_string();
         crate::ui::csd::register(window, title, grown, cx);
