@@ -146,16 +146,6 @@ struct Brands {
     qt_compatible: bool,
 }
 
-/// Cheap file information: tracks and duration, without reading media data.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Mp4Info {
-    pub tracks: Vec<Track>,
-    /// Seconds, as ffmpeg reports it (from the streams' start times and durations).
-    pub duration: Option<f64>,
-    /// The ftyp major brand ("qt  " for QuickTime files without ftyp).
-    pub major_brand: String,
-}
-
 /// Reads packets from an MP4 / MOV file.
 pub struct Mp4Reader<R: Read + Seek> {
     r: R,
@@ -163,20 +153,11 @@ pub struct Mp4Reader<R: Read + Seek> {
     traks: Vec<Trak>,
     tracks: Vec<Track>,
     duration: Option<f64>,
-    major_brand: String,
-    encoding_tool: Option<String>,
-    fragmented: bool,
     /// mvhd's creation time as FFmpeg's `creation_time` metadata, in seconds since 1970.
     creation_time: Option<u64>,
     /// See [`Mp4Reader::last_packet`].
     last: (u32, bool),
     opus_discard: u32,
-}
-
-/// Opens `path` and reads its headers only (tracks and duration).
-pub fn probe(path: impl AsRef<Path>) -> Result<Mp4Info> {
-    let r = Mp4Reader::open(path)?;
-    Ok(Mp4Info { tracks: r.tracks.clone(), duration: r.duration, major_brand: r.major_brand.clone() })
 }
 
 impl Mp4Reader<BufReader<File>> {
@@ -191,7 +172,7 @@ impl<R: Read + Seek> Mp4Reader<R> {
     /// Reads the headers of an MP4 / MOV stream.
     pub fn new(mut r: R) -> Result<Mp4Reader<R>> {
         let file_size = r.seek(SeekFrom::End(0))?;
-        let mut me = Mp4Reader { r, file_size, traks: Vec::new(), tracks: Vec::new(), duration: None, major_brand: String::new(), encoding_tool: None, fragmented: false, creation_time: None, last: (0, false), opus_discard: 0 };
+        let mut me = Mp4Reader { r, file_size, traks: Vec::new(), tracks: Vec::new(), duration: None, creation_time: None, last: (0, false), opus_discard: 0 };
         me.read_top_level()?;
         Ok(me)
     }
@@ -203,19 +184,6 @@ impl<R: Read + Seek> Mp4Reader<R> {
     /// Duration in seconds (ffmpeg's format duration), when known.
     pub fn duration(&self) -> Option<f64> {
         self.duration
-    }
-
-    pub fn major_brand(&self) -> &str {
-        &self.major_brand
-    }
-
-    /// The ©too tag, if any.
-    pub fn encoding_tool(&self) -> Option<&str> {
-        self.encoding_tool.as_deref()
-    }
-
-    pub fn is_fragmented(&self) -> bool {
-        self.fragmented
     }
 
     /// The movie's creation time in seconds since 1970, as FFmpeg reads it into the
@@ -370,7 +338,6 @@ impl<R: Read + Seek> Mp4Reader<R> {
                 b"ftyp" => {
                     let body = self.read_body(pos + hdr, body_len.min(4096))?;
                     ensure!(body.len() >= 8, "mp4: ftyp too short");
-                    self.major_brand = String::from_utf8_lossy(&body[..4]).into_owned();
                     brands.isom = &body[..4] != b"qt  ";
                     brands.qt_compatible = body[8..].as_chunks::<4>().0.iter().any(|c| c == b"qt  ");
                 }
@@ -386,11 +353,7 @@ impl<R: Read + Seek> Mp4Reader<R> {
             pos = end;
         }
         ensure!(found_moov, "mp4: moov atom not found");
-        if self.major_brand.is_empty() {
-            self.major_brand = "qt  ".into();
-        }
         if !moofs.is_empty() {
-            self.fragmented = true;
             for (start, end) in moofs {
                 ensure!(end - start <= MAX_HEADER_BOX, "mp4: moof too large");
                 let body = self.read_body(start, end - start)?;
@@ -484,11 +447,6 @@ impl<R: Read + Seek> Mp4Reader<R> {
                             c.u32()?; // sample description index
                             trexes.push((id, Trex { duration: c.u32()?, size: c.u32()?, flags: c.u32()? }));
                         }
-                    }
-                }
-                b"udta" => {
-                    if let Some(tool) = find_too(body) {
-                        self.encoding_tool = Some(tool);
                     }
                 }
                 _ => {}
@@ -963,25 +921,6 @@ fn reduce(n: i128, d: i128) -> (i64, i64) {
         d = (d / 2).max(1);
     }
     (n as i64, d as i64)
-}
-
-/// The encoder string ("encoder" metadata) in a moov udta: meta / ilst / ©too (MP4) or a
-/// QuickTime ©too / ©swr string (mov).
-fn find_too(udta: &[u8]) -> Option<String> {
-    let child = |d: &[u8], want: &[u8; 4]| boxes(d).filter_map(|b| b.ok()).find(|(ty, _)| ty == want).map(|(_, b)| b.to_vec());
-    if let Some(qt) = child(udta, b"\xa9too").or_else(|| child(udta, b"\xa9swr"))
-        && qt.len() >= 4
-        && qt.get(4..8) != Some(b"data")
-    {
-        // mov_read_udta_string: 16-bit length, 16-bit language, text
-        let len = u16::from_be_bytes([qt[0], qt[1]]) as usize;
-        return Some(String::from_utf8_lossy(&qt[4..(4 + len).min(qt.len())]).into_owned());
-    }
-    let meta = child(udta, b"meta")?;
-    let ilst = child(meta.get(4..)?, b"ilst")?;
-    let too = child(&ilst, b"\xa9too")?;
-    let data = child(&too, b"data")?;
-    Some(String::from_utf8_lossy(data.get(8..)?).into_owned())
 }
 
 fn parse_trak(d: &[u8], t: &mut Trak, brands: Brands) -> Result<()> {
@@ -2210,7 +2149,7 @@ pub(crate) mod tests {
             // the duration ffmpeg prints, to its 10 ms
             let info = errors(&ff, &["-v", "info", "-i", p(&input)]);
             let shown = info.split("Duration: ").nth(1).map(|s| s[..11].to_string()).unwrap();
-            let d = probe(&input).unwrap().duration.unwrap();
+            let d = Mp4Reader::open(&input).unwrap().duration().unwrap();
             let cs = (d * 100.0).round() as i64; // ffmpeg rounds the microseconds to centiseconds
             let ours_shown = format!("{:02}:{:02}:{:02}.{:02}", cs / 360000, cs / 6000 % 60, cs / 100 % 60, cs % 100);
             assert_eq!(ours_shown, shown, "{}: duration", c.name);
@@ -2223,16 +2162,15 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("ntsc.mp4");
         h264(&ff, &input, &["-r", "30000/1001"]);
-        let info = probe(&input).unwrap();
-        assert_eq!(info.major_brand, "isom");
-        assert_eq!(info.tracks.len(), 2);
-        let v = &info.tracks[0];
+        let r = Mp4Reader::open(&input).unwrap();
+        assert_eq!(r.tracks().len(), 2);
+        let v = &r.tracks()[0];
         assert_eq!(v.codec, Codec::H264);
         assert_eq!(v.codec_tag, "avc1");
         assert_eq!(v.kind, TrackKind::Video { width: 320, height: 240, frame_rate: Some(Rational::new(30000, 1001)) });
         assert_eq!(v.time_base, Rational::new(1, 30000));
         assert_eq!(v.extradata[0], 1, "avcC");
-        let a = &info.tracks[1];
+        let a = &r.tracks()[1];
         assert_eq!(a.codec, Codec::Aac);
         assert_eq!(a.kind, TrackKind::Audio { sample_rate: 44100, channels: 1 });
         assert_eq!(a.extradata[..2], [0x12, 0x08], "AudioSpecificConfig: AAC LC, 44.1 kHz, mono");
@@ -2341,8 +2279,8 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("frag.mp4");
         h264(&ff, &input, &["-movflags", "+frag_keyframe+empty_moov+default_base_moof"]);
+        assert!(std::fs::read(&input).unwrap().windows(4).any(|w| w == b"moof"), "a fragmented input");
         let mut r = Mp4Reader::open(&input).unwrap();
-        assert!(r.is_fragmented());
         // ffmpeg's framecrc muxer re-sorts packets by dts across streams; compare per stream
         let ours = our_packets(&mut r);
         let theirs = ffmpeg_packets(&ff, &input, None);

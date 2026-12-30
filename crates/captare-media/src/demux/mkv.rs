@@ -48,7 +48,6 @@ pub struct MkvTrackInfo {
     pub default: bool,
     pub forced: bool,
     pub codec_delay_ns: u64,
-    pub seek_preroll_ns: u64,
     /// CodecDelay in samples (`AVCodecParameters.initial_padding`; 48 kHz for Opus).
     pub initial_padding: i64,
     pub default_duration_ns: u64,
@@ -104,13 +103,12 @@ struct TrackDesc {
     out_sample_rate: f64,
     channels: u64,
     encodings: Vec<Encoding>,
-    /// Projection: (ProjectionType, has ProjectionPrivate, PoseYaw, PosePitch, PoseRoll).
-    projection: (u64, bool, f64, f64, f64),
+    /// Projection: (ProjectionType, PoseYaw, PosePitch, PoseRoll).
+    projection: (u64, f64, f64, f64),
 }
 
 const ID_VIDEOPROJECTION: u32 = 0x7670;
 const ID_VIDEOPROJECTIONTYPE: u32 = 0x7671;
-const ID_VIDEOPROJECTIONPRIVATE: u32 = 0x7672;
 const ID_VIDEOPROJECTIONPOSEYAW: u32 = 0x7673;
 const ID_VIDEOPROJECTIONPOSEPITCH: u32 = 0x7674;
 const ID_VIDEOPROJECTIONPOSEROLL: u32 = 0x7675;
@@ -118,8 +116,8 @@ const ID_VIDEOPROJECTIONPOSEROLL: u32 = 0x7675;
 /// `mkv_create_display_matrix` (matroskadec.c) with libavutil/display.c's
 /// `av_display_rotation_set` and `av_display_matrix_flip`: the display matrix of a
 /// rectangular projection's pose, None when there is none.
-fn projection_matrix(p: (u64, bool, f64, f64, f64)) -> Option<[i32; 9]> {
-    let (ty, _, yaw, pitch, roll) = p;
+fn projection_matrix(p: (u64, f64, f64, f64)) -> Option<[i32; 9]> {
+    let (ty, yaw, pitch, roll) = p;
     if ty != 0 || (pitch == 0.0 && yaw == 0.0 && roll == 0.0) {
         return None;
     }
@@ -359,8 +357,6 @@ pub struct MkvReader<R: Read> {
     duration: Option<f64>,
     /// The Segment Duration as FFmpeg's format duration, in microseconds.
     duration_us: Option<i64>,
-    muxing_app: String,
-    writing_app: String,
     title: Option<String>,
     tags: Vec<(String, String)>,
     tracks: Vec<Track>,
@@ -419,8 +415,6 @@ impl<R: Read> MkvReader<R> {
             time_scale: 1_000_000,
             duration: None,
             duration_us: None,
-            muxing_app: String::new(),
-            writing_app: String::new(),
             title: None,
             tags: Vec::new(),
             tracks: Vec::new(),
@@ -460,11 +454,6 @@ impl<R: Read> MkvReader<R> {
         self.matrices.get(track).copied().flatten()
     }
 
-    /// `matroska` or `webm`.
-    pub fn doc_type(&self) -> &str {
-        &self.doc_type
-    }
-
     pub fn is_webm(&self) -> bool {
         self.doc_type == "webm"
     }
@@ -478,27 +467,6 @@ impl<R: Read> MkvReader<R> {
     /// (truncated like matroskadec.c does).
     pub fn duration_us(&self) -> Option<i64> {
         self.duration_us
-    }
-
-    pub fn title(&self) -> Option<&str> {
-        self.title.as_deref()
-    }
-
-    pub fn muxing_app(&self) -> &str {
-        &self.muxing_app
-    }
-
-    pub fn writing_app(&self) -> &str {
-        &self.writing_app
-    }
-
-    /// Global tags.
-    pub fn tags(&self) -> &[(String, String)] {
-        &self.tags
-    }
-
-    pub fn is_seekable(&self) -> bool {
-        self.src.seek.is_some()
     }
 
     /// Writer options that carry this file over as ffmpeg's `-c copy` did (stream tags,
@@ -702,8 +670,6 @@ impl<R: Read> MkvReader<R> {
             match id {
                 ID_TIMECODESCALE => self.time_scale = uint_value(v).unwrap_or(1_000_000),
                 ID_DURATION => duration = float_value(v),
-                ID_MUXINGAPP => self.muxing_app = string_value(v),
-                ID_WRITINGAPP => self.writing_app = string_value(v),
                 ID_TITLE => self.title = Some(string_value(v)),
                 _ => {}
             }
@@ -2094,7 +2060,7 @@ fn parse_tracks(data: &[u8]) -> Vec<TrackDesc> {
             display_height: -1,
             display_unit: 0,
             crop: [0; 4],
-            projection: (0, false, 0.0, 0.0, 0.0),
+            projection: (0, 0.0, 0.0, 0.0),
             frame_rate: 0.0,
             interlaced: 0,
             field_order: 2,
@@ -2112,7 +2078,6 @@ fn parse_tracks(data: &[u8]) -> Vec<TrackDesc> {
                 ID_CODECID => d.info.codec_id = string_value(cv),
                 ID_CODECPRIVATE => d.codec_priv = cv.to_vec(),
                 ID_CODECDELAY => d.info.codec_delay_ns = uint_value(cv).unwrap_or(0),
-                ID_SEEKPREROLL => d.info.seek_preroll_ns = uint_value(cv).unwrap_or(0),
                 ID_TRACKNAME => d.info.name = Some(string_value(cv)),
                 ID_TRACKLANGUAGE => d.info.language = string_value(cv),
                 ID_TRACKFLAGDEFAULT => d.info.default = uint_value(cv).unwrap_or(1) != 0,
@@ -2136,14 +2101,13 @@ fn parse_tracks(data: &[u8]) -> Vec<TrackDesc> {
                             ID_VIDEOFLAGINTERLACED => d.interlaced = u(),
                             ID_VIDEOFIELDORDER => d.field_order = u(),
                             ID_VIDEOPROJECTION => {
-                                d.projection = (0, false, 0.0, 0.0, 0.0);
+                                d.projection = (0, 0.0, 0.0, 0.0);
                                 for (pid, pv) in children(vv) {
                                     match pid {
                                         ID_VIDEOPROJECTIONTYPE => d.projection.0 = uint_value(pv).unwrap_or(0),
-                                        ID_VIDEOPROJECTIONPRIVATE => d.projection.1 = true,
-                                        ID_VIDEOPROJECTIONPOSEYAW => d.projection.2 = float_value(pv).unwrap_or(0.0),
-                                        ID_VIDEOPROJECTIONPOSEPITCH => d.projection.3 = float_value(pv).unwrap_or(0.0),
-                                        ID_VIDEOPROJECTIONPOSEROLL => d.projection.4 = float_value(pv).unwrap_or(0.0),
+                                        ID_VIDEOPROJECTIONPOSEYAW => d.projection.1 = float_value(pv).unwrap_or(0.0),
+                                        ID_VIDEOPROJECTIONPOSEPITCH => d.projection.2 = float_value(pv).unwrap_or(0.0),
+                                        ID_VIDEOPROJECTIONPOSEROLL => d.projection.3 = float_value(pv).unwrap_or(0.0),
                                         _ => {}
                                     }
                                 }
