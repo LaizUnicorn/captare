@@ -43,6 +43,12 @@ About page and, when there is an update, in the update window.
   ones were captured as whole rectangles
 - Scrolling sideways, or with Shift held, no longer makes the magnifier's sample smaller
   when the wheel resizes it
+- **Multiple Regions**: the areas you set aside with Ctrl-drag stay on screen when nothing is
+  selected, for example after a right click dropped the last one, and so does the window or
+  screen that would be captured with them. Before, they were hidden but still captured
+- **Multiple Regions**: where only one area is used, such as for a recording, a scrolling capture
+  or text recognition, Ctrl-drag now draws a new area. Before, the earlier one stayed on screen
+  and was then left out
 
 ### Removed
 
@@ -50,12 +56,6 @@ About page and, when there is an update, in the update window.
   sound now starts with 0.12 s of silence on every device, unless another of Captare's sounds
   has just ended. With wired speakers, and while other audio plays, it can come a little later
   than before
-- **Multiple Regions**: the areas you set aside with Ctrl-drag stay on screen when nothing is
-  selected, for example after a right click dropped the last one, and so does the window or
-  screen that would be captured with them. Before, they were hidden but still captured
-- **Multiple Regions**: where only one area is used, such as for a recording, a scrolling capture
-  or text recognition, Ctrl-drag now draws a new area. Before, the earlier one stayed on screen
-  and was then left out
 
 ## 0.1.48 - 2026-12-29
 

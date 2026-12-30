@@ -236,12 +236,11 @@ impl Render for OverlayView {
 
         // Convert selection etc. to local coordinates.
         let sel_local = selection.map(|r| self.local_rect(r));
-        // Not while an area is being dragged out: the whole screen would flash on every Ctrl-drag.
-        let monitor_under = s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).filter(|_| s.drag.is_none()).map(|m| RectF::from_rect(m.logical));
+        let monitor_under = s.layout.monitor_at(cursor.0.floor() as i32, cursor.1.floor() as i32).map(|m| RectF::from_rect(m.logical));
         // Undimmed and bordered.
         let clear: Vec<_> = match mode {
             OverlayMode::ColorPicker | OverlayMode::Ruler => vec![],
-            _ => shown_areas(selection, hovered, monitor_under, &s.extra).into_iter().map(|r| self.local_rect(r)).collect(),
+            _ => shown_areas(selection, hovered, monitor_under, s.drag.is_some(), &s.extra).into_iter().map(|r| self.local_rect(r)).collect(),
         };
         let cur_local = self.local(cursor.0, cursor.1);
         let fading = open_t < 1.0 || (s.closed_at.is_some() && close_t < 1.0);
@@ -386,9 +385,7 @@ impl Render for OverlayView {
                             paint_dim(window, bounds, &clear, dim, mode == OverlayMode::Ruler);
                             if flash {
                                 let a = 0.45 * (1.0 - close_t);
-                                for r in &clear {
-                                    window.paint_quad(fill(*r, with_alpha(gpui::rgb(0xffffff), a)));
-                                }
+                                paint_flash(window, bounds, &clear, with_alpha(gpui::rgb(0xffffff), a));
                             }
                             if !closing {
                                 // Just outside the area, but kept 2 px inside this monitor:
@@ -687,9 +684,10 @@ impl Render for OverlayView {
 /// The areas a capture takes as things are, which the screen leaves clear of the dimming:
 /// the selection, else the hovered window, then those set aside by Ctrl-drag. With neither,
 /// `monitor` (the one under the pointer) is taken along with those, so it is shown too;
-/// alone it gets no mark.
-fn shown_areas(selection: Option<RectF>, hovered: Option<RectF>, monitor: Option<RectF>, extra: &[RectF]) -> Vec<RectF> {
-    let current = selection.or(hovered).or(monitor.filter(|_| !extra.is_empty()));
+/// alone it gets no mark, nor while `dragging` out an area, or the whole screen would flash
+/// at the start of every Ctrl-drag.
+fn shown_areas(selection: Option<RectF>, hovered: Option<RectF>, monitor: Option<RectF>, dragging: bool, extra: &[RectF]) -> Vec<RectF> {
+    let current = selection.or(hovered).or(monitor.filter(|_| !dragging && !extra.is_empty()));
     current.into_iter().chain(extra.iter().copied()).collect()
 }
 
@@ -729,7 +727,8 @@ mod shown_tests {
     fn every_area_that_is_captured_is_shown() {
         let r = |x: f32| RectF { x, y: 0.0, w: 10.0, h: 10.0 };
         let (current, window, monitor, earlier) = (r(0.0), r(20.0), r(40.0), [r(60.0)]);
-        let shown = |selection, hovered, extra: &[RectF]| shown_areas(selection, hovered, Some(monitor), extra).iter().map(|a| a.x).collect::<Vec<_>>();
+        let xs = |areas: Vec<RectF>| areas.iter().map(|a| a.x).collect::<Vec<_>>();
+        let shown = |selection, hovered, extra: &[RectF]| xs(shown_areas(selection, hovered, Some(monitor), false, extra));
         assert_eq!(shown(Some(current), Some(window), &earlier), [0.0, 60.0]);
         // No selection (Back dropped it): Enter takes the window, else the monitor, and the
         // areas set aside with it.
@@ -738,5 +737,7 @@ mod shown_tests {
         // Nothing set aside: the hovered window, and no mark for a monitor alone.
         assert_eq!(shown(None, Some(window), &[]), [20.0]);
         assert!(shown(None, None, &[]).is_empty());
+        // While the next area is dragged out: no mark for the monitor yet.
+        assert_eq!(xs(shown_areas(None, None, Some(monitor), true, &earlier)), [60.0]);
     }
 }
