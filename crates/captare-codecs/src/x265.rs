@@ -489,6 +489,7 @@ mod tests {
         }
     }
 
+    /// Release-mode speed: `cargo test --release -p captare-codecs x265_speed -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn x265_speed() {

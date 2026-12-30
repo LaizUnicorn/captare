@@ -15,14 +15,14 @@
 # No aarch64 cross compiler is needed: configure only probes compiler flags and headers, so a
 # stand-in that runs clang --target=aarch64-linux-gnu for compiles and pretends to link is
 # enough. Its header probes can't see an aarch64 libc, so it reports HAVE_PTHREAD_H 0, which
-# build/vpx.rs overrides anyway. clang 14 lacks arm_neon_sve_bridge.h, so SVE/SVE2 come out
-# disabled; that is intended (they would need GCC 14 / clang 18 to build).
+# build/vpx.rs overrides anyway. SVE/SVE2 are turned off: they would need GCC 14 / clang 18 to
+# build, and build/vpx.rs passes no flags for them.
 set -e
 SRC=$(realpath "${1:-$(dirname "$0")/../../../third_party/codecs/libvpx}")
 OUT=$(realpath "$(dirname "$0")")
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-FLAGS="--enable-vp8 --disable-vp8-encoder --enable-vp9 --disable-vp9-highbitdepth --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-static --disable-shared --enable-pic --enable-runtime-cpu-detect --enable-multithread --size-limit=16384x16384"
+FLAGS="--enable-vp8 --disable-vp8-encoder --enable-vp9 --disable-vp9-highbitdepth --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-static --disable-shared --enable-pic --enable-runtime-cpu-detect --enable-multithread --disable-sve --disable-sve2 --size-limit=16384x16384"
 
 # A copy with LF line endings (a Windows checkout may have CRLF, which perl and sh refuse).
 cp -r "$SRC" "$W/src"
