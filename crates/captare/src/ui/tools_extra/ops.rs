@@ -306,16 +306,12 @@ pub(super) fn build_gif(files: &[PathBuf], o: &crate::ui::tools::options::Gif, c
 
 /// One frame at `t` seconds, scaled to `width`.
 pub(super) fn frame_at(input: &Path, t: f64, width: u32) -> anyhow::Result<RgbaImage> {
-    or_just_before(t, |t| read_frame(input, t, width))
+    or_just_before(t, |t| captare_tools::video::picture_at(input, t, width, None))
 }
 
 /// Near the end of a stream the seek can land past the last frame: step back once.
 fn or_just_before<T>(t: f64, read: impl Fn(f64) -> anyhow::Result<T>) -> anyhow::Result<T> {
     read(t).or_else(|e| if t > 0.5 { read(t - 0.5) } else { Err(e) })
-}
-
-fn read_frame(input: &Path, t: f64, width: u32) -> anyhow::Result<RgbaImage> {
-    captare_tools::video::picture_at(input, t, width.clamp(16, 3840), None)
 }
 
 /// Where a stream-copy trim of `input` goes: its own container, or Matroska (which takes
