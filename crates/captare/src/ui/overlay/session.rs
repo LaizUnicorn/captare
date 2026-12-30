@@ -672,10 +672,7 @@ impl Session {
         if self.closing {
             return;
         }
-        let dy: f32 = ev.delta.pixel_delta(px(20.0)).y.into();
-        if dy == 0.0 {
-            return;
-        }
+        let Some(dy) = vertical_scroll(ev) else { return };
         if self.mode == OverlayMode::Ruler && (ev.modifiers.control || ev.modifiers.platform) {
             self.tolerance = if dy > 0.0 { self.tolerance.saturating_add(4) } else { self.tolerance.saturating_sub(4) };
             self.follow_edges();
@@ -724,6 +721,13 @@ impl Session {
 fn captures_on_release(settings: &RegionSettings, mode: OverlayMode, toolbar: bool, held: bool) -> bool {
     let adds = held && settings.multi_region && mode != OverlayMode::Select;
     settings.confirm_on_release && !toolbar && !adds
+}
+
+/// The vertical movement of a scroll, up being positive. `None` when there is none, as in a
+/// sideways scroll (which Shift makes of the wheel): that is no step either way.
+fn vertical_scroll(ev: &ScrollWheelEvent) -> Option<f32> {
+    let dy: f32 = ev.delta.pixel_delta(px(20.0)).y.into();
+    (dy != 0.0).then_some(dy)
 }
 
 /// The preset size (`[w, h]` in physical pixels) closest to a dragged logical size, as a
@@ -853,6 +857,15 @@ pub(super) fn reach(img: &image::RgbaImage, x: u32, y: u32, tolerance: u8) -> Op
 #[cfg(test)]
 mod snap_tests {
     use super::*;
+
+    #[test]
+    fn a_scroll_without_vertical_movement_is_no_step() {
+        let scroll = |x, y| vertical_scroll(&ScrollWheelEvent { delta: gpui::ScrollDelta::Lines(gpui::point(x, y)), ..Default::default() });
+        assert_eq!(scroll(3.0, 0.0), None);
+        assert_eq!(scroll(0.0, 0.0), None);
+        assert_eq!(scroll(0.0, 1.0), Some(20.0));
+        assert_eq!(scroll(0.0, -1.0), Some(-20.0));
+    }
 
     #[test]
     fn colors_are_followed_to_their_edges() {
