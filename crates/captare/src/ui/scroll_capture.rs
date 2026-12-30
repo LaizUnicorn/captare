@@ -571,11 +571,6 @@ fn result_window(image: RgbaImage, cx: &mut App) -> oneshot::Receiver<Choice> {
         let view = cx.new(|cx| ResultView { image: Some(image), render, done: Some(tx), focus: cx.focus_handle() });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
-        let v2 = view.clone();
-        crate::ui::csd::on_close(window, cx, move |_, cx| {
-            v2.update(cx, |v, _| v.done = None);
-            true
-        });
         view
     });
     if let Err(e) = res {

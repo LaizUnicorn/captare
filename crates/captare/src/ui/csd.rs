@@ -112,8 +112,7 @@ pub fn set_title(window: &mut Window, title: &str) {
 }
 
 /// `window.on_window_should_close`, also run by the title bar's close button, so closing
-/// from either place behaves the same (dialogs answer "dismissed", the editor saves its
-/// preferences, …).
+/// from either place behaves the same (the editor saves its preferences, …).
 pub fn on_close(window: &Window, cx: &mut App, f: impl Fn(&mut Window, &mut App) -> bool + 'static) {
     hook(cx);
     let f: CloseHandler = Rc::new(f);

@@ -358,15 +358,6 @@ pub fn open(spec: Confirm, cx: &mut App) -> oneshot::Receiver<Answer> {
         if fits {
             ConfirmView::fit_soon(view.downgrade(), restored, 3, window);
         }
-        let v2 = view.clone();
-        crate::ui::csd::on_close(window, cx, move |_, cx| {
-            v2.update(cx, |v, _| {
-                if let Some(tx) = v.done.take() {
-                    let _ = tx.send(Answer::DISMISSED);
-                }
-            });
-            true
-        });
         view
     });
     if let Err(e) = res {

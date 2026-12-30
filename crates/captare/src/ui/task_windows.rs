@@ -195,15 +195,6 @@ pub fn after_capture_window(image: Arc<RgbaImage>, tasks: Vec<AfterCaptureTask>,
         let view = cx.new(|cx| AfterCaptureView { image: render, size, tasks, quick: quick_menu, done: Some(tx), focus: cx.focus_handle() });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
-        let v2 = view.clone();
-        crate::ui::csd::on_close(window, cx, move |_, cx| {
-            v2.update(cx, |v, _| {
-                if let Some(tx) = v.done.take() {
-                    let _ = tx.send(None);
-                }
-            });
-            true
-        });
         view
     });
     if let Err(e) = res {
@@ -340,15 +331,6 @@ pub fn before_upload_window(image: Option<&RgbaImage>, name: String, kind: DataK
         let view = cx.new(|cx| BeforeUploadView { image, name, kind, configured: dest.clone(), dest, done: Some(tx), focus: cx.focus_handle(), field: None });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
-        let v2 = view.clone();
-        crate::ui::csd::on_close(window, cx, move |_, cx| {
-            v2.update(cx, |v, _| {
-                if let Some(tx) = v.done.take() {
-                    let _ = tx.send(None);
-                }
-            });
-            true
-        });
         view
     });
     if let Err(e) = res {
