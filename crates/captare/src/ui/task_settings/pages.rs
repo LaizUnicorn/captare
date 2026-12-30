@@ -647,7 +647,7 @@ impl TaskWindow {
                     } else {
                         tr("Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop")
                     }),
-                    self.choose("notif-style", &[(NotificationStyle::Captare, tr("Captare")), (NotificationStyle::System, tr("System"))], &n.style, G, |c, v| c.notifications.style = v, t),
+                    self.choose("notif-style", &[(NotificationStyle::Captare, "Captare"), (NotificationStyle::System, tr("System"))], &n.style, G, |c, v| c.notifications.style = v, t),
                     t,
                 ))
                 .group(own_fold, false, |g| {

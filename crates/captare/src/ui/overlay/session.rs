@@ -694,7 +694,7 @@ impl Session {
 
     pub(super) fn ruler_text(&self) -> Option<String> {
         let Some((a, b)) = self.ruler else {
-            return self.edges.map(|e| trf!("{width} × {height} px", width = e.size.0, height = e.size.1));
+            return self.edges.map(|e| format!("{} × {} px", e.size.0, e.size.1));
         };
         // In screen pixels, as the size label and screenshots count them.
         let (sx, sy) = self.shot_for(a.0, a.1).map(|s| s.monitor.scale_xy()).unwrap_or((1.0, 1.0));

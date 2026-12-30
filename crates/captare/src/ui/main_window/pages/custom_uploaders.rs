@@ -151,7 +151,7 @@ fn sharex_notes(u: &CustomUploader) -> Vec<(&'static str, String)> {
     sxcu::sharex_issues(u)
         .into_iter()
         .take(5)
-        .map(|(field, snippet)| (n_("ShareX"), trf!("{field}: \"{snippet}\" works in Captare but not in ShareX. Put a backslash before a literal brace, pipe or backslash.", field, snippet)))
+        .map(|(field, snippet)| ("ShareX", trf!("{field}: \"{snippet}\" works in Captare but not in ShareX. Put a backslash before a literal brace, pipe or backslash.", field, snippet)))
         .collect()
 }
 
@@ -658,7 +658,7 @@ impl MainWindow {
             let syntax_open = self.custom.syntax_open;
             let syntax_fold = motion::fold("cu-syntax-fold", syntax_open, window, cx);
             let me = cx.entity();
-            let modes = segmented("cu-mode", &[(true, tr("Form")), (false, tr("JSON"))], &ed.draft.is_some(), move |form, cx| {
+            let modes = segmented("cu-mode", &[(true, tr("Form")), (false, "JSON")], &ed.draft.is_some(), move |form, cx| {
                 me.update(cx, |mw, cx| {
                     let json = now(mw, cx);
                     mw.switch_editor(form, &json, cx);

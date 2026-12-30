@@ -3653,9 +3653,6 @@
 "Answer" = "Yanıt"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"ShareX" = "ShareX"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "{field}: \"{snippet}\" works in Captare but not in ShareX. Put a backslash before a literal brace, pipe or backslash." = "{field}: \"{snippet}\" Captare'de çalışır ancak ShareX'te çalışmaz. Düz anlamıyla kullanılan bir süslü ayraç, dikey çizgi veya ters eğik çizginin önüne ters eğik çizgi koyun."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
@@ -3750,9 +3747,6 @@
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Form" = "Form"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"JSON" = "JSON"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Edit Custom Uploader" = "Özel yükleyiciyi düzenle"
@@ -5030,9 +5024,6 @@
 "Spotlight (S)" = "Spot ışığı (S)"
 
 # crates/captare/src/ui/overlay/session.rs
-"{width} × {height} px" = "{width} × {height} px"
-
-# crates/captare/src/ui/overlay/session.rs
 "W {w}  H {h}  Length {length}  Angle {angle}°" = "G {w}  Y {h}  Uzunluk {length}  Açı {angle}°"
 
 # crates/captare/src/ui/overlay/toolbar.rs
@@ -5282,9 +5273,6 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "Stop and Keep" = "Durdur ve sakla"
-
-# crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs
-"{w} × {h} px" = "{w} × {h} px"
 
 # crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Scrolling Capture" = "Kaydırmalı yakalama"
@@ -5990,9 +5978,6 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop" = "Captare'ın açılır penceresi önizleme gösterir ve tıklamalara yanıt verir; sistemin bildirimi masaüstünüze uyar"
-
-# crates/captare/src/ui/task_settings/pages.rs
-"Captare" = "Captare"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Main Screen" = "Ana ekran"
@@ -7342,9 +7327,6 @@
 "Play the selected frames backwards" = "Seçili kareleri geriye doğru oynat"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"{width} × {height}" = "{width} × {height}"
-
-# crates/captare/src/ui/tools_more/gif.rs
 "Result: {n} frame · {duration} · loops forever" = { other = "Sonuç: {n} kare · {duration} · sonsuz döngü" }
 
 # crates/captare/src/ui/tools_more/gif.rs
@@ -7394,9 +7376,6 @@
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "App ID" = "Uygulama kimliği"
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"PID" = "PID"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "Active" = "Etkin"
@@ -9124,61 +9103,13 @@
 "Amount" = "Miktar"
 
 # captare-core: image effect parameter (Image Effects)
-"R←R" = "R←R"
-
-# captare-core: image effect parameter (Image Effects)
-"R←G" = "R←G"
-
-# captare-core: image effect parameter (Image Effects)
-"R←B" = "R←B"
-
-# captare-core: image effect parameter (Image Effects)
-"R←A" = "R←A"
-
-# captare-core: image effect parameter (Image Effects)
 "R Offset" = "R kayması"
-
-# captare-core: image effect parameter (Image Effects)
-"G←R" = "G←R"
-
-# captare-core: image effect parameter (Image Effects)
-"G←G" = "G←G"
-
-# captare-core: image effect parameter (Image Effects)
-"G←B" = "G←B"
-
-# captare-core: image effect parameter (Image Effects)
-"G←A" = "G←A"
 
 # captare-core: image effect parameter (Image Effects)
 "G Offset" = "G kayması"
 
 # captare-core: image effect parameter (Image Effects)
-"B←R" = "B←R"
-
-# captare-core: image effect parameter (Image Effects)
-"B←G" = "B←G"
-
-# captare-core: image effect parameter (Image Effects)
-"B←B" = "B←B"
-
-# captare-core: image effect parameter (Image Effects)
-"B←A" = "B←A"
-
-# captare-core: image effect parameter (Image Effects)
 "B Offset" = "B kayması"
-
-# captare-core: image effect parameter (Image Effects)
-"A←R" = "A←R"
-
-# captare-core: image effect parameter (Image Effects)
-"A←G" = "A←G"
-
-# captare-core: image effect parameter (Image Effects)
-"A←B" = "A←B"
-
-# captare-core: image effect parameter (Image Effects)
-"A←A" = "A←A"
 
 # captare-core: image effect parameter (Image Effects)
 "A Offset" = "A kayması"
@@ -10196,21 +10127,6 @@
 
 # captare-tools: monitor test color (Monitor Test)
 "Magenta" = "Macenta"
-
-# captare-tools: video converter preset (Video Converter)
-"MP4 (H.264)" = "MP4 (H.264)"
-
-# captare-tools: video converter preset (Video Converter)
-"MP4 (H.265/HEVC)" = "MP4 (H.265/HEVC)"
-
-# captare-tools: video converter preset (Video Converter)
-"WebM (VP9)" = "WebM (VP9)"
-
-# captare-tools: video converter preset (Video Converter)
-"WebM (AV1)" = "WebM (AV1)"
-
-# captare-tools: video converter preset (Video Converter)
-"GIF" = "GIF"
 
 # captare-tools: video converter preset (Video Converter)
 "Animated WebP" = "Animasyonlu WebP"

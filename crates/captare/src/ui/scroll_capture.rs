@@ -537,7 +537,7 @@ impl Render for ResultView {
                     .p_3()
                     .border_t_1()
                     .border_color(t.border)
-                    .child(muted(trf!("{w} × {h} px", w, h), &t))
+                    .child(muted(format!("{w} × {h} px"), &t))
                     .child(div().flex_1())
                     .child(button("sr-cancel", tr("Cancel"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, _| v.finish(None, w))))
                     .child(button("sr-edit", tr("Open in Editor"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, _| v.finish(Some(true), w))))

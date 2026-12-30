@@ -287,6 +287,7 @@ pub fn external() -> Vec<Item> {
     use captare_core::config::ImportMetadata;
     use captare_core::effects::{ImageEffect, ParamKind};
     use captare_core::{AfterCaptureTask, AfterUploadTask, CaptureKind, HotkeyAction};
+    use captare_tools::video::ConvertPreset::{self, Gif, Mp4H264, Mp4H265, WebmAv1, WebmVp9};
     let mut v: Vec<(String, &'static str)> = Vec::new();
     let mut add = |keys: Vec<String>, place: &'static str| v.extend(keys.into_iter().map(|k| (k, place)));
     let mut actions = HotkeyAction::all();
@@ -298,7 +299,8 @@ pub fn external() -> Vec<Item> {
     let effects = ImageEffect::catalog();
     add(ImageEffect::catalog_by_category().into_iter().map(|(c, _)| c.to_string()).collect(), "captare-core: image effect categories (Image Effects)");
     add(effects.iter().map(|e| e.name().to_string()).collect(), "captare-core: ImageEffect::name (Image Effects)");
-    add(effects.iter().flat_map(|e| e.params()).map(|p| p.label.to_string()).collect(), "captare-core: image effect parameter (Image Effects)");
+    // Color matrix terms ("R←G") read the same in every language, so they get no entry.
+    add(effects.iter().flat_map(|e| e.params()).map(|p| p.label.to_string()).filter(|l| !l.contains('←')).collect(), "captare-core: image effect parameter (Image Effects)");
     let choices = effects.iter().flat_map(|e| e.params()).filter_map(|p| match p.kind {
         ParamKind::Choice(options) => Some(options),
         _ => None,
@@ -306,7 +308,9 @@ pub fn external() -> Vec<Item> {
     add(choices.flatten().map(|o| crate::ui::effects::pretty(o)).collect(), "captare-core: image effect option (Image Effects)");
     add(captare_tools::monitor_test::Kind::ALL.iter().map(|k| k.label().to_string()).collect(), "captare-tools: monitor test pattern (Monitor Test)");
     add(captare_tools::monitor_test::PALETTE.iter().map(|(name, _)| name.to_string()).collect(), "captare-tools: monitor test color (Monitor Test)");
-    add(captare_tools::video::ConvertPreset::all().iter().map(|p| p.name().to_string()).collect(), "captare-tools: video converter preset (Video Converter)");
+    // Nor do codec names.
+    let presets = ConvertPreset::all().iter().filter(|p| !matches!(p, Mp4H264 | Mp4H265 | WebmVp9 | WebmAv1 | Gif));
+    add(presets.map(|p| p.name().to_string()).collect(), "captare-tools: video converter preset (Video Converter)");
     let fields: Vec<captare_upload::SettingField> = captare_upload::builtin::all().iter().flat_map(|u| u.fields()).collect();
     add(fields.iter().map(|f| f.label.to_string()).collect(), "captare-upload: uploader setting (Destination Settings)");
     add(fields.iter().map(|f| f.help.to_string()).filter(|h| !h.is_empty() && !h.starts_with("http")).collect(), "captare-upload: uploader setting help (Destination Settings)");

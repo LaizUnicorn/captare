@@ -3667,9 +3667,6 @@
 "Answer" = "Réponse"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"ShareX" = "ShareX"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "{field}: \"{snippet}\" works in Captare but not in ShareX. Put a backslash before a literal brace, pipe or backslash." = "{field} : « {snippet} » fonctionne dans Captare mais pas dans ShareX. Placez une barre oblique inverse devant une accolade, une barre verticale ou une barre oblique inverse littérale."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
@@ -3764,9 +3761,6 @@
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Form" = "Formulaire"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"JSON" = "JSON"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Edit Custom Uploader" = "Modifier le service d'envoi personnalisé"
@@ -5044,9 +5038,6 @@
 "Spotlight (S)" = "Projecteur (S)"
 
 # crates/captare/src/ui/overlay/session.rs
-"{width} × {height} px" = "{width} × {height} px"
-
-# crates/captare/src/ui/overlay/session.rs
 "W {w}  H {h}  Length {length}  Angle {angle}°" = "L {w}  H {h}  Longueur {length}  Angle {angle}°"
 
 # crates/captare/src/ui/overlay/toolbar.rs
@@ -5296,9 +5287,6 @@
 
 # crates/captare/src/ui/scroll_capture.rs
 "Stop and Keep" = "Arrêter et conserver"
-
-# crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs
-"{w} × {h} px" = "{w} × {h} px"
 
 # crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Scrolling Capture" = "Capture avec défilement"
@@ -6004,9 +5992,6 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop" = "La fenêtre contextuelle de Captare affiche un aperçu et réagit aux clics ; celle du système suit votre bureau"
-
-# crates/captare/src/ui/task_settings/pages.rs
-"Captare" = "Captare"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Main Screen" = "Écran principal"
@@ -7356,9 +7341,6 @@
 "Play the selected frames backwards" = "Lire les images sélectionnées à l'envers"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"{width} × {height}" = "{width} × {height}"
-
-# crates/captare/src/ui/tools_more/gif.rs
 "Result: {n} frame · {duration} · loops forever" = { one = "Résultat : {n} image · {duration} · boucle infinie", other = "Résultat : {n} images · {duration} · boucle infinie" }
 
 # crates/captare/src/ui/tools_more/gif.rs
@@ -7408,9 +7390,6 @@
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "App ID" = "ID d'application"
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"PID" = "PID"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "Active" = "Active"
@@ -9138,61 +9117,13 @@
 "Amount" = "Quantité"
 
 # captare-core: image effect parameter (Image Effects)
-"R←R" = "R←R"
-
-# captare-core: image effect parameter (Image Effects)
-"R←G" = "R←G"
-
-# captare-core: image effect parameter (Image Effects)
-"R←B" = "R←B"
-
-# captare-core: image effect parameter (Image Effects)
-"R←A" = "R←A"
-
-# captare-core: image effect parameter (Image Effects)
 "R Offset" = "Décalage R"
-
-# captare-core: image effect parameter (Image Effects)
-"G←R" = "G←R"
-
-# captare-core: image effect parameter (Image Effects)
-"G←G" = "G←G"
-
-# captare-core: image effect parameter (Image Effects)
-"G←B" = "G←B"
-
-# captare-core: image effect parameter (Image Effects)
-"G←A" = "G←A"
 
 # captare-core: image effect parameter (Image Effects)
 "G Offset" = "Décalage G"
 
 # captare-core: image effect parameter (Image Effects)
-"B←R" = "B←R"
-
-# captare-core: image effect parameter (Image Effects)
-"B←G" = "B←G"
-
-# captare-core: image effect parameter (Image Effects)
-"B←B" = "B←B"
-
-# captare-core: image effect parameter (Image Effects)
-"B←A" = "B←A"
-
-# captare-core: image effect parameter (Image Effects)
 "B Offset" = "Décalage B"
-
-# captare-core: image effect parameter (Image Effects)
-"A←R" = "A←R"
-
-# captare-core: image effect parameter (Image Effects)
-"A←G" = "A←G"
-
-# captare-core: image effect parameter (Image Effects)
-"A←B" = "A←B"
-
-# captare-core: image effect parameter (Image Effects)
-"A←A" = "A←A"
 
 # captare-core: image effect parameter (Image Effects)
 "A Offset" = "Décalage A"
@@ -10210,21 +10141,6 @@
 
 # captare-tools: monitor test color (Monitor Test)
 "Magenta" = "Magenta"
-
-# captare-tools: video converter preset (Video Converter)
-"MP4 (H.264)" = "MP4 (H.264)"
-
-# captare-tools: video converter preset (Video Converter)
-"MP4 (H.265/HEVC)" = "MP4 (H.265/HEVC)"
-
-# captare-tools: video converter preset (Video Converter)
-"WebM (VP9)" = "WebM (VP9)"
-
-# captare-tools: video converter preset (Video Converter)
-"WebM (AV1)" = "WebM (AV1)"
-
-# captare-tools: video converter preset (Video Converter)
-"GIF" = "GIF"
 
 # captare-tools: video converter preset (Video Converter)
 "Animated WebP" = "WebP animé"

@@ -161,7 +161,7 @@ impl AfterCaptureView {
                             .flex_col()
                             .gap_2()
                             .child(div().flex_1().min_h_0().child(preview(self.image.clone())))
-                            .child(muted(trf!("{w} × {h} px", w, h), &t)),
+                            .child(muted(format!("{w} × {h} px"), &t)),
                     )
                     .child(scrolls("ac-side", side)),
             )
