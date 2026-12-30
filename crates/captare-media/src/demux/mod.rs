@@ -1,4 +1,4 @@
-//! demux (filled in by the ports).
+//! Readers for media files.
 pub mod mp4;
 mod ogg;
 #[cfg(feature = "platform")]
