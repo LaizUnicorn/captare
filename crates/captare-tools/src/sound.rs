@@ -343,61 +343,6 @@ mod imp {
         *LAST_SOUND_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     }
 
-    /// Inspect the default console render endpoint for its enumerator, friendly name, and
-    /// whether audio is currently flowing through it.
-    fn probe_default_output() -> (String, String, bool) {
-        use windows::core::GUID;
-        use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-        use windows::Win32::Foundation::PROPERTYKEY;
-        use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
-        use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
-        use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, STGM_READ};
-
-        // PKEY_Device_EnumeratorName ({a45c254e-df1c-4efd-8020-67d146a850e0}, 24).
-        const PKEY_ENUMERATOR: PROPERTYKEY = PROPERTYKEY {
-            fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
-            pid: 24,
-        };
-
-        // SAFETY: paired with CoUninitialize only when CoInitializeEx succeeds on this thread.
-        // RPC_E_CHANGED_MODE returns Err and leaves the existing COM apartment untouched.
-        let com_init = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-        let result = (|| -> windows::core::Result<(String, String, bool)> {
-            // SAFETY: COM is initialized on this thread (either by us or previously).
-            let enumerator: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }?;
-            let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }?;
-            let (name, enum_name) = match unsafe { device.OpenPropertyStore(STGM_READ) } {
-                Ok(store) => {
-                    let friendly = unsafe { store.GetValue(&PKEY_Device_FriendlyName) }.map(|v| v.to_string()).unwrap_or_default();
-                    let bus = unsafe { store.GetValue(&PKEY_ENUMERATOR) }.map(|v| v.to_string()).unwrap_or_default();
-                    (friendly, bus)
-                }
-                Err(_) => (String::new(), String::new()),
-            };
-            let active = unsafe { device.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None) }
-                .and_then(|meter| unsafe { meter.GetPeakValue() })
-                .is_ok_and(|peak| peak > 0.0001);
-            Ok((enum_name, name, active))
-        })();
-        if com_init {
-            // SAFETY: balances the successful CoInitializeEx call above on this same thread.
-            unsafe { CoUninitialize() };
-        }
-        result.unwrap_or_default()
-    }
-
-    fn shutter_wav_for_active_output() -> Vec<u8> {
-        let recent = recently_played();
-        if recent {
-            log::debug!("shutter: audio played recently -> 0 ms silent wake-up lead-in");
-            return super::own::shutter().to_vec();
-        }
-        let (enumerator, name, active) = probe_default_output();
-        let (kind, lead_in_ms) = super::classify_output(&enumerator, &name, active, false);
-        log::debug!("shutter: output \"{name}\" [{enumerator}] ({kind:?}, active={active}, recent=false) -> {lead_in_ms} ms silent wake-up lead-in");
-        super::own::shutter_with_lead_in(lead_in_ms)
-    }
-
     /// Play with `play` once the sound before has ended, or stop that one when it is
     /// stuck. Returns whether `play` said it played.
     fn in_turn(s: Sound, play: impl FnOnce() -> bool) -> bool {
@@ -442,31 +387,27 @@ mod imp {
         }
     }
 
-    pub fn play(s: Sound) {
-        if s == Sound::Shutter {
-            let started = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
-                let wav = shutter_wav_for_active_output();
-                // SAFETY: `wav` is a complete WAV file held alive for the synchronous call.
-                let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool());
-                if !played {
-                    log::debug!("the {s:?} sound wasn't played: there is no sound output");
-                }
-            });
-            if let Err(e) = started {
-                log::debug!("the {s:?} sound wasn't played: {e}");
-            }
-            return;
+    /// Play the shutter or the "completed" sound, Captare's own. Blocks until it has ended.
+    fn play_captare(s: Sound) {
+        let played = in_turn(s, || {
+            // Chosen in its turn, so the sound it waited for counts as a recent one.
+            let wav = match s {
+                Sound::Shutter if recently_played() => super::own::shutter(),
+                Sound::Shutter => super::own::shutter_after_silence(),
+                _ => super::own::done(),
+            };
+            // SAFETY: `wav` is a complete WAV file in static memory; SND_MEMORY reads it
+            // in place for the (synchronous) call.
+            unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool()
+        });
+        if !played {
+            log::debug!("the {s:?} sound wasn't played: there is no sound output");
         }
-        if s == Sound::TaskCompleted {
-            let wav = super::own::done();
-            let started = std::thread::Builder::new().name("captare-sound".into()).spawn(move || {
-                // SAFETY: `wav` is a complete WAV file in static memory; SND_MEMORY reads it
-                // in place for the (synchronous) call.
-                let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool());
-                if !played {
-                    log::debug!("the {s:?} sound wasn't played: there is no sound output");
-                }
-            });
+    }
+
+    pub fn play(s: Sound) {
+        if matches!(s, Sound::Shutter | Sound::TaskCompleted) {
+            let started = std::thread::Builder::new().name("captare-sound".into()).spawn(move || play_captare(s));
             if let Err(e) = started {
                 log::debug!("the {s:?} sound wasn't played: {e}");
             }
@@ -495,24 +436,8 @@ mod imp {
 
     /// Blocks until the sound finishes (call from a background thread).
     pub fn play_blocking(s: Sound) {
-        if s == Sound::Shutter {
-            let wav = shutter_wav_for_active_output();
-            // SAFETY: `wav` is a complete WAV file held alive for the synchronous call.
-            let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool());
-            if !played {
-                log::debug!("the {s:?} sound wasn't played: there is no sound output");
-            }
-            return;
-        }
-        if s == Sound::TaskCompleted {
-            let wav = super::own::done();
-            // SAFETY: `wav` is a complete WAV file in static memory; SND_MEMORY reads it
-            // in place for the (synchronous) call.
-            let played = in_turn(s, || unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool());
-            if !played {
-                log::debug!("the {s:?} sound wasn't played: there is no sound output");
-            }
-            return;
+        if matches!(s, Sound::Shutter | Sound::TaskCompleted) {
+            return play_captare(s);
         }
         let alias = match s {
             Sound::Shutter | Sound::TaskCompleted => unreachable!("Captare's own sounds"),
@@ -562,59 +487,6 @@ mod imp {
     }
 }
 
-/// Output transport classification used to pick a silent wake-up lead-in before the
-/// sharp shutter clicks so sleeping headsets do not swallow the transient.
-#[cfg_attr(not(windows), allow(dead_code))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DeviceKind {
-    Bluetooth,
-    UsbOrDisplay,
-    Analog,
-    Unknown,
-}
-
-/// Classify the active output device and return the silent wake-up lead-in in ms.
-/// When audio is already flowing or another Captare sound played recently, the output
-/// is awake and needs no lead-in.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn classify_output(enumerator: &str, name: &str, active_audio: bool, recently_played: bool) -> (DeviceKind, u32) {
-    let e = enumerator.to_ascii_uppercase();
-    let n = name.to_ascii_lowercase();
-    let kind = if e.starts_with("BTH")
-        || n.contains("bluetooth")
-        || n.contains("airpods")
-        || n.contains("buds")
-        || n.contains("headset")
-        || n.contains("hands-free")
-    {
-        DeviceKind::Bluetooth
-    } else if e == "USB"
-        || e.starts_with("USB")
-        || n.contains("usb")
-        || n.contains("hdmi")
-        || n.contains("displayport")
-        || n.contains("display audio")
-        || n.contains("wireless")
-        || n.contains("dongle")
-    {
-        DeviceKind::UsbOrDisplay
-    } else if e.starts_with("HDAUDIO") || e.starts_with("INTELAUDIO") {
-        DeviceKind::Analog
-    } else {
-        DeviceKind::Unknown
-    };
-    if active_audio || recently_played {
-        return (kind, 0);
-    }
-    let lead_in_ms = match kind {
-        DeviceKind::Bluetooth => 120,
-        DeviceKind::UsbOrDisplay => 80,
-        DeviceKind::Analog => 40,
-        DeviceKind::Unknown => 60,
-    };
-    (kind, lead_in_ms)
-}
-
 /// Captare's own sounds, made here rather than shipped as files: a triple-click shutter
 /// and a soft two-note "done" chime, as distinct as ShareX's pair.
 /// 16-bit mono PCM WAV at 44.1 kHz.
@@ -625,29 +497,24 @@ mod own {
 
     const RATE: u32 = 44_100;
 
-    fn base_shutter_samples() -> &'static [f32] {
-        static SAMPLES: OnceLock<Vec<f32>> = OnceLock::new();
-        SAMPLES.get_or_init(shutter_samples)
-    }
-
     pub fn shutter() -> &'static [u8] {
         static WAV: OnceLock<Vec<u8>> = OnceLock::new();
-        WAV.get_or_init(|| wav(base_shutter_samples()))
+        WAV.get_or_init(|| wav(&shutter_samples()))
     }
 
-    /// The shutter WAV preceded by `lead_in_ms` milliseconds of silence to wake idle
-    /// audio outputs before the first dry click transient.
+    /// The silence before the shutter when the output may be asleep: a headset waking up
+    /// swallowed the first click.
+    const SILENCE_MS: u32 = 120;
+
+    /// The shutter after [`SILENCE_MS`] of silence.
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn shutter_with_lead_in(lead_in_ms: u32) -> Vec<u8> {
-        let lead_in_samples = (u64::from(RATE) * u64::from(lead_in_ms) / 1000) as usize;
-        if lead_in_samples == 0 {
-            return shutter().to_vec();
-        }
-        let base = base_shutter_samples();
-        let mut padded = Vec::with_capacity(lead_in_samples + base.len());
-        padded.resize(lead_in_samples, 0.0);
-        padded.extend_from_slice(base);
-        wav(&padded)
+    pub fn shutter_after_silence() -> &'static [u8] {
+        static WAV: OnceLock<Vec<u8>> = OnceLock::new();
+        WAV.get_or_init(|| {
+            let mut samples = vec![0.0; (RATE * SILENCE_MS / 1000) as usize];
+            samples.extend(shutter_samples());
+            wav(&samples)
+        })
     }
 
     pub fn done() -> &'static [u8] {
@@ -798,30 +665,14 @@ mod own {
         }
 
         #[test]
-        fn shutter_lead_in_prepends_exact_silence_and_valid_header() {
-            use super::super::{classify_output, DeviceKind};
-
-            assert_eq!(shutter_with_lead_in(0), shutter());
-            let padded = shutter_with_lead_in(120);
-            let lead_in_samples = (u64::from(RATE) * 120 / 1000) as usize;
-            let expected_samples = base_shutter_samples().len() + lead_in_samples;
-            assert_eq!(&padded[..4], b"RIFF");
-            assert_eq!(&padded[8..16], b"WAVEfmt ");
+        fn the_shutter_can_start_with_120_ms_of_silence() {
+            let padded = shutter_after_silence();
+            let silence = (RATE * 120 / 1000) as usize * 2;
+            assert_eq!(padded.len(), shutter().len() + silence);
             assert_eq!(u32::from_le_bytes(padded[4..8].try_into().unwrap()) as usize, padded.len() - 8);
-            let data = u32::from_le_bytes(padded[40..44].try_into().unwrap()) as usize;
-            assert_eq!(data, padded.len() - 44);
-            assert_eq!(data / 2, expected_samples);
-            assert!(padded[44..44 + lead_in_samples * 2].iter().all(|&b| b == 0));
-            assert_eq!(&padded[44 + lead_in_samples * 2..], &shutter()[44..]);
-
-            assert_eq!(classify_output("BTHENUM", "WH-1000XM5", false, false), (DeviceKind::Bluetooth, 120));
-            assert_eq!(classify_output("HDAUDIO", "AirPods Pro Hands-Free", false, false), (DeviceKind::Bluetooth, 120));
-            assert_eq!(classify_output("BTHLE", "Earbuds", true, false), (DeviceKind::Bluetooth, 0));
-            assert_eq!(classify_output("USB", "HyperX Cloud II", false, false), (DeviceKind::UsbOrDisplay, 80));
-            assert_eq!(classify_output("HDAUDIO", "NVIDIA High Definition Audio (HDMI)", false, false), (DeviceKind::UsbOrDisplay, 80));
-            assert_eq!(classify_output("USB", "DAC", false, true), (DeviceKind::UsbOrDisplay, 0));
-            assert_eq!(classify_output("HDAUDIO", "Realtek(R) Audio", false, false), (DeviceKind::Analog, 40));
-            assert_eq!(classify_output("", "", false, false), (DeviceKind::Unknown, 60));
+            assert_eq!(u32::from_le_bytes(padded[40..44].try_into().unwrap()) as usize, padded.len() - 44);
+            assert!(padded[44..44 + silence].iter().all(|&b| b == 0));
+            assert_eq!(&padded[44 + silence..], &shutter()[44..]);
         }
     }
 }
