@@ -64,13 +64,6 @@ unsafe extern "C" {
     fn cvpx_dec_decode(c: *mut RawDec, data: *const u8, size: usize, err: *mut c_char, errlen: c_int) -> c_int;
     fn cvpx_dec_next(c: *mut RawDec, p: *mut Raw) -> c_int;
     fn cvpx_dec_close(c: *mut RawDec);
-    fn cvpx_version() -> *const c_char;
-}
-
-/// libvpx's version string, e.g. "v1.17.0".
-pub fn version() -> String {
-    // SAFETY: libvpx returns a static NUL-terminated string.
-    unsafe { CStr::from_ptr(cvpx_version()) }.to_string_lossy().into_owned()
 }
 
 /// libvpxenc.c / libvpxdec.c: FFMIN(av_cpu_count(), MAX_VPX_THREADS).

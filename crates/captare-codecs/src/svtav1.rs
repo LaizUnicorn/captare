@@ -52,8 +52,6 @@ unsafe extern "C" {
         pic_type: *mut c_int,
         flags: *mut u32,
     ) -> c_int;
-    fn csvt_version() -> *const c_char;
-    fn csvt_describe(c: *mut Raw, buf: *mut c_char, len: c_int);
     fn csvt_close(c: *mut Raw);
 }
 
@@ -75,12 +73,6 @@ extern "C" fn captare_codecs_svtav1_log(level: c_int, msg: *const c_char) {
         3 => log::debug!("SVT-AV1: {m}"),
         _ => log::trace!("SVT-AV1: {m}"),
     }
-}
-
-/// The version of the linked SVT-AV1 (e.g. "v4.3.0").
-pub fn version() -> String {
-    // SAFETY: a static NUL-terminated string.
-    unsafe { CStr::from_ptr(csvt_version()) }.to_string_lossy().into_owned()
 }
 
 /// How the encoder is set up. The input is always 8-bit I420 (yuv420p).
@@ -190,16 +182,6 @@ impl Encoder {
     /// The sequence header OBU, as FFmpeg's extradata (for av1C).
     pub fn sequence_header(&self) -> &[u8] {
         &self.header
-    }
-
-    /// The settings SVT-AV1 was given, for the log.
-    pub fn describe(&self) -> String {
-        let mut buf = [0 as c_char; 512];
-        // SAFETY: valid handle; the shim NUL-terminates within the length.
-        unsafe {
-            csvt_describe(self.raw, buf.as_mut_ptr(), buf.len() as c_int);
-            CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
-        }
     }
 
     /// Send one I420 picture (Y, U, V planes and strides) and take a packet if one is ready.
@@ -405,6 +387,6 @@ mod tests {
         }
         let s = t.elapsed().as_secs_f64();
         assert_eq!(got, n);
-        eprintln!("SVT-AV1 1920x1080 preset 8 crf 35: {:.1} frames/s ({})", n as f64 / s, e.describe());
+        eprintln!("SVT-AV1 1920x1080 preset 8 crf 35: {:.1} frames/s", n as f64 / s);
     }
 }

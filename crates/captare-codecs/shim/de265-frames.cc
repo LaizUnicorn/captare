@@ -398,6 +398,4 @@ int cde265_decoded(de265_decoder_context *c, int wait)
 }
 
 int cde265_wait_for_one(de265_decoder_context *c) { return ((decoder_context *)c)->take_back_picture(); }
-
-void cde265_abandon(de265_decoder_context *c) { ((decoder_context *)c)->abandon_pictures(); }
 }

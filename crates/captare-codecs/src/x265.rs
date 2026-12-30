@@ -48,17 +48,8 @@ unsafe extern "C" {
         key: *mut c_int,
         slice_type: *mut c_int,
     ) -> c_int;
-    fn cx265_describe(c: *mut Raw, buf: *mut c_char, len: c_int);
-    fn cx265_bframes(c: *mut Raw) -> c_int;
     fn cx265_delay(c: *mut Raw) -> c_int;
-    fn cx265_version() -> *const c_char;
     fn cx265_close(c: *mut Raw);
-}
-
-/// The version of the linked x265 (e.g. "4.2").
-pub fn version() -> String {
-    // SAFETY: x265_version_str is a static NUL-terminated string.
-    unsafe { CStr::from_ptr(cx265_version()) }.to_string_lossy().into_owned()
 }
 
 /// How the encoder is set up. The input is always 8-bit I420 (yuv420p).
@@ -195,22 +186,6 @@ impl Encoder {
     /// Annex B.
     pub fn headers(&self) -> &[u8] {
         &self.headers
-    }
-
-    /// How many B-frames it may use (0: pts == dts).
-    pub fn bframes(&self) -> u32 {
-        // SAFETY: valid handle.
-        unsafe { cx265_bframes(self.raw) }.max(0) as u32
-    }
-
-    /// The settings asked of x265, for the log.
-    pub fn describe(&self) -> String {
-        let mut buf = [0 as c_char; 512];
-        // SAFETY: valid handle; the shim NUL-terminates within the length.
-        unsafe {
-            cx265_describe(self.raw, buf.as_mut_ptr(), buf.len() as c_int);
-            CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
-        }
     }
 
     /// Encode one I420 picture: Y, U, V planes and their strides.
@@ -613,6 +588,6 @@ mod tests {
         }
         let s = t.elapsed().as_secs_f64();
         assert_eq!(got, n);
-        eprintln!("x265 1920x1080 veryfast crf 28: {:.1} frames/s ({})", n as f64 / s, e.describe());
+        eprintln!("x265 1920x1080 veryfast crf 28: {:.1} frames/s", n as f64 / s);
     }
 }

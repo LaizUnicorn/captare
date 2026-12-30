@@ -231,5 +231,3 @@ void cvpx_dec_close(cvpx_dec *c)
     vpx_codec_destroy(&c->ctx);
     free(c);
 }
-
-const char *cvpx_version(void) { return vpx_codec_version_str(); }

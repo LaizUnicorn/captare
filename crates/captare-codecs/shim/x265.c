@@ -159,16 +159,6 @@ int cx265_encode(cx265 *c, const uint8_t *const *planes, const int *strides, int
     return size;
 }
 
-/* The settings asked of x265 (0 threads: automatic), for the log. */
-void cx265_describe(cx265 *c, char *buf, int len)
-{
-    snprintf(buf, len, "x265 %s %dx%d frame-threads=%d pools=%s bframes=%d keyint=%d open-gop=%d rc=%d crf=%.2f qp=%d ctu=%d", x265_version_str,
-             c->p->sourceWidth, c->p->sourceHeight, c->p->frameNumThreads, c->p->numaPools && *c->p->numaPools ? c->p->numaPools : "auto", c->p->bframes,
-             c->p->keyframeMax, c->p->bOpenGOP, c->p->rc.rateControlMode, c->p->rc.rfConstant, c->p->rc.qp, c->p->maxCUSize);
-}
-
-int cx265_bframes(cx265 *c) { return c->p->bframes; }
-
 /* How many pictures come before it knows how much earlier than shown they are decoded
  * (Encoder::m_bframeDelay). */
 int cx265_delay(cx265 *c)
@@ -182,8 +172,6 @@ int cx265_delay(cx265 *c)
     }
     return n;
 }
-
-const char *cx265_version(void) { return x265_version_str; }
 
 void cx265_close(cx265 *c)
 {

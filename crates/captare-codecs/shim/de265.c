@@ -126,5 +126,3 @@ void cde265_close(cde265 *c)
     de265_free_decoder(c->ctx);
     free(c);
 }
-
-const char *cde265_version(void) { return de265_get_version(); }

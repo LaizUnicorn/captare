@@ -193,13 +193,3 @@ int csvt_step(csvt *c, const uint8_t *const *planes, const int *strides, int64_t
     *flags = pkt->flags;
     return (int)pkt->n_filled_len;
 }
-
-const char *csvt_version(void) { return svt_av1_get_version(); }
-
-void csvt_describe(csvt *c, char *buf, int len)
-{
-    EbSvtAv1EncConfiguration *p = &c->cfg;
-    snprintf(buf, len, "SVT-AV1 %s %ux%u preset=%d rc=%u crf/qp=%u aq=%u intra-period=%d refresh=%d fps=%u/%u", svt_av1_get_version(),
-             p->source_width, p->source_height, (int)p->enc_mode, (unsigned)p->rate_control_mode, p->qp, (unsigned)p->aq_mode,
-             p->intra_period_length, (int)p->intra_refresh_type, p->frame_rate_numerator, p->frame_rate_denominator);
-}

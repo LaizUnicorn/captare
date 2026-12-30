@@ -1,7 +1,7 @@
 //! AV1 decoding with dav1d, set up as FFmpeg's libavcodec/libdav1d.c sets it up (film grain
 //! applied, the highest spatial layer).
 
-use std::ffi::{CStr, c_char, c_int, c_uint};
+use std::ffi::{c_int, c_uint};
 
 use anyhow::{Result, anyhow, bail};
 
@@ -18,12 +18,6 @@ unsafe extern "C" {
     fn cdav1d_next(c: *mut RawDec, end: c_int, p: *mut Raw) -> c_int;
     fn cdav1d_reset(c: *mut RawDec);
     fn cdav1d_close(c: *mut RawDec);
-    fn cdav1d_version() -> *const c_char;
-}
-
-pub fn version() -> String {
-    // SAFETY: a static NUL-terminated string.
-    unsafe { CStr::from_ptr(cdav1d_version()) }.to_string_lossy().into_owned()
 }
 
 pub struct Decoder {
