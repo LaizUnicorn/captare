@@ -21,7 +21,7 @@ use captare_core::config::{VideoCodec, VideoEncoder, VideoFormat};
 use captare_core::Rect;
 
 use super::area::{monitor_of, on_screen};
-use super::{even, is_animated_image, media, no_window, path_arg, Recorder, RecordingOptions, StopMode, Upscale};
+use super::{even, is_animated_image, media, no_window, path_arg, Recorder, RecordingOptions, Upscale};
 use crate::Backend;
 
 /// A hardware video encoder.
@@ -229,7 +229,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
             audio.resume(since);
         }
         log::info!("recording with {:?}, encoder {}", plan.source, plan.hw.map(|h| h.name()).unwrap_or("software"));
-        let mut rec = Recorder::from_parts(vec![run.child], opts.clone(), intermediate.clone(), None, StopMode::Quit);
+        let mut rec = Recorder::from_parts(vec![run.child], opts.clone(), intermediate.clone(), None);
         rec.id = id;
         rec.started = since;
         rec.messages = Some(plan.log.clone());

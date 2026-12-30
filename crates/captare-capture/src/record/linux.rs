@@ -31,7 +31,7 @@ use captare_core::{Layout, Rect};
 
 use super::area::{monitor_of, on_screen, remember_token, stream_area, stream_fits};
 use super::finish::{keep_beside, name_beside, replace_file, set_aside, Kept};
-use super::{even, is_animated_image, media, path_arg, Recorder, RecordingOptions, SoundSource, StopMode, Upscale};
+use super::{even, is_animated_image, media, path_arg, Recorder, RecordingOptions, SoundSource, Upscale};
 
 pub(super) fn start(opts: RecordingOptions, prepared: Option<Prepared>) -> Result<Recorder> {
     if opts.audio_only {
@@ -338,7 +338,7 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
         log::warn!("cannot record {s:?} sound: {}", last_line(&plan.log));
     }
     let keep: Option<Box<dyn std::any::Any + Send>> = keepalive.clone().map(|k| Box::new(k) as Box<dyn std::any::Any + Send>);
-    let mut rec = Recorder::from_parts(vec![child], opts, intermediate, keep, StopMode::Quit);
+    let mut rec = Recorder::from_parts(vec![child], opts, intermediate, keep);
     rec.id = id.clone();
     rec.messages = Some(plan.log.clone());
     rec.missing_sound = missing.clone();

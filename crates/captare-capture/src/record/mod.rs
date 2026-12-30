@@ -291,20 +291,9 @@ pub struct Recorder {
     /// Keeps platform session state (portal session/connection) alive.
     #[allow(dead_code)]
     keepalive: Option<Box<dyn std::any::Any + Send>>,
-    /// How to request a graceful stop of `procs[0]`.
-    stop_mode: StopMode,
     /// Windows, Linux: sound recorded beside the video, muxed in when it stops.
     #[cfg(any(windows, target_os = "linux"))]
     audio: Option<AudioMux>,
-}
-
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(crate) enum StopMode {
-    /// Send SIGINT.
-    Interrupt,
-    /// Write `q` to the recorder's stdin (captare-media finishes its file).
-    Quit,
 }
 
 /// What a recording needs from the desktop before it can start: on Wayland the screen
@@ -422,7 +411,6 @@ impl Recorder {
         opts: RecordingOptions,
         intermediate: Option<PathBuf>,
         keepalive: Option<Box<dyn std::any::Any + Send>>,
-        stop_mode: StopMode,
     ) -> Recorder {
         Recorder {
             id: temp_id(),
@@ -441,7 +429,6 @@ impl Recorder {
             missing_sound: Vec::new(),
             late_missing: Arc::default(),
             keepalive,
-            stop_mode,
             #[cfg(any(windows, target_os = "linux"))]
             audio: None,
         }
@@ -620,27 +607,15 @@ impl Recorder {
         self.procs.iter_mut().all(|c| matches!(c.try_wait(), Ok(None)))
     }
 
+    /// Write `q` to the first process's stdin: captare-media then finishes its file.
     fn request_stop(&mut self) {
+        use std::io::Write;
         let Some(first) = self.procs.first_mut() else { return };
-        match self.stop_mode {
-            StopMode::Interrupt => {
-                #[cfg(unix)]
-                // SAFETY: sending a signal to our own child's pid.
-                unsafe {
-                    libc::kill(first.id() as i32, libc::SIGINT);
-                }
-                #[cfg(not(unix))]
-                let _ = first.kill();
-            }
-            StopMode::Quit => {
-                use std::io::Write;
-                if let Some(stdin) = first.stdin.as_mut() {
-                    let _ = stdin.write_all(b"q");
-                    let _ = stdin.flush();
-                }
-                drop(first.stdin.take());
-            }
+        if let Some(stdin) = first.stdin.as_mut() {
+            let _ = stdin.write_all(b"q");
+            let _ = stdin.flush();
         }
+        drop(first.stdin.take());
     }
 
     /// Stop gracefully and return the finished file. When it can't be finished, what was
@@ -1007,7 +982,7 @@ mod tests {
 
     fn ended(output: &Path, format: VideoFormat, intermediate: Option<PathBuf>) -> Recorder {
         let opts = RecordingOptions { output: output.to_path_buf(), format, ..Default::default() };
-        let mut r = Recorder::from_parts(Vec::new(), opts, intermediate, None, StopMode::Quit);
+        let mut r = Recorder::from_parts(Vec::new(), opts, intermediate, None);
         r.stopping = true;
         r
     }
