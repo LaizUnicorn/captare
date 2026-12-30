@@ -40,7 +40,6 @@ fn helper_window(conn: &RustConnection, screen: usize) -> Result<Window> {
 /// Everything [`serve`] needs once the selection is ours.
 struct Owned {
     conn: RustConnection,
-    win: Window,
     clipboard: Atom,
     targets: Atom,
     incr: Atom,
@@ -50,7 +49,7 @@ struct Owned {
 
 impl Owned {
     fn serve(&self) -> Result<()> {
-        serve(&self.conn, self.win, self.clipboard, self.targets, self.incr, &self.data, self.generation)
+        serve(&self.conn, self.clipboard, self.targets, self.incr, &self.data, self.generation)
     }
 }
 
@@ -77,7 +76,7 @@ fn own(entries: Vec<(String, Vec<u8>)>) -> Result<Owned> {
         *g += 1;
         *g
     };
-    Ok(Owned { conn, win, clipboard, targets: targets_atom, incr, data, generation })
+    Ok(Owned { conn, clipboard, targets: targets_atom, incr, data, generation })
 }
 
 pub(super) fn set(entries: Vec<(String, Vec<u8>)>) -> Result<()> {
@@ -105,7 +104,6 @@ struct IncrTransfer {
 
 fn serve(
     conn: &RustConnection,
-    win: Window,
     clipboard: Atom,
     targets_atom: Atom,
     incr: Atom,
@@ -195,7 +193,6 @@ fn serve(
         if transfers.len() < running {
             log::warn!("clipboard (X11): {} transfer(s) to other programs given up after 30 s", running - transfers.len());
         }
-        let _ = win;
     }
 }
 

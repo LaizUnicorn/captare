@@ -579,14 +579,12 @@ impl Psy {
         }
 
         self.ch[channel].entropy = pe;
-        let desired_bits_i;
         let mut desired_pe;
         {
             // calc_bit_demand needs &mut self; re-borrow afterwards.
             let bits = self.bitres.bits;
             let size = self.bitres.size;
-            desired_bits_i = self.calc_bit_demand(pe, bits, size, short);
-            let desired_bits = desired_bits_i as f32;
+            let desired_bits = self.calc_bit_demand(pe, bits, size, short) as f32;
             desired_pe = bits_to_pe(desired_bits);
             if bits > 0 {
                 desired_pe *= clipf(self.pe_previous / bits_to_pe(bits as f32), 1.0 / 1.15, 1.15);
@@ -727,7 +725,6 @@ impl Psy {
             w += 16;
         }
         pch.prev_band = pch.band;
-        let _ = desired_bits_i;
     }
 
     /// psy_lame_window: block switching for one channel. `la` is the look-ahead (None while

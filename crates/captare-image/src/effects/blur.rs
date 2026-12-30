@@ -272,7 +272,7 @@ pub(super) fn gaussian_blur(img: &RgbaImage, radius: u32) -> RgbaImage {
     let Some(pm) = to_pixmap(img) else { return img.clone() };
     let (w, h) = (img.width() as usize, img.height() as usize);
     let src = pm.data();
-    let pass = |src: &[u8], w: usize, h: usize| -> Vec<u8> {
+    let pass = |src: &[u8], w: usize| -> Vec<u8> {
         let mut out = vec![0u8; src.len()];
         out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
             for x in 0..w {
@@ -289,12 +289,11 @@ pub(super) fn gaussian_blur(img: &RgbaImage, radius: u32) -> RgbaImage {
                 }
             }
         });
-        let _ = h;
         out
     };
-    let a = pass(src, w, h);
+    let a = pass(src, w);
     let t = transpose(&a, w, h);
-    let b = pass(&t, h, w);
+    let b = pass(&t, h);
     let data = transpose(&b, h, w);
     let size = tiny_skia::IntSize::from_wh(w as u32, h as u32).expect("non-zero");
     match Pixmap::from_vec(data, size) {

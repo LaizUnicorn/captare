@@ -98,7 +98,7 @@ pub(super) fn rounded_corners(img: RgbaImage, radius: f32) -> RgbaImage {
 }
 
 /// Grow the canvas by `pad` on every side, filled with `color`.
-pub(super) fn expand(img: &RgbaImage, pad: u32, color: Rgba, _radius: f32) -> RgbaImage {
+pub(super) fn expand(img: &RgbaImage, pad: u32, color: Rgba) -> RgbaImage {
     if pad == 0 {
         return img.clone();
     }

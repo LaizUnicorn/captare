@@ -111,7 +111,7 @@ impl Editor {
             .children(right_controls.map(|c| c.pr_0()))
     }
 
-    fn status_bar(&self, zoom: f32, theme: &Theme) -> impl IntoElement + use<> {
+    fn status_bar(&self, theme: &Theme) -> impl IntoElement + use<> {
         let (w, h) = self.doc.output_size();
         let mut parts: Vec<String> = vec![format!("{w} × {h} px")];
         if let Some(p) = self.hover {
@@ -121,7 +121,6 @@ impl Editor {
         if !self.sel.is_empty() {
             parts.push(trn!("{n} Selected", "{n} Selected", self.sel.len()));
         }
-        let _ = zoom;
         if self.prefs.show_fps && self.frames.len() >= 2 {
             let span = self.frames.back().zip(self.frames.front()).map(|(b, a)| b.duration_since(*a).as_secs_f32()).unwrap_or(0.0);
             if span > 0.0 {
@@ -565,7 +564,7 @@ impl Render for Editor {
             .child(header)
             .when(self.show_toolbars, |d| d.child(props))
             .child(div().flex().flex_1().min_h_0().when(self.show_toolbars, |d| d.child(self.toolbar(&theme, cx))).child(canvas_host).children(bg_panel))
-            .when(self.show_toolbars, |d| d.child(self.status_bar(zoom, &theme)));
+            .when(self.show_toolbars, |d| d.child(self.status_bar(&theme)));
         crate::ui::csd::bare(root.children(menu), window, cx)
     }
 }

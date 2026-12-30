@@ -170,14 +170,13 @@ pub(super) fn apply(s: &Src, id: &str, p: &P) -> Option<RgbaImage> {
         "retro_sunset" => {
             let (k, lines) = (p.pc("strength"), p.on("lines"));
             let stops = [[0.16, 0.02, 0.35], [0.75, 0.1, 0.55], [1.0, 0.35, 0.35], [1.0, 0.75, 0.25]];
-            s.shade(|x, y, c| {
+            s.shade(|_, y, c| {
                 let t = y / s.h;
                 let mut sun = ramp(&stops, t);
                 let gap = (s.h / 26.0).max(3.0);
                 if lines && t > 0.5 && y.rem_euclid(gap) < gap * (t - 0.5) {
                     sun = times(sun, 0.35);
                 }
-                let _ = x;
                 mix(c, plus(times(sun, 0.35 + lum(c) * 0.8), c, 0.12), k)
             })
         }

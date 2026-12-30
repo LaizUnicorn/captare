@@ -587,8 +587,7 @@ impl Backend for WinBackend {
         window_shot(info, show_cursor)
     }
 
-    fn capture_window_interactive(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot> {
-        let _ = decorations;
+    fn capture_window_interactive(&self, show_cursor: bool, _decorations: bool) -> Result<WindowShot> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         // Wait for the button to be released first, then for a fresh click.
         let pressed = |vk: i32| unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };

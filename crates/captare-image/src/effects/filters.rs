@@ -10,7 +10,7 @@ pub(super) fn glow(img: &RgbaImage, size: u32, strength: f32, color: Rgba, gradi
         return img.clone();
     }
     let size = size.min(1000);
-    let canvas = expand(img, size, Rgba::TRANSPARENT, 0.0);
+    let canvas = expand(img, size, Rgba::TRANSPARENT);
     let blurred = if size > 0 { blur(&canvas, size as f32) } else { canvas };
     let (bw, bh) = blurred.dimensions();
     // Mask: alpha = blurred alpha * strength, colored by color or gradient.

@@ -1209,7 +1209,6 @@ fn parse_asc(asc: &[u8]) -> Option<(u32, u32)> {
                 let ext_ot = object_type(&mut gb)?;
                 if ext_ot == 5 && gb.bits(1)? == 1 {
                     ext_sr = sample_rate(&mut gb)?;
-                    let _ = ext_sr == sr;
                 }
                 break;
             }

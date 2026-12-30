@@ -1646,7 +1646,7 @@ impl HistoryWindow {
         if bulk || !show_preview {
             self.player = None;
         }
-        let preview = selected.filter(|_| show_preview).map(|e| if bulk { self.bulk_panel(&t, cx) } else { self.preview(&e, &t, window, cx) });
+        let preview = selected.filter(|_| show_preview).map(|e| if bulk { self.bulk_panel(&t, cx) } else { self.preview(&e, &t, cx) });
         let items = self.menu.open.and_then(|id| self.context_menu(id, cx));
         if items.is_none() {
             self.menu.close();

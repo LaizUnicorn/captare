@@ -924,8 +924,7 @@ impl MainWindow {
                     }
                 }
                 #[cfg(debug_assertions)]
-                if let Some((name, sub)) = mw.test_menu.clone().filter(|(n, _)| n == "history-context") {
-                    let _ = name;
+                if let Some((_, sub)) = mw.test_menu.clone().filter(|(n, _)| n == "history-context") {
                     let pick = mw.history.in_range(0..mw.history.len()).find(|e| e.best_url().is_some() && e.file_path.as_ref().is_some_and(|p| p.exists())).or(mw.history.get(0)).map(|e| e.id);
                     if let Some(id) = pick {
                         mw.menu.show(MenuKey::History(id), Anchor::Point(gpui::point(px(240.0), px(60.0))));

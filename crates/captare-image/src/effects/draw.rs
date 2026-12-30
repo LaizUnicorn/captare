@@ -170,11 +170,10 @@ pub(super) fn dash_for(style: DashStyle, width: f32) -> Option<StrokeDash> {
 
 pub(super) fn draw_border(img: &RgbaImage, kind: BorderType, size: u32, dash: DashStyle, color: Rgba, gradient: Option<&Gradient>) -> RgbaImage {
     let size = size.clamp(1, 4096);
-    let (base, inset) = match kind {
-        BorderType::Outside => (expand(img, size, Rgba::TRANSPARENT, 0.0), size as i64),
-        BorderType::Inside => (img.clone(), 0),
+    let base = match kind {
+        BorderType::Outside => expand(img, size, Rgba::TRANSPARENT),
+        BorderType::Inside => img.clone(),
     };
-    let _ = inset;
     let (w, h) = base.dimensions();
     let Some(mut pm) = to_pixmap(&base) else { return base };
     let half = size as f32 / 2.0;

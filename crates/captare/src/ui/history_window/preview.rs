@@ -3,7 +3,7 @@
 use super::*;
 
 impl HistoryWindow {
-    pub(super) fn preview(&mut self, e: &HistoryEntry, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn preview(&mut self, e: &HistoryEntry, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let id = e.id;
         let on_disk = self.on_disk.get(e).clone();
         let live_file = on_disk.file.clone();
@@ -326,7 +326,6 @@ impl HistoryWindow {
                     }))),
             );
         }
-        let _ = window;
         panel = panel.children(self.links_form(t, cx));
         panel = panel
             .child(meta_row(n_("Date"), e.created.format("%Y-%m-%d %H:%M:%S").to_string()))
