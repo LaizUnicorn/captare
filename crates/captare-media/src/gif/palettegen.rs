@@ -4,20 +4,13 @@
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 //!
 //! Defaults ported: `max_colors=256`, `reserve_transparent=1`, `transparency_color=lime`.
+//! The histogram is Captare's `stats_mode=diff`: after the first frame, only pixels that changed
+//! from one frame to the next.
 //! The input is RGB32 (BGRA bytes in memory, read as little-endian `0xAARRGGBB`).
 
 use super::palette::{ColorTable, Lab, lowbias32, oklab_int_to_srgb_u8, srgb_u8_to_oklab_int};
 use crate::types::{PixelFormat, VideoFrame};
 use std::cmp::Ordering;
-
-/// palettegen's `stats_mode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StatsMode {
-    /// `full`: histogram of every pixel of every frame.
-    Full,
-    /// `diff`: after the first frame, only pixels that changed from one frame to the next.
-    Diff,
-}
 
 const HIST_SIZE: usize = 1 << 15;
 const MAX_COLORS: usize = 256;
@@ -46,7 +39,6 @@ struct RangeBox {
 
 /// Builds the palette (pass 1 of Captare's GIF export).
 pub struct PaletteGen {
-    stats_mode: StatsMode,
     /// Colour to index into `entries` (which are in insertion order).
     table: ColorTable,
     entries: Vec<ColorRef>,
@@ -75,9 +67,15 @@ pub(crate) fn rgb32_pixels(f: &VideoFrame) -> Vec<u32> {
     v
 }
 
+impl Default for PaletteGen {
+    fn default() -> PaletteGen {
+        PaletteGen::new()
+    }
+}
+
 impl PaletteGen {
-    pub fn new(stats_mode: StatsMode) -> PaletteGen {
-        PaletteGen { stats_mode, table: ColorTable::new(), entries: Vec::new(), prev: None, width: 0, height: 0 }
+    pub fn new() -> PaletteGen {
+        PaletteGen { table: ColorTable::new(), entries: Vec::new(), prev: None, width: 0, height: 0 }
     }
 
     /// `color_inc`, for `n` pixels of the same colour in a row.
@@ -123,9 +121,7 @@ impl PaletteGen {
         }
         self.width = frame.width;
         self.height = frame.height;
-        if self.stats_mode == StatsMode::Diff {
-            self.prev = Some(cur);
-        }
+        self.prev = Some(cur);
     }
 
     /// Number of distinct colours counted so far.

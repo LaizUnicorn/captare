@@ -19,8 +19,8 @@ mod paletteuse;
 
 pub use apng::ApngWriter;
 pub use encoder::GifWriter;
-pub use palettegen::{PaletteGen, StatsMode};
-pub use paletteuse::{DiffMode, Dither, IndexedFrame, PaletteUse};
+pub use palettegen::PaletteGen;
+pub use paletteuse::{IndexedFrame, PaletteUse};
 
 use crate::types::{Rational, VideoFrame};
 use std::io::{Seek, Write};
@@ -36,7 +36,7 @@ where
     I: Iterator<Item = anyhow::Result<VideoFrame>>,
     F: FnMut() -> anyhow::Result<I>,
 {
-    let mut gen_ = PaletteGen::new(StatsMode::Diff);
+    let mut gen_ = PaletteGen::new();
     for f in source()? {
         let f = f?;
         anyhow::ensure!(f.width == width && f.height == height, "frame size {}x{} in a {width}x{height} GIF", f.width, f.height);
@@ -44,7 +44,7 @@ where
     }
     let pal = gen_.palette().ok_or_else(|| anyhow::anyhow!("GIF without frames"))?;
     drop(gen_);
-    let mut user = PaletteUse::new(pal, Dither::Bayer, 5, DiffMode::Rectangle);
+    let mut user = PaletteUse::new(pal);
     let mut gif = GifWriter::new(out, width, height, 0)?;
     for f in source()? {
         let f = f?;

@@ -1903,8 +1903,8 @@ fn each_picture(input: &Path, plan: &Plan, t: &Timing, cancel: &AtomicBool, each
 /// `split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:
 /// bayer_scale=5:diff_mode=rectangle -loop 0`, the pictures read twice.
 fn gif(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mut dyn FnMut(f64), cancel: &AtomicBool) -> Result<()> {
-    use crate::gif::{DiffMode, Dither, GifWriter, PaletteGen, PaletteUse, StatsMode};
-    let mut gen_ = PaletteGen::new(StatsMode::Diff);
+    use crate::gif::{GifWriter, PaletteGen, PaletteUse};
+    let mut gen_ = PaletteGen::new();
     let mut size = None;
     let mut sar = Rational::new(0, 1);
     // `-t` trims the filter_complex's output, after paletteuse: palettegen saw every picture
@@ -1920,7 +1920,7 @@ fn gif(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mut dyn 
     })?;
     let (Some((w, h)), Some(pal)) = (size, gen_.palette()) else { bail!("no pictures in the chosen part of {}", input.display()) };
     drop(gen_);
-    let mut user = PaletteUse::new(pal, Dither::Bayer, 5, DiffMode::Rectangle);
+    let mut user = PaletteUse::new(pal);
     let mut out = Some(GifWriter::new(create(output)?, w, h, 0)?);
     let done = each_picture(input, plan, t, cancel, &mut |p, tb| {
         let indexed = user.map(&p.pic);

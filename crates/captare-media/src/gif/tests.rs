@@ -383,27 +383,16 @@ fn gif_stage_times() {
     let clip = Clip::new(&ff, "testsrc2=s=800x600:r=25:d=4", 800, 600, 25);
     let frames: Vec<VideoFrame> = clip.frames().map(|f| f.unwrap()).collect();
     let t = Instant::now();
-    let mut g = PaletteGen::new(StatsMode::Diff);
+    let mut g = PaletteGen::new();
     for f in &frames {
         g.add_frame(f);
     }
     let pal = g.palette().unwrap();
     let t_gen = t.elapsed();
     let t = Instant::now();
-    let mut u = PaletteUse::new(pal, Dither::Bayer, 5, DiffMode::Rectangle);
+    let mut u = PaletteUse::new(pal);
     let idx: Vec<IndexedFrame> = frames.iter().map(|f| u.map(f)).collect();
     let t_use = t.elapsed();
-    let mut u2 = PaletteUse::new(pal, Dither::Bayer, 5, DiffMode::None);
-    let t = Instant::now();
-    for f in &frames {
-        u2.map(f);
-    }
-    let t_cold = t.elapsed();
-    let t = Instant::now();
-    for f in &frames {
-        u2.map(f);
-    }
-    eprintln!("paletteuse without diff_mode: cold cache {:.3}s, warm cache {:.3}s", t_cold.as_secs_f64(), t.elapsed().as_secs_f64());
     let t = Instant::now();
     let mut w = GifWriter::new(Vec::new(), 800, 600, 0).unwrap();
     for (i, f) in idx.iter().enumerate() {
