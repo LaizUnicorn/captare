@@ -853,7 +853,7 @@ impl Http {
 /// other control characters can't be sent: refused, as another try can't fix them.
 fn header_value(name: &str, v: &str) -> Result<http::HeaderValue> {
     let v = v.trim();
-    let json = v.starts_with('{') || v.starts_with('[');
+    let json = (v.starts_with('{') || v.starts_with('[')) && serde_json::from_str::<serde::de::IgnoredAny>(v).is_ok();
     // In JSON, a control character above ASCII goes as `\uXXXX` like any other.
     if v.chars().any(|c| c.is_control() && c != '\t' && (c.is_ascii() || !json)) {
         return Err(crate::Refused(format!("the value of header {name:?} has a line break or another control character")).into());
@@ -1339,6 +1339,9 @@ mod tests {
         assert!(crate::is_refused(&e) && !crate::is_retryable(&e));
         assert!(v("tab\there").is_ok());
         assert_eq!(v("{\"a\":\"\u{92}\"}").unwrap(), r#"{"a":"\u0092"}"#);
+        // A bracket alone doesn't make it JSON.
+        assert_eq!(v("[1] é.png").unwrap(), "[1] %C3%A9.png");
+        assert!(v("[1] a\u{92}").is_err());
     }
 
     #[test]

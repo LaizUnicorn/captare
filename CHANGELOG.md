@@ -3,6 +3,16 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Removed
+
+- The SendSpace, Lambda and Slexy destinations: none of the three services can be used any
+  more. If your settings still name one, choose another destination. Keys you saved for them
+  stay in `secrets.toml` until you delete their lines there
+- AI models that their providers have retired, or are about to, are no longer in the built-in
+  model lists
+
 ## 0.1.48 - 2026-12-29
 
 ### Fixed

@@ -85,6 +85,8 @@ fn settings_keep_loading_without(id: &str) {
     let mut registry = Registry::new(vec![]);
     registry.add_accounts(config.uploaders.keys().map(String::as_str));
     for dest in [id, &account] {
+        // Checked first: an uploader that came back would reach its real site.
+        assert!(registry.get(dest).is_none(), "{dest}");
         let e = upload(&registry, dest, &Env::new().ctx(), &text()).unwrap_err();
         assert!(crate::is_refused(&e), "{e:#}");
         assert!(e.to_string().contains(&format!("no destination {dest:?}")) && e.to_string().contains("choose another one"), "{e}");
