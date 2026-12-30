@@ -15,7 +15,10 @@ use std::sync::Mutex;
 pub fn media() -> Result<PathBuf, String> {
     let found = media_candidates().into_iter().find(|p| is_executable(p));
     note(" (Captare's own)", "captare-media", found.as_deref());
-    found.ok_or_else(|| "Captare's media helper (captare-media) is missing. Reinstall Captare.".into())
+    found.ok_or_else(|| {
+        // No package has it there yet, so installing again wouldn't help.
+        if cfg!(target_os = "macos") { "Recording and video tools aren't available on macOS yet." } else { "Captare's media helper (captare-media) is missing. Reinstall Captare." }.into()
+    })
 }
 
 fn media_candidates() -> Vec<PathBuf> {

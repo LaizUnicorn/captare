@@ -1899,6 +1899,9 @@ impl WatchFolder {
 impl Default for Config {
     fn default() -> Self {
         use HotkeyAction as A;
+        // Macs have no Print Screen key: theirs are macOS's own screenshot keys (Command+Shift+3
+        // and on) with Control for Command, which programs there rarely use.
+        let key = |key: &'static str, mac: &'static str| Some(if cfg!(target_os = "macos") { mac } else { key });
         Self {
             pin: PinSettings::default(),
             mouse_highlighter: MouseHighlighter::default(),
@@ -1911,13 +1914,13 @@ impl Default for Config {
             task: TaskSettings::default(),
             workflows: vec![
                 // ShareX's default shortcuts.
-                Workflow::new(A::Capture(CaptureKind::Region), Some("Ctrl+Print")),
-                Workflow::new(A::Capture(CaptureKind::Fullscreen), Some("Print")),
-                Workflow::new(A::Capture(CaptureKind::ActiveWindow), Some("Alt+Print")),
-                Workflow::new(A::ScreenRecord, Some("Shift+Print")),
-                Workflow::new(A::ScreenRecordGif, Some("Ctrl+Shift+Print")),
-                Workflow::new(A::Ocr, Some("Meta+Shift+T")),
-                Workflow::new(A::ScreenColorPicker, Some("Meta+Shift+C")),
+                Workflow::new(A::Capture(CaptureKind::Region), key("Ctrl+Print", "Ctrl+Shift+4")),
+                Workflow::new(A::Capture(CaptureKind::Fullscreen), key("Print", "Ctrl+Shift+3")),
+                Workflow::new(A::Capture(CaptureKind::ActiveWindow), key("Alt+Print", "Ctrl+Shift+5")),
+                Workflow::new(A::ScreenRecord, key("Shift+Print", "Ctrl+Shift+6")),
+                Workflow::new(A::ScreenRecordGif, key("Ctrl+Shift+Print", "Ctrl+Shift+7")),
+                Workflow::new(A::Ocr, key("Meta+Shift+T", "Ctrl+Shift+T")),
+                Workflow::new(A::ScreenColorPicker, key("Meta+Shift+C", "Ctrl+Shift+C")),
             ],
             effect_presets: vec![EffectPreset::new(
                 "Showcase",

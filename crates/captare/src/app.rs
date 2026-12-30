@@ -518,8 +518,7 @@ async fn register_hotkeys(
         }
     })
     .detach();
-    // Registration may block on a portal dialog; do it off the UI thread.
-    let registered = cx.background_spawn(async move {
+    let start = move || {
         captare_capture::hotkeys::HotkeyManager::start_with_changes(
             backend,
             bindings,
@@ -540,8 +539,13 @@ async fn register_hotkeys(
                 let _ = changes_tx.send_blocking(changes);
             },
         )
-    })
-    .await;
+    };
+    // Registration may block on a portal dialog; do it off the UI thread. macOS only takes
+    // hotkeys from that thread, which this task is on, and never waits.
+    #[cfg(not(target_os = "macos"))]
+    let registered = cx.background_spawn(async move { start() }).await;
+    #[cfg(target_os = "macos")]
+    let registered = start();
     cx.update(|cx| match registered {
         // Turned off, or asked for again, while the portal or the desktop was answering. Its
         // error says nothing about the one that counts either.

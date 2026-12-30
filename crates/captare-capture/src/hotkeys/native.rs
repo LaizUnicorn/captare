@@ -2,7 +2,8 @@
 //!
 //! Windows: the manager lives on a dedicated thread running a Win32 message loop.
 //! macOS: Carbon requires the main thread's run loop, so `start` must be called on the
-//! main thread (the UI event loop drives it); events are delivered from a helper thread.
+//! main thread (the UI event loop drives it); events are delivered from a helper thread,
+//! one for all managers, since they share one channel of events.
 
 use std::collections::HashMap;
 #[cfg(windows)]
@@ -35,7 +36,8 @@ fn to_hotkey(a: &Accelerator) -> Option<HotKey> {
 fn key_code(k: &str) -> Option<Code> {
     use Code::*;
     let c = match k {
-        "Print" => PrintScreen,
+        // Macs have no Print Screen: on a PC keyboard its key arrives as F13.
+        "Print" => if cfg!(target_os = "macos") { F13 } else { PrintScreen },
         "space" => Space,
         "Return" => Enter,
         "Escape" => Escape,
@@ -107,7 +109,43 @@ pub(crate) struct NativeHotkeys {
     #[cfg(target_os = "macos")]
     state: std::sync::Mutex<MacState>,
     #[cfg(target_os = "macos")]
-    ids: std::sync::Arc<std::sync::Mutex<HashMap<u32, String>>>,
+    keys: std::sync::Arc<Keys>,
+}
+
+/// What each hotkey of a manager does.
+#[cfg(target_os = "macos")]
+struct Keys {
+    ids: std::sync::Mutex<HashMap<u32, String>>,
+    cb: Callback,
+}
+
+/// The running manager's, for [`listen`].
+#[cfg(target_os = "macos")]
+static KEYS: std::sync::Mutex<Option<std::sync::Arc<Keys>>> = std::sync::Mutex::new(None);
+
+/// Run what [`KEYS`] says for every hotkey pressed from now on. Its thread is started once and
+/// stays: a second one would take events from the first.
+#[cfg(target_os = "macos")]
+fn listen() -> Result<()> {
+    static LISTENING: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    let mut listening = LISTENING.lock().map_err(|_| anyhow!("poisoned"))?;
+    if *listening {
+        return Ok(());
+    }
+    std::thread::Builder::new().name("captare-hotkeys".into()).spawn(|| {
+        while let Ok(ev) = GlobalHotKeyEvent::receiver().recv() {
+            if ev.state() != HotKeyState::Pressed {
+                continue;
+            }
+            let Some(keys) = KEYS.lock().ok().and_then(|k| k.clone()) else { continue };
+            let id = keys.ids.lock().ok().and_then(|m| m.get(&ev.id()).cloned());
+            if let Some(id) = id {
+                std::thread::spawn(move || (keys.cb)(id));
+            }
+        }
+    })?;
+    *listening = true;
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -243,22 +281,12 @@ impl NativeHotkeys {
     pub fn start(bindings: Vec<Binding>, cb: Callback) -> Result<NativeHotkeys> {
         let manager = GlobalHotKeyManager::new().map_err(|e| anyhow!("{e}"))?;
         let mut registered = Vec::new();
-        let ids = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
-        register(&manager, &mut registered, &mut ids.lock().unwrap(), &bindings)?;
-        let ids2 = ids.clone();
-        std::thread::Builder::new().name("captare-hotkeys".into()).spawn(move || {
-            let events = GlobalHotKeyEvent::receiver();
-            while let Ok(ev) = events.recv() {
-                if ev.state() == HotKeyState::Pressed {
-                    let id = ids2.lock().ok().and_then(|m| m.get(&ev.id()).cloned());
-                    if let Some(id) = id {
-                        let cb = cb.clone();
-                        std::thread::spawn(move || cb(id));
-                    }
-                }
-            }
-        })?;
-        Ok(NativeHotkeys { state: std::sync::Mutex::new(MacState { manager, registered }), ids })
+        let mut ids = HashMap::new();
+        register(&manager, &mut registered, &mut ids, &bindings)?;
+        let keys = std::sync::Arc::new(Keys { ids: std::sync::Mutex::new(ids), cb });
+        *KEYS.lock().map_err(|_| anyhow!("poisoned"))? = Some(keys.clone());
+        listen()?;
+        Ok(NativeHotkeys { state: std::sync::Mutex::new(MacState { manager, registered }), keys })
     }
 
     pub fn rebind(&self, bindings: Vec<Binding>) -> Result<()> {
@@ -273,8 +301,20 @@ impl NativeHotkeys {
         {
             let mut g = self.state.lock().map_err(|_| anyhow!("poisoned"))?;
             let MacState { manager, registered } = &mut *g;
-            let mut ids = self.ids.lock().map_err(|_| anyhow!("poisoned"))?;
+            let mut ids = self.keys.ids.lock().map_err(|_| anyhow!("poisoned"))?;
             register(manager, registered, &mut ids, &bindings)
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for NativeHotkeys {
+    fn drop(&mut self) {
+        // The manager releases the hotkeys. Not when another one runs already.
+        if let Ok(mut k) = KEYS.lock()
+            && k.as_ref().is_some_and(|k| std::sync::Arc::ptr_eq(k, &self.keys))
+        {
+            *k = None;
         }
     }
 }

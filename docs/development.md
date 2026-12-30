@@ -75,8 +75,9 @@ installer, also install [Inno Setup 6](https://jrsoftware.org/isinfo.php); for t
 [.NET SDK](https://dotnet.microsoft.com/download) and the WiX Toolset (see
 [Building packages](#9-building-packages)).
 
-**macOS** isn't supported for now. CI builds and tests the code there, without the media helper,
-but `packaging/macos` is only kept: nothing builds it, and releases have no macOS package.
+**macOS** isn't supported for now. CI builds and tests the code there without the media helper,
+so recording and the video tools don't work yet. It also builds a `.dmg` to try, but releases
+have no macOS package.
 
 ### Optional Programs Used at Run Time
 
@@ -316,9 +317,10 @@ folder, out of the binary, and refuses a binary that still contains them.
 | AppImage | `scripts/build-release.sh && scripts/build-appimage.sh` | Needs `appimagetool` and the type-2 runtime; see the script's header |
 | Flatpak | `scripts/build-flatpak.sh` | Needs `flatpak-builder` and the Freedesktop 26.08 SDK; see the script's header |
 | Windows | `cargo build --release -p captare -p captare-console` (the console launcher, installed as `captare.com`), then on its own `cargo build --release -p captare-media --features worker --bin captare-media`, then `iscc packaging\windows\captare.iss` | Writes `target\Captare-<version>-setup.exe`. The script above is for Linux: a build made this way names your folders, so leave published builds to CI |
+| macOS (to try, not released) | `packaging/macos/bundle.sh` | Run it on a Mac. Writes `target/Captare-<version>.dmg`, without the media helper. The app isn't notarized: after downloading one, run `xattr -dr com.apple.quarantine /Applications/Captare.app` to open it |
 | Windows (.msi) | `dotnet tool install --global wix --version 5.0.2`, then `wix build packaging\windows\captare.wxs -arch x64 -d Version=<version> -d BinDir=target\release -o target\Captare-<version>-x64.msi` | Needs the [.NET SDK](https://dotnet.microsoft.com/download) and the release builds above |
 
-Every package carries Captare's media helper, `captare-media`, built from source:
+Every package except the macOS one carries Captare's media helper, `captare-media`, built from source:
 `lib/captare/captare-media` on Linux (`/usr/lib/captare`, `/app/lib/captare` in the
 Flatpak, `usr/lib/captare` in the AppImage) and `captare-media.exe` beside `captare.exe`
 on Windows. Build it on its own, not in the same `cargo build` as `captare`: built
