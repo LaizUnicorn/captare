@@ -171,7 +171,7 @@ struct TrackState {
     default_duration_low: u64,
     default_duration_high: u64,
     /// Offset in the Tags buffer of the reserved DURATION SimpleTag.
-    duration_offset: Option<usize>,
+    duration_offset: usize,
     /// Offset in the Tracks buffer of a CodecPrivate reserved for later (AV1 without av1C).
     codecpriv_offset: usize,
     codecpriv_size: u32,
@@ -229,7 +229,7 @@ pub struct MkvWriter<W: Write + Seek> {
     seekhead_entries: Vec<(u32, u64)>,
     info: EbmlBuf,
     info_pos: u64,
-    duration_offset: Option<usize>,
+    duration_offset: usize,
     tracks_buf: EbmlBuf,
     tracks_pos: u64,
     tags: Option<EbmlBuf>,
@@ -310,7 +310,7 @@ impl<W: Write + Seek> MkvWriter<W> {
                 has_cue: false,
                 default_duration_low: 0,
                 default_duration_high: 0,
-                duration_offset: None,
+                duration_offset: 0,
                 codecpriv_offset: 0,
                 codecpriv_size: 0,
                 needs_av1c: false,
@@ -328,7 +328,7 @@ impl<W: Write + Seek> MkvWriter<W> {
             seekhead_entries: Vec::new(),
             info: EbmlBuf::new(),
             info_pos: 0,
-            duration_offset: None,
+            duration_offset: 0,
             tracks_buf: EbmlBuf::new(),
             tracks_pos: 0,
             tags: None,
@@ -415,13 +415,9 @@ impl<W: Write + Seek> MkvWriter<W> {
             info.put_string(ID_MUXINGAPP, "Lavf");
             info.put_string(ID_WRITINGAPP, "Lavf");
         }
-        self.duration_offset = Some(info.len());
-        let metadata_duration = self.metadata_duration();
-        if metadata_duration > 0 {
-            info.put_float(ID_DURATION, rescale(metadata_duration, 1000, 1_000_000) as f64);
-        } else {
-            info.put_void(11);
-        }
+        self.duration_offset = info.len();
+        // Room for the Duration, which `finish` writes.
+        info.put_void(11);
         self.info_pos = self.master_tentative(&mut h, ID_INFO, &info.data.clone());
         self.info = info;
 
@@ -443,7 +439,7 @@ impl<W: Write + Seek> MkvWriter<W> {
             let uid = self.tracks[i].uid;
             self.write_tag(&md, &mut tags, DURATION_SIMPLETAG_SIZE, Some(uid));
             let t = tags.as_ref().map(|t| t.len()).unwrap_or(0);
-            self.tracks[i].duration_offset = Some(t - DURATION_SIMPLETAG_SIZE);
+            self.tracks[i].duration_offset = t - DURATION_SIMPLETAG_SIZE;
         }
         if let Some(t) = tags {
             self.tags_pos = self.master_tentative(&mut h, ID_TAGS, &t.data.clone());
@@ -452,29 +448,6 @@ impl<W: Write + Seek> MkvWriter<W> {
 
         self.emit(&h.data)?;
         Ok(())
-    }
-
-    /// `get_metadata_duration`: a DURATION tag of the streams, in microseconds.
-    fn metadata_duration(&self) -> i64 {
-        let mut max = 0;
-        for (k, v) in &self.opts.metadata {
-            if k.eq_ignore_ascii_case("duration")
-                && let Some(us) = parse_duration_us(v)
-                && us > 0
-            {
-                return us;
-            }
-        }
-        for t in &self.tracks {
-            for (k, v) in &t.opts.metadata {
-                if k.eq_ignore_ascii_case("duration")
-                    && let Some(us) = parse_duration_us(v)
-                {
-                    max = max.max(us);
-                }
-            }
-        }
-        max
     }
 
     /// `mkv_write_tag`: one Tag element (targets, simple tags, reserved room).
@@ -961,11 +934,10 @@ impl<W: Write + Seek> MkvWriter<W> {
         self.out.write_all(&sh)?;
 
         // Info with the duration.
-        if let Some(off) = self.duration_offset {
-            let mut d = EbmlBuf::new();
-            d.put_float(ID_DURATION, self.duration as f64);
-            self.info.data[off..off + d.len()].copy_from_slice(&d.data);
-        }
+        let mut d = EbmlBuf::new();
+        d.put_float(ID_DURATION, self.duration as f64);
+        let off = self.duration_offset;
+        self.info.data[off..off + d.len()].copy_from_slice(&d.data);
         let mut out = EbmlBuf::new();
         self.master_crc32(&mut out, ID_INFO, &self.info.data, 0);
         self.out.seek(SeekFrom::Start(self.info_pos))?;
@@ -978,7 +950,6 @@ impl<W: Write + Seek> MkvWriter<W> {
 
         if let Some(mut tags) = self.tags.take() {
             for st in &self.tracks {
-                let Some(off) = st.duration_offset else { continue };
                 let secs = st.duration as f64 / 1000.0;
                 let mut s = EbmlBuf::new();
                 let m = s.start_master(ID_SIMPLETAG, 2 + 1 + 8 + 23);
@@ -987,6 +958,7 @@ impl<W: Write + Seek> MkvWriter<W> {
                 text.resize(DURATION_STRING_LENGTH, 0);
                 s.put_binary(ID_TAGSTRING, &text);
                 s.end_master(m);
+                let off = st.duration_offset;
                 tags.data[off..off + s.len()].copy_from_slice(&s.data);
             }
             let mut out = EbmlBuf::new();
@@ -1004,37 +976,6 @@ impl<W: Write + Seek> MkvWriter<W> {
 fn format_duration(secs: f64) -> String {
     let whole = secs as i64;
     format!("{:02}:{:02}:{:012.9}", whole / 3600, (whole / 60) % 60, secs % 60.0)
-}
-
-/// `av_parse_time(.., duration = 1)` for the `[-][HH:]MM:SS[.m...]` / `S[.m...]` forms.
-fn parse_duration_us(s: &str) -> Option<i64> {
-    let s = s.trim_end_matches('\0').trim();
-    let (neg, s) = match s.strip_prefix('-') {
-        Some(r) => (true, r),
-        None => (false, s),
-    };
-    let (int_part, frac) = match s.find('.') {
-        Some(i) => (&s[..i], &s[i + 1..]),
-        None => (s, ""),
-    };
-    let parts: Vec<&str> = int_part.split(':').collect();
-    if parts.is_empty() || parts.len() > 3 || parts.iter().any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
-        return None;
-    }
-    let mut secs: i64 = 0;
-    for p in &parts {
-        secs = secs.checked_mul(60)?.checked_add(p.parse::<i64>().ok()?)?;
-    }
-    let mut us = secs.checked_mul(1_000_000)?;
-    let mut mul = 100_000;
-    for b in frac.bytes() {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        us += (b - b'0') as i64 * mul;
-        mul /= 10;
-    }
-    Some(if neg { -us } else { us })
 }
 
 fn rescale(a: i64, b: i64, c: i64) -> i64 {
