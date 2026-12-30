@@ -368,18 +368,11 @@ fn pushbullet_three_steps() {
 }
 
 #[test]
-fn lambda_imgfish_sul() {
-    let (base, rx) = serve(3, |r| match r.path.as_str() {
-        "/api/upload" => Reply::ok(r#"{"url":"abc.png"}"#),
+fn imgfish_sul() {
+    let (base, rx) = serve(2, |r| match r.path.as_str() {
         "/up" => Reply::ok(r#"{"link":"https://img.fish/abc.png","destroy":"https://img.fish/d/abc"}"#),
         _ => Reply::ok(r#"{"protocol":"https://","domain":"s-ul.eu","filename":"AbC","extension":".png"}"#),
     });
-    let env = env_with(&base, &[("url", "https://lambda.sx/")], &[("lambda.api_key", "LK")]);
-    assert_eq!(run("lambda", &env, &png()).unwrap().url.as_deref(), Some("https://lambda.sx/abc.png"));
-    let req = rx.recv().unwrap();
-    assert_eq!(req.method, "PUT");
-    assert_eq!(text_part(&parts(&req), "api_key"), "LK");
-
     let env = env_with(&base, &[], &[("imgfish.api_key", "FK")]);
     let r = run("imgfish", &env, &png()).unwrap();
     assert_eq!(r.deletion_url.as_deref(), Some("https://img.fish/d/abc"));
@@ -391,6 +384,11 @@ fn lambda_imgfish_sul() {
     let p = parts(&rx.recv().unwrap());
     assert_eq!(text_part(&p, "key"), "SK");
     assert_eq!(text_part(&p, "wizard"), "true");
+}
+
+#[test]
+fn lambda_is_gone() {
+    settings_keep_loading_without("lambda");
 }
 
 #[test]

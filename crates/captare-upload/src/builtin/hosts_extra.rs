@@ -1,12 +1,11 @@
 //! More image/file hosts from ShareX: ImageShack, Flickr, vgy.me, Puush, MediaFire,
-//! Pushbullet, Lambda, img.fish, Streamable, s-ul.eu, transfer.sh.
+//! Pushbullet, img.fish, Streamable, s-ul.eu, transfer.sh.
 
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use captare_core::config::Secrets;
 use captare_core::logs::hide_values;
-use ureq::http::Method;
 
 use super::{base, json_str, need};
 use crate::http::{pct, snippet, Request};
@@ -604,38 +603,6 @@ impl Uploader for Pushbullet {
             bail!("Pushbullet push failed: {}", snippet(&p.body));
         }
         Ok(UploadResult::with_url("Pushbullet", file_url, &p.body))
-    }
-}
-
-// ------------------------------------------------------------------------------ Lambda
-
-pub struct Lambda;
-
-impl Uploader for Lambda {
-    fn id(&self) -> String {
-        "lambda".into()
-    }
-    fn name(&self) -> String {
-        "Lambda".into()
-    }
-    fn kinds(&self) -> Vec<DataKind> {
-        ALL_FILES.to_vec()
-    }
-    fn fields(&self) -> Vec<SettingField> {
-        vec![
-            SettingField::new("api_key", "API Key", Secret),
-            SettingField::new("url", "Domain", Choice(vec!["https://lbda.net/".into(), "https://lambda.sx/".into()])).default("https://lbda.net/"),
-        ]
-    }
-    fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
-        has_fields("lambda", o, s, &["api_key"], &[])
-    }
-    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
-        let m = Multipart::new().text("api_key", need(ctx.secret("lambda", "api_key"), "Lambda API key")?).data("file", data);
-        let r = ctx.send(Request::new(Method::PUT, format!("{}/api/upload", ctx.api("https://lbda.net"))).multipart(m))?;
-        let v = r.json()?;
-        let path = json_str(&v, &["url"]).ok_or_else(|| anyhow!("Lambda: {}", v.get("errors").map(|e| e.to_string()).unwrap_or_else(|| snippet(&r.body))))?;
-        Ok(UploadResult::with_url("Lambda", format!("{}/{}", base(&ctx.opt_or("url", "https://lbda.net/")), path.trim_start_matches('/')), &r.body))
     }
 }
 
