@@ -5,8 +5,8 @@ statics and in the app state. This page lists them as state machines: the states
 always hold (the invariants), and what moves each one from state to state.
 
 Read the section of a machine before you change its code, and update it in the same change.
-The [last section](#problems-found) lists the wrong states the code could reach when this
-page was written, with the evidence and what became of each.
+The [last section](#known-and-left-as-they-are) lists the wrong states the code can still
+reach, and why they are left.
 
 - [Rules They Share](#rules-they-share)
 - [Recording](#recording)
@@ -22,7 +22,7 @@ page was written, with the evidence and what became of each.
 - [Updates](#updates)
 - [Backups and Archiving](#backups-and-archiving)
 - [Jobs in Windows](#jobs-in-windows)
-- [Problems Found](#problems-found)
+- [Known and Left as They Are](#known-and-left-as-they-are)
 
 ## Rules They Share
 
@@ -356,91 +356,13 @@ are Idle or Busy, with a cancel flag for each job. A job started while the windo
 ignored: its buttons are off. A late result is told apart by its cancel flag's identity or by
 a counter (`load_gen`, `preview_gen`, `generation`) and is dropped.
 
-## Problems Found
-
-Found in a review of commit `90d5cba` by reading the code. Line numbers are those of that
-commit. "Test" names the regression test. Each of these tests was seen to fail with its fix
-taken out, except those marked with a star: they test a part that the old code didn't have.
-
-**Not covered in depth:** the annotation editor's undo and selection states, the video
-player, the X11 clipboard, the Windows and macOS recorders and shortcut backends, and the
-media helper's own process. A bug there is not ruled out.
-
-### Issue 1: Recordings Meet Each Other (high: a recording is lost or goes on unseen)
-
-| Wrong state | How it is reached | Evidence | Status |
-| --- | --- | --- | --- |
-| The recorder of one recording is replaced, killed or stopped by another | Pause, stop, then record again while the pause is still ending. `stop` waits for the lock in the background, but recording counts as ended at once, and all recordings shared one slot | `state.rs:22`; `ui/recording.rs:676` takes, `:448` overwrites | Fixed. Test: `a_recording_still_being_stopped_never_gets_the_next_ones_recorder`* |
-| The end of one recording stops or cancels the next | The first one's watcher saw its recorder end while it was being stopped, and called `stop` for whatever was current | `ui/recording.rs:560` | Fixed, same test* |
-| "Cancelled" was answered, but the recording runs | A cancel between the background check and the step that makes the recording current | `ui/recording.rs:444` checks, `:475` sets | Fixed. Test: `a_cancel_while_the_recorder_is_put_in_place_still_counts` |
-
-### Issue 2: Restart Leaves No Captare Running (high)
-
-| Wrong state | How it is reached | Evidence | Status |
-| --- | --- | --- | --- |
-| Neither the old nor the new process runs | Restart during a recording that takes over 30 seconds to finish. The new process was started first and gave up waiting | `app.rs:1069` and `:1030`; `ipc.rs:55` | Fixed: the recording is saved first. No automated test, as it needs two running processes |
-| The same, when the recording couldn't be finished in 5 minutes | The new process was started after the wait, and then quitting waited once more | `quit_app` in the first version of this fix | Fixed: `shut_down` waits for nothing. No automated test |
-| A Quit is ignored, or a failed restart leaves commands and checks turned off | Quit while a restart waits | `finish_then`: only the first request counted | Fixed: the later one counts, and `stay_running` takes everything back. No automated test |
-| Captare can't be quit any more | A restart that failed after its wait would have left `QUITTING` (now `THEN`) set. Only reachable with the fix above | `ui/recording.rs:183` | Prevented in the same change |
-
-### Issue 3: Old Sign-In Tokens Come Back (high: signs in again after Sign Out)
-
-| Wrong state | How it is reached | Evidence | Status |
-| --- | --- | --- | --- |
-| Signed in again after Sign Out, or the old account's tokens over the new one's | Sign out, or in to another account, during an upload that renewed its token. The result was stored without a look at what is stored now | `ui/tools_remote/mod.rs:83`, `headless.rs:748` | Fixed. Test: `renewed_tokens_are_kept_only_for_the_sign_in_they_come_from` |
-| A spent refresh token is stored | Two uploads: the slow one renewed first and ends last. With services whose refresh tokens work once (Box), the sign-in is dead after the next start | the same | Fixed, same test |
-| A renewed token is lost | Quit during the upload that renewed it: it was saved only once the upload ended. With Box, the sign-in is dead | `pipeline.rs:1992` | Fixed: saved within a moment, and again before quitting. Test: `refreshed_tokens_survive_a_failed_upload` |
-
-### Issue 4: Integrity Checks Accuse Good Files or Never End (medium)
-
-| Wrong state | How it is reached | Evidence | Status |
-| --- | --- | --- | --- |
-| A good file is marked damaged | It is saved again or accepted while a check reads it: the old verdict was written to the new record | `integrity.rs:114`, `:254` | Fixed. Test: `a_check_says_nothing_about_a_file_written_meanwhile` |
-| The same, from two quick saves | The hash of the first contents was stored with the size and date of the second | `integrity.rs:31` | Fixed. Test: `a_file_written_again_while_its_hash_is_taken_isnt_damaged` |
-| The same, for a file put back during a check | It has its recorded size and date again when the check ends, but another version was read | `integrity.rs:114` | Fixed. Test: `a_file_put_back_during_a_check_isnt_damaged` |
-| The old contents' hash with the new file's date | `captare capture --upload`: the hash was recorded after the upload, whatever had happened to the file by then | `cli/capture.rs:145` | Fixed. Test: `a_file_changed_before_its_hash_is_recorded_gets_none` |
-| A run never ends | The database can't be written (a full disk): the same files stay due, and are read again and again | `integrity.rs:224`, `:254` ignore the error | Fixed. Test: `a_run_ends_when_its_results_cant_be_kept` |
-| New settings are ignored until the next start | The period is changed during a run: the new plan was dropped, or replaced by one with the old period | `integrity.rs:179`, `:189` | Fixed. Test: `a_change_during_a_run_is_not_lost` |
-| The same, after Reload Config | It replaced the settings without a new plan | `app.rs:715` | Fixed. No test of its own |
-
-### Issue 5: Shortcut Registrations Overtake Each Other (medium: shortcuts stop working)
-
-| Wrong state | How it is reached | Evidence | Status |
-| --- | --- | --- | --- |
-| Older keys stay registered while Settings shows the new ones | Two quick changes on Linux: both ran in the background in no fixed order | `app.rs:426` | Fixed. Test: `shortcut_registrations_take_turns_and_only_the_newest_counts` |
-| Shortcuts look on but do nothing | Two registrations at once: the replaced one was dropped last and released the keys the newer one had taken | `Drop` in `hotkeys/kglobalaccel.rs`; X11 grabs | Fixed, same test |
-| An error is shown for shortcuts that work or are off | A replaced registration failed late (the portal can take 2 minutes) | `app.rs:480` | Fixed, same rule |
-| Applying keys fails until Captare restarts | The portal service restarted: its thread had ended, and every change went to it | `hotkeys/portal.rs:121` | Fixed. Test: `a_portal_that_went_away_is_noticed`*. Until keys are applied again, the shortcuts stay off |
-| A portal dialog nobody answers holds up every later change | Changing keys waited without a limit | `hotkeys/portal.rs:37` | Fixed: 2 minutes, as at the start, for changes and for the desktop's dialog. Tests: `a_portal_that_does_not_answer_is_given_up`*, `a_change_that_waits_when_the_portal_goes_away_is_answered`* |
-| New keys count as taken by another program | The old registration still held them: on X11 and Windows its thread released them only after the drop | `Drop` in `hotkeys/x11.rs`, `hotkeys/native.rs` | Fixed, though never seen to happen. Test: `dropped_shortcuts_are_waited_for`* |
-
-### Issue 6: Stopped Uploads Go On (medium)
-
-| Wrong state | How it is reached | Evidence | Status |
-| --- | --- | --- | --- |
-| An upload stopped by the user starts again a second later | Try Again on one that is due, then Stop All Uploads: the result was ignored | `unsent.rs:552` | Fixed. Test: `stopping_puts_a_due_upload_off` |
-| A run of unsent uploads goes on | Stop All Uploads while the next file is looked for, or while the link of the one before is shortened | `unsent.rs:503` | Fixed. Test: `stopping_puts_a_due_upload_off` |
-| An upload runs on after Stop All Uploads | It was stopped after it got its slot, but before its thread began and registered its flag | `pipeline.rs:2013`, `:2237`, `:2265` | Fixed. Test: `an_upload_stopped_before_it_began_does_not_run` |
-
-### Issue 7: An Accepted Update Isn't Installed (low)
-
-| Wrong state | How it is reached | Evidence | Status |
-| --- | --- | --- | --- |
-| "Download and Install" does nothing | A scheduled check ran at that moment: only the log said so | `updater.rs:713` | Fixed: `CHECKING` is a lock now, and the download waits for it. No test of its own |
-
-### Issue 8: Discarding a Recording Deletes Another Program's File (low)
-
-| Wrong state | How it is reached | Evidence | Status |
-| --- | --- | --- | --- |
-| Another program's file is deleted | It gets the recording's name while a GIF, or a video with sound, is recorded: that is written to its name only at the end, but discarding deleted the name | `record/mod.rs:631` | Fixed. Test: `a_discarded_recording_deletes_only_what_it_wrote` |
-
-### Known and Left as They Are
+## Known and Left as They Are
 
 These are reachable, but harmless or rare. Each would need a decision or a larger change.
 
 | What | Why it is left |
 | --- | --- |
-| Such a file is overwritten when the recording is finished | It needs the same name within the same minutes, and the name has the time in it |
+| A file that another program saves under the name of a GIF, or of a video with sound, while it is recorded is overwritten when the recording is finished | It needs the same name within the same minutes, and the name has the time in it |
 | `captare upload` ended with Ctrl+C loses a token it had just renewed | Needs a hook in every command. The app itself saves it at once |
 | A capture with a delay checks for an open overlay before the delay, so it can show an overlay that opened meanwhile | The picture shows what was on the screen |
 | A scrolling capture and a recording can run at once | Useful to some; neither harms the other's file |
