@@ -110,8 +110,7 @@ impl Preset {
     }
 }
 
-/// What to make, as Captare's `ConvertOptions` (without the VA-API switch: encoding is
-/// always in software).
+/// What to make, as Captare's `ConvertOptions`. Encoding is always in software.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     pub preset: Preset,

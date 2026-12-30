@@ -156,13 +156,11 @@ pub struct ConvertOptions {
     pub width: Option<u32>,
     pub start_secs: Option<f64>,
     pub end_secs: Option<f64>,
-    /// Try VA-API hardware encoding for H.264/H.265 (falls back to software).
-    pub hardware: bool,
 }
 
 impl Default for ConvertOptions {
     fn default() -> Self {
-        Self { preset: ConvertPreset::Mp4H264, quality: 23, fps: None, width: None, start_secs: None, end_secs: None, hardware: false }
+        Self { preset: ConvertPreset::Mp4H264, quality: 23, fps: None, width: None, start_secs: None, end_secs: None }
     }
 }
 
@@ -236,9 +234,6 @@ pub fn convert(input: &Path, output: &Path, opts: &ConvertOptions, progress: &dy
     };
     let helper = media()?;
     log::info!("converting {} to {} ({:?})", input.display(), output.display(), opts.preset);
-    if opts.hardware {
-        log::debug!("converting without the graphics card: the conversions are made in software");
-    }
     let (input, output) = (std::path::absolute(input)?, std::path::absolute(output)?);
     let mut c = proc::tool_command(&helper);
     c.args(build_convert_args(&input, &output, opts));
