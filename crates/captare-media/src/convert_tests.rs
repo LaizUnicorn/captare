@@ -228,7 +228,7 @@ fn case(input: &'static str, preset: Preset, f: impl FnOnce(&mut Options)) -> Ca
     Case { input, o, no_language: false }
 }
 
-/// Video and sound compared per output; prints one line per case for the notes.
+/// Video and sound compared per output.
 fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
     let ext = match c.o.preset {
         Preset::Mp4H264 | Preset::Mp4H265 => "mp4",
@@ -241,9 +241,7 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
         Preset::Wav => "wav",
     };
     let (want, got) = (ff.path(&format!("ff{idx}.{ext}")), ff.path(&format!("ours{idx}.{ext}")));
-    let t0 = std::time::Instant::now();
     ours(input, &got, &c.o).unwrap_or_else(|e| panic!("case {idx} {:?}: {e:#}", c.o));
-    let ms = t0.elapsed().as_millis();
     let mut args = captare_args(input, &want, &c.o);
     if c.o.preset == Preset::Mp4H264 && c.input != "tone.wav" {
         // As our side under test was set up (see x264_banner::asm).
@@ -269,13 +267,8 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
         run_ff(ff, &args);
     }
     let label = format!("#{idx} {} {} q{} fps {:?} width {:?} start {:?} end {:?}", c.input, c.o.preset.name(), c.o.quality, c.o.fps, c.o.width, c.o.start, c.o.end);
-    let mut notes = Vec::new();
     let (dw, dg) = (duration_line(ff, &want), duration_line(ff, &got));
-    notes.push(format!("ffmpeg [{dw}] ours [{dg}]"));
     let (wb, gb) = (std::fs::read(&want).unwrap(), std::fs::read(&got).unwrap());
-    if wb == gb {
-        notes.push("file byte-identical".into());
-    }
     let has_video = c.o.preset.video() && c.input != "tone.wav";
     if has_video {
         match c.o.preset {
@@ -286,8 +279,6 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
                 // which takes out that revision alone.
                 let lines = |v: Vec<String>| if h264 { v.iter().map(|l| l.split(',').enumerate().filter(|(i, _)| !matches!(i, 3 | 4)).map(|(_, f)| f).collect::<Vec<_>>().join(",")).collect() } else { v };
                 let (pw, pg) = (lines(packets(ff, &want, "0:v")), lines(packets(ff, &got, "0:v")));
-                let same = pw.iter().zip(&pg).filter(|(a, b)| a == b).count();
-                notes.push(format!("video packets {}/{} identical (ffmpeg {})", same, pg.len(), pw.len()));
                 if pw != pg {
                     for (i, (a, b)) in pw.iter().zip(&pg).enumerate().filter(|(_, (a, b))| a != b).take(3) {
                         eprintln!("  packet {i}: ffmpeg {a} / ours {b}");
@@ -305,12 +296,9 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
                 let (ew, eg) = (elementary(ff, &want, fmt), elementary(ff, &got, fmt));
                 let (ew, eg) = if h264 { (crate::x264_banner::annex_b(&ew), crate::x264_banner::annex_b(&eg)) } else { (ew, eg) };
                 assert!(ew == eg, "{label}: the {fmt} elementary streams differ");
-                notes.push(format!("{fmt} elementary stream identical"));
             }
             Preset::Mp4H265 => {
                 let (pw, pg) = (picture_md5(ff, &want, "yuv420p"), picture_md5(ff, &got, "yuv420p"));
-                let same = pw.iter().zip(&pg).filter(|(a, b)| a == b).count();
-                notes.push(format!("decoded pictures {}/{} identical (ffmpeg {})", same, pg.len(), pw.len()));
                 let ts = |v: &[String]| v.iter().map(|l| l.splitn(3, ',').take(2).collect::<Vec<_>>().join(",")).collect::<Vec<_>>();
                 assert_eq!(ts(&packets(ff, &want, "0:v")), ts(&packets(ff, &got, "0:v")), "{label}: packet timing differs");
                 assert_eq!(pw, pg, "{label}: decoded pictures differ");
@@ -320,8 +308,6 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
             }
             Preset::Apng => {
                 let (pw, pg) = (picture_md5(ff, &want, "rgb24"), picture_md5(ff, &got, "rgb24"));
-                let same = pw.iter().zip(&pg).filter(|(a, b)| a == b).count();
-                notes.push(format!("decoded pictures {}/{} identical (ffmpeg {})", same, pg.len(), pw.len()));
                 assert_eq!(pw, pg, "{label}: decoded APNG pictures differ");
             }
             _ => {
@@ -330,7 +316,6 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
                 // yuv420p by FFmpeg) each against the input's own pictures.
                 let (pw, pg) = (pictures(ff, &want), pictures(ff, &got));
                 let p = psnr(&pw, &pg);
-                notes.push(format!("decoded {} vs {} bytes, PSNR {p:.2} dB", pg.len(), pw.len()));
                 assert_eq!(pw.len(), pg.len(), "{label}: picture count");
                 if libaom || c.o.preset == Preset::Webp {
                     let src = ff.path(&format!("src{idx}.nut"));
@@ -341,7 +326,6 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
                     run_ff(ff, &a);
                     let sp = pictures(ff, &src);
                     let (ours, theirs) = (psnr(&sp, &pg), psnr(&sp, &pw));
-                    notes.push(format!("PSNR vs source: ours {ours:.2} dB, ffmpeg's{} {theirs:.2} dB", if libaom { " (libaom: no SVT-AV1 in it)" } else { "" }));
                     // WebP: the same yuv420p pictures reach libwebp (the H.264 cases prove
                     // the scaled YUV identical); the reference's libwebp build differs from
                     // ours, so its VP8 partitions differ by a few bits.
@@ -366,12 +350,6 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
     if has_audio {
         let (sw, sg) = (sound(ff, &want), sound(ff, &got));
         let s = snr(&sw, &sg);
-        let identical_pkts = if ext == "wav" { None } else { Some(packets(ff, &want, "0:a") == packets(ff, &got, "0:a")) };
-        notes.push(format!("sound {} vs {} samples, SNR vs ffmpeg {s:.1} dB{}", sg.len(), sw.len(), match identical_pkts {
-            Some(true) => ", packets identical",
-            Some(false) => ", packets differ",
-            None => "",
-        }));
         // (A cut Matroska file's holes are within 1 ms, see below.)
         let rounded = c.input.starts_with("hole") && !c.input.ends_with(".mp4") && c.o.start.is_some();
         assert!(sw.len().abs_diff(sg.len()) <= if rounded { 48 * 2 } else { 0 }, "{label}: sound length {} and {}", sw.len(), sg.len());
@@ -383,7 +361,6 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
             let src: Vec<f32> = ff.run(&["-v", "error", "-i", input, "-map", "0:a", "-ar", &rate, "-f", "f32le", "-"]).as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
             let n = src.len().min(sw.len());
             let (ours, theirs) = (snr(&src[..n], &sg[..n]), snr(&src[..n], &sw[..n]));
-            notes.push(format!("SNR vs source: ours {ours:.1} dB, ffmpeg's {theirs:.1} dB"));
             assert!(ours >= theirs - 0.5, "{label}: SNR vs source ours {ours:.1}, ffmpeg's {theirs:.1}");
         } else if rounded && s < 30.0 {
             // Matroska's times are whole milliseconds: FFmpeg cuts the sound at those, ours at
@@ -393,7 +370,6 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
             let near = |w: &[f32], g: &[f32]| (0..=48 * ch).step_by(ch).flat_map(|d| [snr(&w[d..], g), snr(w, &g[d..])]).fold(f64::MIN, f64::max);
             let (before, after) = (48000 * 2 / 5 * ch, 48000 * 7 / 10 * ch);
             let (a, b) = (near(&sw[..before], &sg[..before]), near(&sw[after..], &sg[after..]));
-            notes.push(format!("lined up: SNR {a:.1} dB before the hole, {b:.1} dB after"));
             assert!(a.min(b) >= 25.0, "{label}: lined up SNR {a:.1} and {b:.1}");
         } else {
             assert!(s >= 30.0, "{label}: SNR {s:.1}");
@@ -419,7 +395,6 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
         lw = lw.into_iter().map(|l| l.replacen("(und)", "", 1)).collect();
     }
     assert_eq!(lw, lg, "{label}: stream descriptions differ");
-    eprintln!("RESULT {label} | {} | {ms} ms", notes.join("; "));
 }
 
 #[test]
@@ -535,7 +510,6 @@ fn aac_sources_convert_like_ffmpeg() {
         let opus_refused = *name == "he_51.mp4";
         if opus_refused {
             let err = ours(path, &ff.path("refused.opus"), &Options::new(Preset::Opus)).unwrap_err().to_string();
-            eprintln!("RESULT {name} opus refused: {err}");
             assert!(err.contains("FL+FR+FC+LFE+FLC+FRC"), "{err}");
             let exe = std::env::var_os("CAPTARE_REF_FFMPEG").unwrap_or("ffmpeg".into());
             for (codec, says) in [("libopus", "Invalid channel layout"), ("aac", "Unsupported channel layout")] {
@@ -567,7 +541,6 @@ fn aac_sources_convert_like_ffmpeg() {
         let want = s16(ff.run(&["-v", "error", "-i", path, "-ss", "1.300", "-t", "1.800", "-f", "s16le", "pipe:1"]));
         let got = s16(ff.run(&["-v", "error", "-i", &cut, "-f", "s16le", "pipe:1"]));
         let worst = got.iter().zip(&want).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap_or(0);
-        eprintln!("RESULT #{i} {name} wav cut 1.3-3.1 | {} vs {} samples, worst {worst} against the whole decode cut", got.len(), want.len());
         assert_eq!(got.len(), want.len(), "#{i} {name}: cut length");
         assert!(worst <= 1, "#{i} {name}: cut off by {worst}");
         i += 1;
@@ -579,7 +552,6 @@ fn aac_sources_convert_like_ffmpeg() {
             if opus_refused {
                 // nor does AAC take it (aacenc.c: "Unsupported channel layout")
                 let err = ours(&video, &ff.path(&format!("refused{i}.{}", if preset == Preset::Mp4H264 { "mp4" } else { "webm" })), &Options::new(preset)).unwrap_err().to_string();
-                eprintln!("RESULT {vname} {} refused: {err}", preset.name());
                 assert!(err.contains("FL+FR+FC+LFE+FLC+FRC"), "{err}");
                 continue;
             }
