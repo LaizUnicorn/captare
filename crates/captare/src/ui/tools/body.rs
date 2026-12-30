@@ -944,7 +944,6 @@ pub(crate) fn index_folder(o: &super::options::Index, dir: &Path, cancel: Option
         css: o.css.as_ref().filter(|_| format == IndexFormat::Html).map(|p| read_css(p)).transpose()?,
         footer: o.footer.then(|| trf!("Made with Captare on {date}", date = chrono::Local::now().format("%Y-%m-%d %H:%M"))),
         cancel,
-        ..Default::default()
     };
     let s = captare_tools::indexer::index(dir, &how)?;
     let out = captare_core::paths::runtime_dir().join("index");
