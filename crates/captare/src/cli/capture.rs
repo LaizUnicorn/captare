@@ -381,7 +381,12 @@ mod tests {
 
     #[test]
     fn selections_must_come_from_the_private_dir() {
-        assert!(take_selection(Path::new("/etc/passwd")).is_err());
+        // A file of the test's own: what this accepts, it deletes.
+        let d = tempfile::tempdir().unwrap();
+        let outside = d.path().join("outside.png");
+        std::fs::write(&outside, b"x").unwrap();
+        assert!(take_selection(&outside).is_err());
+        assert!(outside.exists());
         assert!(take_selection(&selections_dir().join("../x.png")).is_err());
         assert!(take_selection(&selections_dir().join("missing.png")).is_err());
     }
