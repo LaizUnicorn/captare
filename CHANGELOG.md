@@ -19,6 +19,9 @@ About page and, when there is an update, in the update window.
   The History preview and the Video Player now treat them like any other format Captare can't
   read. To view one in Captare, convert it to PNG or JPEG in another program
 
+### Fixed
+- The Video Player now says when it can't read a file, instead of showing a black picture
+
 ## 0.1.48 - 2026-12-29
 
 ### Fixed

@@ -18,6 +18,8 @@ MEDIA="${CAPTARE_MEDIA_BIN:-$(dirname "$BIN")/captare-media}"
 install -Dm755 "$MEDIA" "$DEST$PREFIX/lib/captare/captare-media"
 # The FFmpeg that versions before captare-media brought along.
 rm -f "$DEST$PREFIX/lib/captare/ffmpeg" "$DEST$PREFIX/lib/captare/FFmpeg-LICENSE.txt" "$DEST$PREFIX/lib/captare/FFmpeg-README.txt"
+# The licence of the JPEG 2000 decoder earlier versions had.
+rm -rf "$DEST$PREFIX/share/licenses/captare/openjpeg"
 install -Dm644 "$ROOT/LICENSE" "$DEST$PREFIX/share/licenses/captare/LICENSE"
 # What Captare contains from other projects, and the licences of the codecs captare-media
 # links (built from third_party/codecs).

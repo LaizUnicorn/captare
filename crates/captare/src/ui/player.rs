@@ -515,6 +515,10 @@ impl Player {
 /// What `path` is, and the size of its pictures.
 fn read(path: &Path) -> anyhow::Result<(Media, Option<(u32, u32)>)> {
     if !crate::headless::is_video(path) && !only_helper(path) {
+        // A file neither the image library nor gpui (SVG) knows would show as a blank picture.
+        if !has_ext(path, &["svg"]) && image::ImageReader::open(path)?.with_guessed_format()?.format().is_none() {
+            anyhow::bail!("unsupported or unrecognized image format");
+        }
         return Ok(match animation_size(path, &captare_image::encode::limits())? {
             Some(size) => (Media::Animation, Some(size)),
             None => (Media::Still, None),
@@ -667,6 +671,14 @@ mod tests {
         assert_eq!(decode_size(3840, 1080, 30.0), (2560, 720));
         assert_eq!(decode_size(333, 101, 30.0), (332, 100));
         assert_eq!(decode_size(0, 0, 30.0), (640, 360));
+    }
+
+    #[test]
+    fn a_file_nothing_can_show_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.jp2");
+        std::fs::write(&file, b"\0\0\0\x0cjP  \r\n\x87\n").unwrap();
+        assert_eq!(read(&file).err().expect("refused").to_string(), "unsupported or unrecognized image format");
     }
 
     #[test]

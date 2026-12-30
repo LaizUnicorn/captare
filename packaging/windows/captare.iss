@@ -48,6 +48,8 @@ Source: "..\..\third_party\codecs\lame\COPYING"; DestDir: "{app}\licenses"; Dest
 Type: files; Name: "{app}\ffmpeg.exe"
 Type: files; Name: "{app}\FFmpeg-LICENSE.txt"
 Type: files; Name: "{app}\FFmpeg-README.txt"
+; The licence of the JPEG 2000 decoder earlier versions had.
+Type: files; Name: "{app}\licenses\openjpeg-LICENSE.txt"
 
 [Icons]
 Name: "{group}\Captare"; Filename: "{app}\captare.exe"
