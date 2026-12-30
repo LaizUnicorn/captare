@@ -389,10 +389,11 @@ crates/
 ## Translations
 
 Translations are TOML files in [`assets/i18n/`](assets/i18n): copy `template.toml` to your
-language's code and translate the values. `scripts/update-i18n.sh` checks every
-translation for missing texts, placeholders and plural forms. Corrections from native
-speakers are very welcome: the current translations were machine-made and reviewed only
-lightly.
+language's code, translate the values and run `scripts/strip-i18n.sh`, which takes out
+the comments saying where each text appears (`template.toml` keeps them).
+`scripts/update-i18n.sh` checks every translation for missing texts, placeholders and
+plural forms. Corrections from native speakers are very welcome: the current translations
+were machine-made and reviewed only lightly.
 
 ## Status
 

@@ -295,7 +295,8 @@ cargo run -p captare-image --example demo --release
 
 Translations are TOML files in [`assets/i18n/`](../assets/i18n). To add a language,
 copy `template.toml` to the language's code (for example `nl.toml`) and translate the
-values.
+values. Then run `scripts/strip-i18n.sh`: the comments saying where each text appears
+stay in `template.toml` only, so look them up there.
 
 `scripts/update-i18n.sh` regenerates the template from the source code, then checks
 every translation for missing texts, placeholders and plural forms. Run it after you add
