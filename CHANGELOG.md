@@ -13,6 +13,8 @@ About page and, when there is an update, in the update window.
 
 ### Removed
 
+- The "Remove Private Metadata" switch in the task settings, which did nothing: it changed
+  no saved or uploaded picture
 - The SendSpace, Lambda and Slexy destinations: none of the three services can be used any
   more. If your settings still name one, choose another destination. Keys you saved for them
   stay in `secrets.toml` until you delete their lines there
