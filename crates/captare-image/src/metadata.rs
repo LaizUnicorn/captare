@@ -95,6 +95,12 @@ fn format_of(b: &[u8]) -> Option<Format> {
     }
 }
 
+/// Whether the file is a HEIF or TIFF, which is cleaned where it is or not at all: encoding
+/// it again would keep one picture of several, which in a camera raw file is the preview.
+pub fn cleaned_in_place(bytes: &[u8]) -> bool {
+    matches!(format_of(bytes), Some(Format::Heif | Format::Tiff))
+}
+
 /// Whether this is a format [`inspect`] and [`strip`] know. The start of a file is enough
 /// to tell; some HEIF and TIFF files are still refused by [`strip`].
 pub fn can_strip(bytes: &[u8]) -> bool {
@@ -292,7 +298,6 @@ pub fn blocks(b: &[u8]) -> Vec<(Block, &[u8])> {
 pub fn inspect(bytes: &[u8]) -> Report {
     let mut r = Report::default();
     let Some(format) = format_of(bytes) else { return r };
-    let heif = format == Format::Heif;
     // Structural pass: any metadata block at all.
     let blocks = match format {
         Format::Heif | Format::Tiff => {
@@ -303,23 +308,25 @@ pub fn inspect(bytes: &[u8]) -> Report {
         _ => blocks(bytes),
     };
     r.other = !blocks.is_empty();
-    // Field pass: classify EXIF contents. A HEIF file is read item by item, as it may hold
-    // several, and as a whole when its items couldn't be found.
-    if heif && !r.unchecked {
-        for (_, data) in blocks.iter().filter(|b| b.0 == Block::Exif) {
-            if let Some(t) = item_tiff(data) {
-                classify(&mut r, exif::Reader::new().continue_on_error(true).read_raw(t.to_vec()));
+    // Field pass: classify EXIF contents. HEIF and TIFF files are read by their tags alone:
+    // the EXIF library copies every value, which in a crafted file adds up to far more
+    // than the file, and it can be kept busy for ever by one HEIF table.
+    match format {
+        // A HEIF file may hold several EXIF items; none are found if it can't be read.
+        Format::Heif => {
+            for (_, data) in blocks.iter().filter(|b| b.0 == Block::Exif) {
+                classify_tags(&mut r, &item_tiff(data).and_then(tiff::tags).unwrap_or_default());
             }
         }
-    } else {
-        classify(&mut r, exif::Reader::new().continue_on_error(true).read_from_container(&mut std::io::Cursor::new(bytes)));
+        Format::Tiff => classify_tags(&mut r, &tiff::tags(bytes).unwrap_or_default()),
+        _ => classify(&mut r, exif::Reader::new().continue_on_error(true).read_from_container(&mut std::io::Cursor::new(bytes))),
     }
     if matches!(format, Format::Heif | Format::Tiff) {
         r.gps |= blocks.iter().any(|(k, data)| *k == Block::Xmp && data.windows(11).any(|w| w == b"GPSLatitude"));
     }
     // A lone orientation tag is not private and is kept by `strip`.
     let harmless = !r.gps && !r.camera && !r.date && !r.author && match (&blocks[..], format) {
-        ([(Block::Exif, data)], Format::Heif) => item_tiff(data).is_some_and(only_orientation),
+        ([(Block::Exif, data)], Format::Heif) => item_tiff(data).and_then(tiff::tags).is_some_and(|tags| !tags.is_empty() && tags.iter().all(|&(gps, tag)| !gps && HARMLESS_TAGS.contains(&tag))),
         ([(Block::Exif, _)], Format::Jpeg | Format::Png | Format::Webp) => only_orientation(bytes),
         _ => false,
     };
@@ -327,6 +334,24 @@ pub fn inspect(bytes: &[u8]) -> Report {
         r.other = false;
     }
     r
+}
+
+/// Orientation and what says how to show a picture: the numbers of the tags that
+/// [`only_orientation`] allows.
+const HARMLESS_TAGS: &[u16] = &[274, 282, 283, 296, 34665, 40961, 40962, 40963];
+
+/// [`classify`] by tag numbers, each with whether it is in the GPS directory.
+fn classify_tags(r: &mut Report, tags: &[(bool, u16)]) {
+    for tag in tags {
+        match tag {
+            (true, 2 | 4 | 6 | 20 | 22) => r.gps = true,
+            (true, 29) => r.date = true,
+            (false, 271 | 272 | 42033 | 42035 | 42036 | 42037) => r.camera = true,
+            (false, 306 | 36867 | 36868) => r.date = true,
+            (false, 315 | 33432 | 42032) => r.author = true,
+            _ => {}
+        }
+    }
 }
 
 /// Note what the EXIF fields give away.
@@ -1002,7 +1027,13 @@ mod tests {
                 iloc.extend_from_slice(&(a.len as u32).to_be_bytes());
             }
             let iinf = [&[0, 0, 0, 0, 0, 3][..], &infe(1, b"hvc1\0"), &infe(2, b"Exif\0"), &infe(3, b"mime\0application/rdf+xml\0")].concat();
-            let ipco = boxed(b"ipco", &boxed(b"udes", b"\0\0\0\0en\0At Jane's house\0\0\0"));
+            // Text about the picture, and left-overs where the properties are.
+            let ipco = [
+                boxed(b"ipco", &[boxed(b"udes", b"\0\0\0\0en\0At Jane's house\0\0\0"), boxed(b"altt", b"\0\0\0\0Jane\0en\0"), boxed(b"free", b"Jane was here")].concat()),
+                boxed(b"skip", b"and Jane again"),
+                boxed(b"note", b"Jane's own box"),
+            ]
+            .concat();
             let body = [
                 &[0, 0, 0, 0][..],
                 &boxed(b"pitm", &[0, 0, 0, 0, 0, 1]),
@@ -1056,7 +1087,6 @@ mod tests {
             assert!(inspect(src).unchecked && inspect(src).any());
             assert_eq!(strip(src), None);
         }
-        assert!(inspect(&moving).gps, "what can be read is still named");
         let empty = [boxed(b"ftyp", b"avif\0\0\0\0mif1"), boxed(b"mdat", b"??")].concat();
         assert!(inspect(&empty).only_unchecked());
         assert_eq!(inspect(&empty).summary(), "could not be checked");
@@ -1145,6 +1175,23 @@ mod tests {
         let big = b"II+\0\x08\0\0\0\x10\0\0\0\0\0\0\0";
         assert!(inspect(big).only_unchecked());
         assert_eq!(try_strip(big), Err("BigTIFF files can't be cleaned"));
+    }
+
+    #[test]
+    fn a_tiff_that_may_be_camera_raw_is_refused() {
+        // Phase One's mark.
+        let mut iiq = tiff(None);
+        iiq.splice(8..12, *b"IIII");
+        assert_eq!(try_strip(&iiq).err(), Some(tiff::RAW));
+        // Picture data held some other way than the entries say: most of the file would go.
+        let mut hidden = tiff(None);
+        hidden.extend_from_slice(&vec![7; 5 << 20]);
+        assert_eq!(try_strip(&hidden).err(), Some(tiff::RAW));
+        // A compression that isn't known to need no other entries (Nikon's raw).
+        let mut nikon = tiff(None);
+        let entry = nikon.windows(12).position(|w| w == [3, 1, 3, 0, 1, 0, 0, 0, 1, 0, 0, 0]).unwrap();
+        nikon[entry + 8..entry + 10].copy_from_slice(&34713u16.to_le_bytes());
+        assert_eq!(try_strip(&nikon).err(), Some(tiff::RAW));
     }
 
     #[test]

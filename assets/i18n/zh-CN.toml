@@ -302,6 +302,7 @@
 "could not be checked" = "无法检查"
 
 # crates/captare/src/import.rs
+"If you choose Remove Metadata, a file that can't be cleaned is not uploaded." = "如果选择“移除元数据”，无法清理的文件不会被上传。"
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "其中包含会随图像一起上传的{metadata}。原始文件不会被更改。"
 
 # crates/captare/src/import.rs

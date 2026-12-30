@@ -302,6 +302,7 @@
 "could not be checked" = "не вдалося перевірити"
 
 # crates/captare/src/import.rs
+"If you choose Remove Metadata, a file that can't be cleaned is not uploaded." = "Якщо вибрати «Вилучити метадані», файл, який не можна очистити, не буде вивантажено."
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "Воно містить {metadata}, які буде вивантажено разом із ним. Ваші оригінальні файли не змінюються."
 
 # crates/captare/src/import.rs

@@ -302,6 +302,7 @@
 "could not be checked" = "impossibile controllare"
 
 # crates/captare/src/import.rs
+"If you choose Remove Metadata, a file that can't be cleaned is not uploaded." = "Se sceglie «Rimuovi metadati», un file che non può essere ripulito non viene caricato."
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "Contiene {metadata} che verrebbero caricati insieme all'immagine. I file originali non vengono modificati."
 
 # crates/captare/src/import.rs

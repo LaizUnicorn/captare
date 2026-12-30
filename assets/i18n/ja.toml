@@ -302,6 +302,7 @@
 "could not be checked" = "確認できませんでした"
 
 # crates/captare/src/import.rs
+"If you choose Remove Metadata, a file that can't be cleaned is not uploaded." = "「メタデータを削除」を選ぶと、削除できないファイルはアップロードされません。"
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "この画像には、一緒にアップロードされる{metadata}が含まれています。元のファイルは変更されません。"
 
 # crates/captare/src/import.rs

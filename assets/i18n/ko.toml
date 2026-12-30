@@ -287,6 +287,7 @@
 "could not be checked" = "확인할 수 없음"
 
 # crates/captare/src/import.rs
+"If you choose Remove Metadata, a file that can't be cleaned is not uploaded." = "'메타데이터 제거'를 선택하면 정리할 수 없는 파일은 업로드되지 않습니다."
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "이미지와 함께 업로드될 메타데이터({metadata})가 포함되어 있습니다. 원본 파일은 변경되지 않습니다."
 
 # crates/captare/src/import.rs

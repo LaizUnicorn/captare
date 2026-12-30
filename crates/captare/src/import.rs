@@ -65,12 +65,15 @@ pub fn scan(p: &Path) -> Option<Report> {
         return None;
     }
     // Sniff the header first: videos and archives are not read whole.
+    let unchecked = Report { unchecked: true, ..Report::default() };
     let mut head = Vec::new();
-    std::fs::File::open(p).map_err(unread).ok()?.take(4096).read_to_end(&mut head).map_err(unread).ok()?;
+    // A file that can't be read now may be readable when it is uploaded.
+    if std::fs::File::open(p).and_then(|f| f.take(4096).read_to_end(&mut head)).map_err(unread).is_err() {
+        return Some(unchecked);
+    }
     if !metadata::can_strip(&head) {
         return None;
     }
-    let unchecked = Report { unchecked: true, ..Report::default() };
     if meta.len() > MAX_SCAN {
         log::debug!("{t}{} not checked for metadata: {} bytes is over the limit", p.display(), meta.len());
         return Some(unchecked);
@@ -184,12 +187,22 @@ pub fn prepare(paths: Vec<PathBuf>, cx: &mut App, then: impl FnOnce(Vec<Prepared
                 (false, true) => tr("They could not be checked, so a location or other private data could be uploaded with them. Your original files are not changed.").to_string(),
                 (false, false) => trf!("They contain {metadata} that would be uploaded with them. Your original files are not changed.", metadata = summary(&all)),
             };
-            let details = flagged.iter().map(|(p, r)| format!("{} - {}", p.file_name().unwrap_or_default().to_string_lossy(), summary(r))).collect();
+            let details = flagged
+                .iter()
+                .map(|(p, r)| {
+                    let mut found = summary(r);
+                    if r.unchecked && !r.only_unchecked() {
+                        found = [found.as_str(), tr("could not be checked")].join(tr(", "));
+                    }
+                    format!("{} - {found}", p.file_name().unwrap_or_default().to_string_lossy())
+                })
+                .collect();
+            let warning = if all.unchecked { vec![tr("If you choose Remove Metadata, a file that can't be cleaned is not uploaded.").to_string()] } else { Vec::new() };
             let answer = confirm::ask(
                 Confirm {
                     title: tr("Image Metadata").into(),
                     heading,
-                    warning: Vec::new(),
+                    warning,
                     message,
                     details,
                     changes: Vec::new(),

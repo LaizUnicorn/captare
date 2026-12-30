@@ -389,7 +389,7 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
     drop(stdin_dir);
     for f in failed {
         let (input, e) = split_failed(&f, &given);
-        results.push(Uploaded { input, error: Some(format!("could not remove metadata, not uploaded: {e}")), ..Uploaded::default() });
+        results.push(Uploaded { input, error: Some(format!("could not remove metadata, not uploaded (--keep-metadata uploads it as it is): {e}")), ..Uploaded::default() });
     }
 
     // The links are printed also when they can't be copied.

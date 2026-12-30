@@ -352,6 +352,16 @@
 # crates/captare/src/import.rs
 "They contain {metadata} that would be uploaded with them. Your original files are not changed." = "They contain {metadata} that would be uploaded with them. Your original files are not changed."
 
+# crates/captare/src/import.rs, crates/captare/src/ui/tools_extra/ops.rs
+"could not be checked" = "could not be checked"
+
+# crates/captare/src/import.rs
+# Note: separator between list items ("GPS location, camera details")
+", " = ", "
+
+# crates/captare/src/import.rs
+"If you choose Remove Metadata, a file that can't be cleaned is not uploaded." = "If you choose Remove Metadata, a file that can't be cleaned is not uploaded."
+
 # crates/captare/src/import.rs, crates/captare/src/ui/tools_extra/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Image Metadata" = "Image Metadata"
 
@@ -384,13 +394,6 @@
 
 # crates/captare/src/import.rs
 "other metadata" = "other metadata"
-
-# crates/captare/src/import.rs, crates/captare/src/ui/tools_extra/ops.rs
-"could not be checked" = "could not be checked"
-
-# crates/captare/src/import.rs
-# Note: separator between list items ("GPS location, camera details")
-", " = ", "
 
 # crates/captare/src/integrity.rs
 "Accept As It Is" = "Accept As It Is"

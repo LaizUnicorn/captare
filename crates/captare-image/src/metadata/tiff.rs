@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use super::{Block, Cut, DAMAGED, Fill, JPEG_INSIDE};
 
-const RAW: &str = "it is a camera raw or other special TIFF, whose metadata can't be removed safely";
+pub(super) const RAW: &str = "it is a camera raw or other special TIFF, whose metadata can't be removed safely";
 
 const WIDTH: u16 = 256;
 const HEIGHT: u16 = 257;
@@ -26,8 +26,19 @@ const PIXELS: &[u16] = &[
     254, 255, WIDTH, HEIGHT, 258, COMPRESSION, PHOTOMETRIC, 263, 264, 265, 266, STRIP_OFFSETS,
     274, 277, 278, STRIP_LENGTHS, 280, 281, 282, 283, 284, 292, 293, 296, 297, 301, 317, 318, 319,
     320, 321, 322, 323, TILE_OFFSETS, TILE_LENGTHS, 332, 334, 336, 338, 339, 340, 341, 342, 346,
-    347, 529, 530, 531, 532, 34675,
+    347, 529, 530, 531, 532, 32995, 32996, 32997, 32998, 34675, 50674,
 ];
+
+/// Compressions whose data the entries above are enough to read: none, the fax ones, LZW,
+/// JPEG, deflate, PackBits, JPEG 2000, LERC, LZMA, Zstandard, WebP and JPEG XL. Camera
+/// raw formats bring their own, and entries to go with them.
+const COMPRESSIONS: &[usize] = &[1, 2, 3, 4, 5, 7, 8, 32773, 32946, 34712, 34887, 34925, 50000, 50001, 50002];
+/// Photoshop's layers: large, private and not needed.
+const LAYERS: u16 = 37724;
+/// How much may always be erased. More than this and more than the pictures that stay
+/// means the file is not what it looks like: a raw file keeps its data where no entry
+/// above says.
+const MAY_ERASE: usize = 4 << 20;
 
 /// Whether the file starts like a TIFF (BigTIFF included, to say it can't be cleaned).
 pub(super) fn is_tiff(b: &[u8]) -> bool {
@@ -96,6 +107,10 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
     if matches!(b.get(..4), Some(b"II+\0" | b"MM\0+")) {
         return Err("BigTIFF files can't be cleaned");
     }
+    // Phase One raw files say so right behind the header.
+    if matches!(b.get(8..12), Some(b"IIII" | b"MMMM")) {
+        return Err(RAW);
+    }
     let t = Tiff { b, big_endian: b.starts_with(b"MM") };
     // What stays, the XMP and IPTC among what goes, and the directories to rewrite.
     let mut kept: Vec<Range<usize>> = std::iter::once(0..8.min(b.len())).collect();
@@ -106,6 +121,7 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
     // Bounds what a hostile file can make this do: the entries and pieces of picture data,
     // and how much JPEG data is looked through.
     let (mut ranges, mut jpeg_bytes) = (0, 0usize);
+    let (mut pictures, mut erased) = (0usize, 0usize);
     while next != 0 {
         let at = next;
         if at < 8 || !seen.insert(at) || seen.len() > 10_000 {
@@ -120,8 +136,9 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
         }
         let find = |tag| entries.iter().find(|e| e.tag == tag);
         let first = |tag| find(tag).and_then(|e| t.numbers(e)).and_then(|mut v| v.next());
-        // Sub-images (raw data), DNG, old-style JPEG and sensor mosaics need other entries.
-        if find(330).is_some() || find(50706).is_some() || find(513).is_some() || first(COMPRESSION) == Some(6) || first(PHOTOMETRIC).is_some_and(|p| p > 10) {
+        // Sub-images (raw data), DNG, old-style JPEG, sensor mosaics and unknown
+        // compressions need other entries.
+        if find(330).is_some() || find(50706).is_some() || find(513).is_some() || !COMPRESSIONS.contains(&first(COMPRESSION).unwrap_or(1)) || first(PHOTOMETRIC).is_some_and(|p| p > 10) {
             return Err(RAW);
         }
         let tiled = find(TILE_OFFSETS).is_some();
@@ -145,6 +162,7 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
                 }
             }
             kept.push(start..start + len);
+            pictures = pictures.saturating_add(len);
         }
         let mut new = Vec::with_capacity(end - at);
         let stay = entries.iter().filter(|e| PIXELS.contains(&e.tag)).count() as u16;
@@ -157,6 +175,7 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
                 match e.tag {
                     700 => removed.push((value, Block::Xmp)),
                     33723 | 34377 => removed.push((value, Block::Iptc)),
+                    LAYERS => removed.push((value, Block::Other)),
                     _ => {}
                 }
             }
@@ -186,11 +205,51 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
     let kept = super::merged(kept);
     // All else: the EXIF and GPS directories with their values, and left-overs.
     let end = kept.last().map_or(0, |r| r.end);
+    let holds = |r: Range<usize>| if b[r.clone()].iter().any(|x| !matches!(x, 0 | 0xFF)) { r.len() } else { 0 };
     for gap in super::gaps(0..end, &kept) {
+        erased += holds(gap.clone());
         cuts.push(Cut::new(gap, Block::Exif, Fill::Zero));
     }
     if end < b.len() {
+        erased += holds(end..b.len());
         cuts.push(Cut::new(end..b.len(), Block::AfterPicture, Fill::Drop));
     }
+    if erased > MAY_ERASE.max(pictures) {
+        return Err(RAW);
+    }
     Ok(cuts)
+}
+
+/// The tags the directories of a TIFF block name, each with whether it is in the GPS
+/// directory. Only the numbers are read, no values. `None` for another kind of data, or
+/// more tags than any picture has.
+pub(super) fn tags(b: &[u8]) -> Option<Vec<(bool, u16)>> {
+    if !matches!(b.get(..4), Some(b"II*\0" | b"MM\0*")) {
+        return None;
+    }
+    let t = Tiff { b, big_endian: b.starts_with(b"MM") };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![(t.long(4)? as usize, false)];
+    while let Some((at, gps)) = todo.pop() {
+        if at < 8 || !seen.insert(at) {
+            continue;
+        }
+        let Some(count) = t.short(at).map(usize::from) else { continue };
+        for entry in (0..count).map(|i| at + 2 + 12 * i) {
+            let Some(tag) = t.short(entry) else { break };
+            out.push((gps, tag));
+            // The EXIF and GPS directories.
+            if matches!(tag, 34665 | 34853) && let Some(to) = t.long(entry + 8) {
+                todo.push((to as usize, tag == 34853));
+            }
+        }
+        if let Some(next) = t.long(at + 2 + 12 * count) {
+            todo.push((next as usize, false));
+        }
+        if out.len() > 100_000 || seen.len() > 10_000 {
+            return None;
+        }
+    }
+    Some(out)
 }

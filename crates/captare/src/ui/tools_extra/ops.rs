@@ -157,14 +157,18 @@ pub(super) fn difference(a: &RgbaImage, b: &RgbaImage) -> (RgbaImage, f64) {
 }
 
 /// The file without its metadata, copied losslessly, or `None` when the format can't be
-/// stripped that way (the caller re-encodes).
+/// stripped that way (the caller re-encodes). A HEIF or TIFF that can't be is an error.
 pub(super) fn strip_lossless(p: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     const MAX: u64 = 512 << 20;
     if std::fs::metadata(p)?.len() > MAX {
         return Ok(None);
     }
     let bytes = std::fs::read(p)?;
-    Ok(captare_image::metadata::strip(&bytes))
+    match captare_image::metadata::try_strip(&bytes) {
+        Ok(clean) => Ok(Some(clean)),
+        Err(why) if captare_image::metadata::cleaned_in_place(&bytes) => Err(anyhow::Error::msg(why)),
+        Err(_) => Ok(None),
+    }
 }
 
 /// File info and every kind of metadata in it.
@@ -373,6 +377,10 @@ mod tests {
         let b = tmp("plain.bmp");
         std::fs::write(&b, encode_as(&i, ImageFormat::Bmp, 90, Default::default()).unwrap()).unwrap();
         assert!(strip_lossless(&b).unwrap().is_none());
+        // A TIFF that can't be cleaned is not encoded again, which could keep only a preview.
+        let t = tmp("raw.tif");
+        std::fs::write(&t, b"II*\0\x08\0\0\0\0\0").unwrap();
+        assert!(strip_lossless(&t).is_err());
     }
 
     #[test]

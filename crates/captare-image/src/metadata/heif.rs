@@ -19,6 +19,9 @@ const PICTURES: &[[u8; 4]] = &[
     *b"hvc1", *b"hev1", *b"hvc2", *b"hvt1", *b"lhv1", *b"av01", *b"avc1", *b"vvc1", *b"evc1", *b"j2k1", *b"unci", *b"jpeg", *b"mski", *b"grid", *b"iovl", *b"iden", *b"tmap",
 ];
 
+/// More boxes to change than any picture has.
+const MAX_BOXES: usize = 100_000;
+
 /// The `uuid` box type Adobe defines for XMP.
 const XMP_UUID: [u8; 16] = [0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC];
 
@@ -133,6 +136,9 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
             break;
         };
         at = x.end;
+        if cuts.len() > MAX_BOXES {
+            return Err(DAMAGED);
+        }
         match &x.kind {
             b"ftyp" => {}
             b"meta" if meta.is_none() => meta = Some(x),
@@ -162,16 +168,7 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
             b"iloc" => locations = read_locations(b, x)?,
             b"iref" => needed = read_references(b, x).ok_or(DAMAGED)?,
             b"idat" => idat = Some(x.body..x.end),
-            b"iprp" => {
-                for c in boxes(b, x.body, x.end).ok_or(DAMAGED)?.into_iter().filter(|c| &c.kind == b"ipco") {
-                    for p in boxes(b, c.body, c.end).ok_or(DAMAGED)? {
-                        // Free text and private extensions; the others describe the pixels.
-                        if matches!(&p.kind, b"udes" | b"uuid" | b"xml " | b"bxml") {
-                            free(&mut cuts, p, Block::Other);
-                        }
-                    }
-                }
-            }
+            b"iprp" => read_properties(b, x, &mut cuts)?,
             b"ipro" => return Err("it is protected"),
             b"free" | b"skip" => cuts.push(Cut::new(x.body..x.end, Block::Other, Fill::Zero)),
             _ => free(&mut cuts, x, Block::Other),
@@ -207,6 +204,10 @@ pub(super) fn plan(b: &[u8]) -> Result<Vec<Cut>, &'static str> {
             }
             if PICTURES.contains(&item.kind) {
                 if &item.kind == b"jpeg" {
+                    // In pieces, its metadata could not be looked for.
+                    if l.extents.len() != 1 {
+                        return Err(DAMAGED);
+                    }
                     jpeg = jpeg.saturating_add(end - start);
                     if jpeg > b.len() {
                         return Err(DAMAGED);
@@ -255,6 +256,34 @@ fn reader(b: &[u8], x: Boxed) -> Option<(Reader<'_>, u8)> {
     let version = r.uint(1)? as u8;
     r.uint(3)?;
     Some((r, version))
+}
+
+/// Properties describe the pixels (`ipco`) and say which item has which (`ipma`). Text
+/// about the picture, private extensions and left-overs among them are removed.
+fn read_properties(b: &[u8], x: Boxed, cuts: &mut Vec<Cut>) -> Result<(), &'static str> {
+    let empty = |cuts: &mut Vec<Cut>, x: Boxed| cuts.push(Cut::new(x.body..x.end, Block::Other, Fill::Zero));
+    for c in boxes(b, x.body, x.end).ok_or(DAMAGED)? {
+        match &c.kind {
+            b"ipma" => {}
+            b"ipco" => {
+                for p in boxes(b, c.body, c.end).ok_or(DAMAGED)? {
+                    match &p.kind {
+                        b"free" | b"skip" => empty(cuts, p),
+                        // Description, alternative text, creation and change times,
+                        // capture time stamp, and private extensions.
+                        b"udes" | b"altt" | b"crtt" | b"mdft" | b"itai" | b"uuid" | b"xml " | b"bxml" => free(cuts, p, Block::Other),
+                        _ => {}
+                    }
+                }
+            }
+            b"free" | b"skip" => empty(cuts, c),
+            _ => free(cuts, c, Block::Other),
+        }
+        if cuts.len() > MAX_BOXES {
+            return Err(DAMAGED);
+        }
+    }
+    Ok(())
 }
 
 fn read_primary(b: &[u8], x: Boxed) -> Option<u32> {

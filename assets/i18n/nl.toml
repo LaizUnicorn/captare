@@ -302,6 +302,7 @@
 "could not be checked" = "kon niet worden gecontroleerd"
 
 # crates/captare/src/import.rs
+"If you choose Remove Metadata, a file that can't be cleaned is not uploaded." = "Als u ‘Metadata verwijderen’ kiest, wordt een bestand dat niet kan worden opgeschoond niet geüpload."
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "Deze bevat {metadata} die mee zou(den) worden geüpload. Je originele bestanden worden niet gewijzigd."
 
 # crates/captare/src/import.rs

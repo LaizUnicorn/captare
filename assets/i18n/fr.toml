@@ -301,6 +301,7 @@
 "could not be checked" = "vérification impossible"
 
 # crates/captare/src/import.rs
+"If you choose Remove Metadata, a file that can't be cleaned is not uploaded." = "Si vous choisissez « Supprimer les métadonnées », un fichier qui ne peut pas être nettoyé n’est pas envoyé."
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "Elle contient {metadata} qui seraient envoyés avec elle. Vos fichiers d'origine ne sont pas modifiés."
 
 # crates/captare/src/import.rs

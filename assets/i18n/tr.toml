@@ -287,6 +287,7 @@
 "could not be checked" = "denetlenemedi"
 
 # crates/captare/src/import.rs
+"If you choose Remove Metadata, a file that can't be cleaned is not uploaded." = "“Meta verileri kaldır” seçilirse temizlenemeyen dosya yüklenmez."
 "It contains {metadata} that would be uploaded with it. Your original files are not changed." = "Görüntüyle birlikte yüklenecek şu bilgileri içeriyor: {metadata}. Orijinal dosyalarınız değiştirilmez."
 
 # crates/captare/src/import.rs
