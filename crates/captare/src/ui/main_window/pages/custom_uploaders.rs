@@ -146,20 +146,6 @@ fn test_data(u: &CustomUploader) -> anyhow::Result<UploadData> {
     }
 }
 
-/// Tooltip showing a long text in full (wrapped, width-capped).
-fn full_text_tooltip(text: String) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-    move |_, cx| cx.new(|_| FullText(text.clone())).into()
-}
-
-struct FullText(String);
-
-impl Render for FullText {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = Theme::get(cx);
-        div().max_w(px(520.0)).px_2().py_1().rounded_md().bg(t.bg_alt).border_1().border_color(t.border).text_color(t.text).text_xs().shadow_md().child(self.0.clone())
-    }
-}
-
 /// Status rows for spots that behave differently in ShareX (see [`sxcu::sharex_issues`]).
 fn sharex_notes(u: &CustomUploader) -> Vec<(&'static str, String)> {
     sxcu::sharex_issues(u)
@@ -547,7 +533,7 @@ impl MainWindow {
                                         .text_xs()
                                         .text_color(t.text_muted)
                                         .truncate()
-                                        .tooltip(full_text_tooltip(line.clone()))
+                                        .tooltip(text_tooltip(line.clone()))
                                         .child(line)
                                 })
                                 .child(
