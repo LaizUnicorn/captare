@@ -345,8 +345,7 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
                         // Some destinations replace a file of the same name, others keep both
                         // (`name (1)`): the older copy goes only when the new one is beside it.
                         match env.with(&t.id, None, &CANCEL, |reg, ctx| browse::list(reg, &t.id, ctx, &dir)) {
-                            Ok(after) => {
-                                let mut after = after;
+                            Ok(mut after) => {
                                 if arrived != old.name && let Some(new) = after.iter().find(|e| !e.is_dir && e.name == arrived && e.size.is_none_or(|n| n == size)).cloned() {
                                     match env.with(&t.id, None, &CANCEL, |reg, ctx| browse::delete(reg, &t.id, ctx, &old.path)) {
                                         Ok(()) => {
