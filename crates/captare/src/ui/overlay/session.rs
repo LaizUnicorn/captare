@@ -542,7 +542,7 @@ impl Session {
                     self.follow_edges();
                 }
             }
-            (_, Some(Drag::New { .. })) => {
+            (_, Some(Drag::New { held, .. })) => {
                 let toolbar = self.annotate || (self.settings.quick_annotate && matches!(self.mode, OverlayMode::Region | OverlayMode::Ellipse));
                 if self.selection.is_none() {
                     // Plain click: capture the window (or monitor) under the cursor.
@@ -552,7 +552,7 @@ impl Session {
                     let r = s.to_rect();
                     did!("overlay: selected {}×{} at {},{}", r.w, r.h, r.x, r.y);
                 }
-                if self.settings.confirm_on_release && !toolbar {
+                if captures_on_release(&self.settings, self.mode, toolbar, held) {
                     return self.finish(QuickAction::Default, cx);
                 }
             }
@@ -709,6 +709,14 @@ impl Session {
             Some(format!("{} × {}  ({} × {} px)", r.w, r.h, (r.w as f64 * scale).round(), (r.h as f64 * scale).round()))
         }
     }
+}
+
+/// Whether letting go of a newly drawn area captures it. `held`: Ctrl was down from the
+/// press on, so with Multiple Regions the overlay stays open for another area (except in a
+/// `Select` overlay, whose callers take one).
+fn captures_on_release(settings: &RegionSettings, mode: OverlayMode, toolbar: bool, held: bool) -> bool {
+    let adds = held && settings.multi_region && mode != OverlayMode::Select;
+    settings.confirm_on_release && !toolbar && !adds
 }
 
 /// The preset size (`[w, h]` in physical pixels) closest to a dragged logical size, as a
@@ -920,6 +928,17 @@ mod snap_tests {
         assert_eq!(resized(o, Handle::NW, (-5.0, -5.0)), r(95.0, 95.0, 55.0, 45.0));
         assert_eq!(resized(o, Handle::W, (70.0, 0.0)), r(150.0, 100.0, 20.0, 40.0));
         assert_eq!(resized(o, Handle::S, (0.0, -40.0)), r(100.0, 100.0, 50.0, 1.0));
+    }
+
+    #[test]
+    fn a_ctrl_drag_leaves_room_for_another_region() {
+        let settings = |multi_region| RegionSettings { multi_region, confirm_on_release: true, ..Default::default() };
+        let captures = |multi_region, mode, held| captures_on_release(&settings(multi_region), mode, false, held);
+        assert!(!captures(true, OverlayMode::Region, true));
+        assert!(captures(true, OverlayMode::Region, false));
+        // Ctrl adds nothing while Multiple Regions is off, or where one area is taken.
+        assert!(captures(false, OverlayMode::Region, true));
+        assert!(captures(true, OverlayMode::Select, true));
     }
 
     #[test]

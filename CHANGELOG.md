@@ -10,6 +10,9 @@ About page and, when there is an update, in the update window.
 - Building the Arch or RPM package yourself, or testing with `cargo test --release`, no
   longer changes or deletes files of the Captare you use: those tests now keep to a test
   folder, as other test runs do
+- **Multiple Regions** with **Capture on Mouse Release** and both toolbars off: a Ctrl-drag no
+  longer captures when you let go, so you can add more areas and capture them together with
+  Enter
 
 ### Removed
 
