@@ -110,9 +110,9 @@ fn gone(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::BrokenPipe))
 }
 
-/// Stop when Captare sends `q` (as it did to ffmpeg) or closes standard input; `s` and `m`
-/// switch the `sound` on and off.
-fn on_keys(stop: &'static AtomicBool, sound: Option<&'static AtomicBool>) {
+/// Stop when Captare sends `q` (as it did to ffmpeg) or closes standard input; a digit
+/// switches the `sound` sources (system, microphone): bit 0 and bit 1 say which are on.
+fn on_keys(stop: &'static AtomicBool, sound: Option<&'static [AtomicBool; 2]>) {
     std::thread::spawn(move || {
         use std::io::Read;
         let mut b = [0u8; 1];
@@ -120,8 +120,10 @@ fn on_keys(stop: &'static AtomicBool, sound: Option<&'static AtomicBool>) {
         loop {
             match input.read(&mut b) {
                 Ok(1) if b[0] != b'q' => {
-                    if let (Some(sound), b's' | b'm') = (sound, b[0]) {
-                        sound.store(b[0] == b's', std::sync::atomic::Ordering::SeqCst);
+                    if let (Some(sound), b'0'..=b'3') = (sound, b[0]) {
+                        for (i, on) in sound.iter().enumerate() {
+                            on.store((b[0] - b'0') & (1 << i) != 0, std::sync::atomic::Ordering::SeqCst);
+                        }
                     }
                 }
                 _ => break,
@@ -231,8 +233,10 @@ fn record(args: &Args) -> Result<()> {
     let cli = captare_media::linux::capture::Cli::parse(&|n| args.get(n).map(str::to_string))?;
     let output = args.input.clone().context("no output file")?;
     static STOP: AtomicBool = AtomicBool::new(false);
-    static SOUND: AtomicBool = AtomicBool::new(true);
-    SOUND.store(!cli.sound_off, std::sync::atomic::Ordering::SeqCst);
+    static SOUND: [AtomicBool; 2] = [AtomicBool::new(true), AtomicBool::new(true)];
+    for s in &cli.sound {
+        SOUND[s.sound as usize].store(!s.off, std::sync::atomic::Ordering::SeqCst);
+    }
     on_keys(&STOP, Some(&SOUND));
     let n = captare_media::linux::capture::record(&cli, &output, &STOP, &SOUND)?;
     eprintln!("captare-media: {n} pictures recorded");

@@ -519,8 +519,9 @@ fn write_sound(mut pipe: Option<Pipe>, sound: Sound, launch: &str, file: std::fs
         };
         // Waits for sound; the timeout only lets a stop be seen.
         pipe.pull(200_000_000, |data, _| {
-            // Before the first picture: not part of the recording.
-            let Some(&t0) = start.get() else { return Ok(()) };
+            // Before the first picture: not part of the recording. Nor is what comes in once
+            // the source is switched off.
+            let Some(&t0) = start.get().filter(|_| on.load(Ordering::Relaxed)) else { return Ok(()) };
             let mut data = &data[..data.len() - data.len() % SOUND_FRAME_BYTES as usize];
             if first {
                 first = false;
@@ -551,6 +552,8 @@ pub struct SoundOf {
     /// The pulse source, or the default one.
     pub device: Option<String>,
     pub volume: f64,
+    /// It begins switched off (`--sound-mic-off 1`).
+    pub off: bool,
 }
 
 /// `captare-media record` on Linux.
@@ -563,8 +566,6 @@ pub struct Cli {
     pub encoder: Option<Settings>,
     pub hevc: bool,
     pub sound: Vec<SoundOf>,
-    /// The sound begins switched off.
-    pub sound_off: bool,
     /// How the pictures are enlarged (`--scale`, `--scale-filter`).
     pub upscale: Upscale,
 }
@@ -675,19 +676,20 @@ impl Cli {
                     bail!("--{opt}-device: unexpected name");
                 }
                 let volume = num(&format!("{opt}-volume"), 1.0)?.clamp(0.0, 4.0);
-                sound.push(SoundOf { sound: s, path: PathBuf::from(p), device, volume });
+                sound.push(SoundOf { sound: s, path: PathBuf::from(p), device, volume, off: get(&format!("{opt}-off")).as_deref() == Some("1") });
             }
         }
-        Ok(Cli { source, cursor: get("cursor").as_deref() != Some("0"), fps, format, encoder, hevc, sound, sound_off: get("sound-off").as_deref() == Some("1"), upscale })
+        Ok(Cli { source, cursor: get("cursor").as_deref() != Some("0"), fps, format, encoder, hevc, sound, upscale })
     }
 }
 
 /// Record as `cli` says into `output` until `stop`. Standard output gets `missing system` /
 /// `missing mic` for a sound source that could not start (the video records without it, and
 /// its file is silence), then `recording` once the first picture is in. The source failing later ends the
-/// recording with an error, after its file is finished. `sound_on` switches the sound while
-/// it records; a source that can't be opened then is said as `missing` too.
-pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static AtomicBool) -> Result<u64> {
+/// recording with an error, after its file is finished. `sound_on` switches each source
+/// (system, microphone) while it records; a source that can't be opened then is said as
+/// `missing` too.
+pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static [AtomicBool; 2]) -> Result<u64> {
     ignore_sigterm();
     let grabber = Grabber::open(&cli.source, cli.cursor, cli.fps)?;
     let (w, h) = cli.source.size();
@@ -704,16 +706,25 @@ pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static At
     let pending: Vec<_> = cli
         .sound
         .iter()
-        .map(|s| (s.sound, &s.path, SoundTrack::begin(s.sound, sound_launch(&s.sound.source(s.device.as_deref()), s.volume), &s.path, start.clone(), sound_on)))
+        .map(|s| {
+            let launch = sound_launch(&s.sound.source(s.device.as_deref()), s.volume);
+            let on = &sound_on[s.sound as usize];
+            (s, on, launch.clone(), SoundTrack::begin(s.sound, launch, &s.path, start.clone(), on))
+        })
         .collect();
     let deadline = Instant::now() + SOUND_START;
-    for (s, path, p) in pending {
+    for (s, on, launch, p) in pending {
         match p.and_then(|p| p.ready(deadline)) {
             Ok(t) => tracks.push(t),
             Err(e) => {
-                eprintln!("captare-media: no {} sound: {e:#}", s.name());
-                let _ = writeln!(stdout.lock(), "missing {}", s.name());
-                silent.push(path);
+                eprintln!("captare-media: no {} sound: {e:#}", s.sound.name());
+                let _ = writeln!(stdout.lock(), "missing {}", s.sound.name());
+                // Switched off, it waits to be switched on, which tries it again.
+                on.store(false, Ordering::SeqCst);
+                match SoundTrack::start(s.sound, launch, &s.path, start.clone(), on) {
+                    Ok(t) => tracks.push(t),
+                    Err(_) => silent.push(&s.path),
+                }
             }
         }
     }
@@ -816,7 +827,7 @@ mod tests {
         assert!(c.cursor && c.hevc);
         assert_eq!(c.encoder.as_ref().unwrap().kind, Kind::X265);
         assert_eq!(c.encoder.as_ref().unwrap().container, Container::Matroska);
-        let of = |sound, path: &str, device: Option<&str>, volume| SoundOf { sound, path: path.into(), device: device.map(Into::into), volume };
+        let of = |sound, path: &str, device: Option<&str>, volume| SoundOf { sound, path: path.into(), device: device.map(Into::into), volume, off: false };
         assert_eq!(c.sound, [of(Sound::System, "/run/a.raw", None, 1.0), of(Sound::Microphone, "/run/b.raw", Some("usb mic"), 1.5)]);
         assert_eq!(Sound::System.source(None), "pulsesrc device=\"@DEFAULT_MONITOR@\" client-name=Captare do-timestamp=true");
         assert_eq!(Sound::Microphone.source(None), "pulsesrc client-name=Captare do-timestamp=true");
@@ -830,6 +841,9 @@ mod tests {
         assert_eq!(c.encoder.as_ref().unwrap().gop, None);
         let c = cli(&[("rect", "0,0,64,64"), ("format", "lossless")]).unwrap();
         assert!(c.encoder.is_none());
+        // Each source begins on or off by itself.
+        let c = cli(&[("rect", "0,0,64,64"), ("sound-system", "a.raw"), ("sound-mic", "b.raw"), ("sound-mic-off", "1")]).unwrap();
+        assert_eq!(c.sound.iter().map(|s| s.off).collect::<Vec<_>>(), [false, true]);
     }
 
     #[test]

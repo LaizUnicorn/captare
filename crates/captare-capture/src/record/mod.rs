@@ -40,7 +40,8 @@ use wasapi::AudioMux;
 pub use finish::{Finished, Kept, list};
 use finish::{keep_beside, playable, replace_file, temp_id, wait_at_most, wait_writer};
 
-/// A sound source of a recording.
+/// A sound source of a recording. Where there is one value for each, they are in this
+/// order (`source as usize`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SoundSource {
     System,
@@ -206,17 +207,22 @@ impl Default for RecordingOptions {
 }
 
 impl RecordingOptions {
-    /// The sources [`Recorder::set_sound`] switches, as (system, microphone): those asked
-    /// for, or the system sound when none is.
+    /// Which sources are heard when the recording begins, as (system, microphone): those
+    /// asked for. Only the sound is never off, and records the system's when none is asked
+    /// for.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
-    pub(crate) fn sources(&self) -> (bool, bool) {
-        (self.system_audio || !self.microphone, self.microphone)
+    pub(crate) fn heard(&self) -> [bool; 2] {
+        if self.audio_only {
+            [self.system_audio || !self.microphone, self.microphone]
+        } else {
+            [self.system_audio && !self.sound_off, self.microphone && !self.sound_off]
+        }
     }
 
     /// Whether the recording begins with sound.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn sound_on(&self) -> bool {
-        !self.sound_off && (self.system_audio || self.microphone) || self.audio_only
+        self.heard() != [false; 2]
     }
 }
 
@@ -347,8 +353,7 @@ impl Recorder {
             // The pictures are black, small and thrown away: only their number counts, which
             // keeps the sound in step across pauses.
             opts = RecordingOptions { region: None, monitor: None, window: false, format: VideoFormat::Mp4, encoder: VideoEncoder::Software, codec: VideoCodec::H264, fps: 10, quality: 51, upscale: Upscale::default(), sound_off: false, ..opts };
-            let (system, microphone) = opts.sources();
-            let wanted = system as usize + microphone as usize;
+            let wanted = opts.heard().into_iter().filter(|on| *on).count();
             let rec = Recorder::run(opts, prepared)?;
             if rec.missing_sound.len() == wanted {
                 rec.abort();
@@ -456,13 +461,19 @@ impl Recorder {
         &self.missing_sound
     }
 
-    /// Sources that could not be started when the sound was switched on, since last asked.
-    pub fn take_late_missing(&self) -> Vec<SoundSource> {
-        self.late_missing.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default()
+    /// Sources that could not be started when they were switched on, since last asked. They
+    /// are switched off again, so switching one on tries it again.
+    pub fn take_late_missing(&mut self) -> Vec<SoundSource> {
+        let missing = self.late_missing.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default();
+        for &source in &missing {
+            self.set_sound(source, false);
+        }
+        missing
     }
 
-    /// Whether the sound is being recorded; `None` where it can't be switched (animations).
-    pub fn sound(&self) -> Option<bool> {
+    /// Which sources are switched on, as (system, microphone); `None` where there is no
+    /// sound to switch (animations, macOS).
+    pub fn sound(&self) -> Option<[bool; 2]> {
         #[cfg(any(windows, target_os = "linux"))]
         {
             self.audio.as_ref().map(|a| a.is_on())
@@ -473,23 +484,24 @@ impl Recorder {
         }
     }
 
-    /// Switch the sound on or off from here on; the video has silence where it is off.
-    pub fn set_sound(&mut self, on: bool) {
+    /// Switch one source on or off from here on; the video has silence from it where it is
+    /// off.
+    pub fn set_sound(&mut self, source: SoundSource, on: bool) {
         #[cfg(any(windows, target_os = "linux"))]
-        if let Some(a) = self.audio.as_mut().filter(|a| a.is_on() != on) {
-            log::info!("recording sound switched {}", if on { "on" } else { "off" });
+        if let Some(a) = self.audio.as_mut().filter(|a| a.is_on()[source as usize] != on) {
+            log::info!("recording {source:?} sound switched {}", if on { "on" } else { "off" });
             #[cfg(windows)]
             {
-                let missing = a.set_on(on);
+                let missing = a.set_on(source, on);
                 if let Ok(mut m) = self.late_missing.lock() {
                     m.extend(missing);
                 }
             }
             #[cfg(target_os = "linux")]
-            a.set_on(on, self.procs.last_mut().and_then(|c| c.stdin.as_mut()));
+            a.set_on(source, on, self.procs.last_mut().and_then(|c| c.stdin.as_mut()));
         }
         #[cfg(not(any(windows, target_os = "linux")))]
-        let _ = on;
+        let _ = (source, on);
     }
 
     /// Whether [`Recorder::pause`] works here.

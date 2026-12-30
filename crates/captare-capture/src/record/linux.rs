@@ -19,7 +19,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -152,9 +152,9 @@ struct Plan {
     log: PathBuf,
 }
 
-/// The helper's command line for `p`, writing `out` (and the sound to `sound`, which begins
-/// switched `on` or off); `fd`: the PipeWire remote it inherits.
-fn command(p: &Plan, out: &Path, fd: Option<i32>, sound: &[RawSound], on: bool) -> Result<Command> {
+/// The helper's command line for `p`, writing `out` (and the sound to `sound`, each source
+/// switched `on` or off at first); `fd`: the PipeWire remote it inherits.
+fn command(p: &Plan, out: &Path, fd: Option<i32>, sound: &[RawSound], on: [bool; 2]) -> Result<Command> {
     let mut c = Command::new(media()?);
     c.arg("record");
     let rect = |r: &Rect| format!("{},{},{},{}", r.x, r.y, r.w, r.h);
@@ -203,9 +203,9 @@ fn command(p: &Plan, out: &Path, fd: Option<i32>, sound: &[RawSound], on: bool) 
         if volume != 1.0 {
             c.args([&format!("{option}-volume"), &volume.to_string()]);
         }
-    }
-    if !sound.is_empty() && !on {
-        c.args(["--sound-off", "1"]);
+        if !on[s.source as usize] {
+            c.args([&format!("{option}-off"), "1"]);
+        }
     }
     c.args(["--format", format, "--"]).arg(path_arg(out));
     Ok(c)
@@ -217,7 +217,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Start the helper for `p` writing `out`, and wait until it records. Gives the sound
 /// sources it could not start too; ones that fail later, switched on, go to `late`.
-fn spawn(p: &Plan, out: &Path, fd: Option<i32>, sound: &[RawSound], on: bool, late: &Late) -> Result<(Child, Vec<SoundSource>)> {
+fn spawn(p: &Plan, out: &Path, fd: Option<i32>, sound: &[RawSound], on: [bool; 2], late: &Late) -> Result<(Child, Vec<SoundSource>)> {
     let mut c = command(p, out, fd, sound, on)?;
     let log = std::fs::File::create(&p.log).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
     c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log);
@@ -307,9 +307,10 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
     let id = super::temp_id();
     let animated = plan.intermediate;
     let intermediate = animated.then(|| dir.join(format!("rec-{id}.cap")));
-    let (system, mic) = opts.sources();
-    let sources: Vec<SoundSource> = [(system, SoundSource::System), (mic, SoundSource::Microphone)].into_iter().filter(|w| w.0 && !animated).map(|w| w.1).collect();
-    let on = Arc::new(AtomicBool::new(opts.sound_on()));
+    // A video gets a file for each source, so that either can be switched on while it records;
+    // the helper opens a source only while it is on.
+    let sources: Vec<SoundSource> = if animated { Vec::new() } else { vec![SoundSource::System, SoundSource::Microphone] };
+    let heard = opts.heard();
     let late = Late::default();
     // With sound the video goes to a temporary file, muxed with the sound at the end. One
     // that begins without goes straight to the output.
@@ -324,7 +325,7 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
     let video_out = intermediate.clone().or(audio_video.clone()).unwrap_or_else(|| opts.output.clone());
     let plan = Plan { log: dir.join(format!("rec-{id}-media.log")), ..plan };
     let first_sound = sound_files(&dir, &id, 1, &sources);
-    let (child, missing) = match spawn(&plan, &video_out, fd, &first_sound, opts.sound_on(), &late) {
+    let (child, missing) = match spawn(&plan, &video_out, fd, &first_sound, heard, &late) {
         Ok(x) => x,
         Err(e) => {
             let _ = std::fs::remove_file(&plan.log);
@@ -346,9 +347,11 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
     rec.missing_sound = missing.clone();
     rec.late_missing = late.clone();
     let runs = Arc::new(Mutex::new(vec![first_sound]));
+    // One that could not start is off (the helper has switched it off too).
+    let started = [SoundSource::System, SoundSource::Microphone].map(|s| heard[s as usize] && !missing.contains(&s));
+    let on = Arc::new(AtomicU8::new(sound_bits(started)));
     if !animated {
-        let used = on.load(Ordering::SeqCst);
-        rec.audio = Some(AudioMux { video: video_out.clone(), sources: sources.iter().copied().filter(|s| !missing.contains(s)).collect(), runs: runs.clone(), on: on.clone(), used });
+        rec.audio = Some(AudioMux { video: video_out.clone(), runs: runs.clone(), on: on.clone(), used: started });
     }
     // Pausing: each resume is a new run of the helper into the next segment.
     let again = plan.clone();
@@ -362,7 +365,10 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
                 Some(k) => Some(k.lock().map_err(|_| anyhow!("the screen cast is lost"))?.open_remote()?),
                 None => None,
             };
-            let (child, _) = spawn(&again, out, remote.as_ref().map(|f| f.as_raw_fd()), &sound, on.load(Ordering::SeqCst), &late)?;
+            let (child, missing) = spawn(&again, out, remote.as_ref().map(|f| f.as_raw_fd()), &sound, sound_of(on.load(Ordering::SeqCst)), &late)?;
+            if let Ok(mut late) = late.lock() {
+                late.extend(missing);
+            }
             // The helper has its own copy of the remote.
             drop(remote);
             runs.push(sound);
@@ -373,32 +379,42 @@ fn start_helper(opts: RecordingOptions, plan: Plan, fd: Option<i32>, keepalive: 
     Ok(rec)
 }
 
+/// The sources switched on as one number (bit 0 the system sound, bit 1 the microphone),
+/// which the helper takes as a digit on its input.
+fn sound_bits(on: [bool; 2]) -> u8 {
+    u8::from(on[0]) | u8::from(on[1]) << 1
+}
+
+fn sound_of(bits: u8) -> [bool; 2] {
+    [bits & 1 != 0, bits & 2 != 0]
+}
+
 /// The temporary video and the sound files of its runs, muxed into the output when it
 /// stops.
 pub(crate) struct AudioMux {
     pub video: PathBuf,
-    /// The sources recorded (asked for and started).
-    sources: Vec<SoundSource>,
-    /// Each run's files, in order; every run has one per source asked for (silent where the
-    /// source could not start), as long as its video.
+    /// Each run's files, in order; every run has one per source (silent where the source
+    /// was off or could not start), as long as its video.
     runs: Arc<Mutex<Vec<Vec<RawSound>>>>,
-    /// Whether the sound is switched on (for the next run too).
-    on: Arc<AtomicBool>,
-    /// It was at some point: without, the video is already as it should be.
-    used: bool,
+    /// Which sources are switched on, as [`sound_bits`] (for the next run too).
+    on: Arc<AtomicU8>,
+    /// Which were at some point: only they go into the video.
+    used: [bool; 2],
 }
 
 impl AudioMux {
-    pub fn is_on(&self) -> bool {
-        self.on.load(Ordering::SeqCst)
+    pub fn is_on(&self) -> [bool; 2] {
+        sound_of(self.on.load(Ordering::SeqCst))
     }
 
-    /// Switch the sound; `helper`: the input of the run going on (none while paused).
-    pub fn set_on(&mut self, on: bool, helper: Option<&mut std::process::ChildStdin>) {
-        self.on.store(on, Ordering::SeqCst);
-        self.used |= on;
+    /// Switch a source; `helper`: the input of the run going on (none while paused).
+    pub fn set_on(&mut self, source: SoundSource, on: bool, helper: Option<&mut std::process::ChildStdin>) {
+        let mut all = self.is_on();
+        all[source as usize] = on;
+        self.on.store(sound_bits(all), Ordering::SeqCst);
+        self.used[source as usize] |= on;
         if let Some(i) = helper
-            && let Err(e) = i.write_all(if on { b"s" } else { b"m" }).and_then(|_| i.flush())
+            && let Err(e) = i.write_all(&[b'0' + sound_bits(all)]).and_then(|_| i.flush())
         {
             log::warn!("the recorder could not be told about the sound: {e}");
         }
@@ -409,7 +425,7 @@ impl AudioMux {
         let Ok(mut runs) = self.runs.lock() else { return Vec::new() };
         let runs = std::mem::take(&mut *runs);
         let mut out = Vec::new();
-        for &source in &self.sources {
+        for source in [SoundSource::System, SoundSource::Microphone].into_iter().filter(|s| self.used[*s as usize]) {
             let mut files = runs.iter().flat_map(|r| r.iter().filter(|s| s.source == source));
             let Some(first) = files.next() else { continue };
             let joined = (|| -> std::io::Result<()> {
@@ -455,7 +471,7 @@ impl AudioMux {
             return Err(Kept { reason: format!("the recording could not be saved: {e:#}"), files: save_wavs(&tracks, output) }.into());
         }
         // Never switched on: the video is the recording.
-        if !self.used {
+        if self.used == [false; 2] {
             return if self.video == output { Ok(Vec::new()) } else { replace_file(&self.video, output).map(|_| Vec::new()) };
         }
         let tracks = self.joined();
@@ -484,7 +500,7 @@ impl AudioMux {
 
     /// The video can't be finished: save the sound beside `output`.
     pub fn keep_sound(mut self, output: &Path) -> Vec<PathBuf> {
-        if !self.used {
+        if self.used == [false; 2] {
             return Vec::new();
         }
         let tracks = self.joined();
@@ -893,28 +909,46 @@ mod tests {
     fn helper_command_lines() {
         let x11 = Source::X11 { display: ":0".into(), rect: Rect::new(10, 20, 640, 480) };
         // Only when Captare can find the helper (it looks beside its own program).
-        let Ok(c) = command(&plan(x11.clone(), VideoFormat::Mp4, VideoCodec::H264), Path::new("/v/out.mp4"), None, &[], true) else { return };
+        let Ok(c) = command(&plan(x11.clone(), VideoFormat::Mp4, VideoCodec::H264), Path::new("/v/out.mp4"), None, &[], [true; 2]) else { return };
         let a = args(&c);
         assert_eq!(&a[..7], ["record", "--source", "x11", "--display", ":0", "--rect", "10,20,640,480"]);
         assert!(a.windows(2).any(|w| w == ["--encoder", "x264"]) && a.windows(2).any(|w| w == ["--format", "mp4-faststart"]));
         assert_eq!(a[a.len() - 2..], ["--", "/v/out.mp4"]);
         // A temporary video with sound: no faststart, the sound files named.
         let sound = [RawSound::new(SoundSource::System, "/r/s.raw".into()), RawSound::new(SoundSource::Microphone, "/r/m.raw".into())];
-        let a = args(&command(&plan(x11.clone(), VideoFormat::Mkv, VideoCodec::Hevc), Path::new("/r/v.mkv"), None, &sound, true).unwrap());
-        assert!(!a.iter().any(|x| x == "--sound-off"));
-        let off = args(&command(&plan(x11.clone(), VideoFormat::Mkv, VideoCodec::Hevc), Path::new("/r/v.mkv"), None, &sound, false).unwrap());
-        assert!(off.windows(2).any(|w| w == ["--sound-off", "1"]));
+        let a = args(&command(&plan(x11.clone(), VideoFormat::Mkv, VideoCodec::Hevc), Path::new("/r/v.mkv"), None, &sound, [true; 2]).unwrap());
+        assert!(!a.iter().any(|x| x.ends_with("-off")));
+        let off = args(&command(&plan(x11.clone(), VideoFormat::Mkv, VideoCodec::Hevc), Path::new("/r/v.mkv"), None, &sound, [true, false]).unwrap());
+        assert!(off.windows(2).any(|w| w == ["--sound-mic-off", "1"]) && !off.iter().any(|x| x == "--sound-system-off"));
         assert!(a.windows(2).any(|w| w == ["--encoder", "x265"]) && a.windows(2).any(|w| w == ["--codec", "hevc"]) && a.windows(2).any(|w| w == ["--format", "mkv"]));
         assert!(a.windows(2).any(|w| w == ["--sound-system", "/r/s.raw"]) && a.windows(2).any(|w| w == ["--sound-mic", "/r/m.raw"]));
-        let a = args(&command(&plan(x11.clone(), VideoFormat::Webm, VideoCodec::Hevc), Path::new("/v/out.webm"), None, &[], true).unwrap());
+        let a = args(&command(&plan(x11.clone(), VideoFormat::Webm, VideoCodec::Hevc), Path::new("/v/out.webm"), None, &[], [true; 2]).unwrap());
         assert!(a.windows(2).any(|w| w == ["--encoder", "vp9"]) && a.windows(2).any(|w| w == ["--format", "webm"]));
-        let a = args(&command(&plan(x11, VideoFormat::Gif, VideoCodec::H264), Path::new("/r/rec.cap"), None, &[], true).unwrap());
+        let a = args(&command(&plan(x11, VideoFormat::Gif, VideoCodec::H264), Path::new("/r/rec.cap"), None, &[], [true; 2]).unwrap());
         assert!(a.windows(2).any(|w| w == ["--format", "lossless"]) && !a.iter().any(|x| x == "--encoder"));
         let pw = Source::PipeWire { node: 42, frame: (2560, 1440), crop: Some(Rect::new(160, 200, 202, 102)) };
-        assert!(command(&plan(pw.clone(), VideoFormat::Mp4, VideoCodec::H264), Path::new("/v/out.mp4"), None, &[], true).is_err(), "no remote");
-        let a = args(&command(&plan(pw, VideoFormat::Mp4, VideoCodec::H264), Path::new("/r/seg2.mp4"), Some(9), &[], true).unwrap());
+        assert!(command(&plan(pw.clone(), VideoFormat::Mp4, VideoCodec::H264), Path::new("/v/out.mp4"), None, &[], [true; 2]).is_err(), "no remote");
+        let a = args(&command(&plan(pw, VideoFormat::Mp4, VideoCodec::H264), Path::new("/r/seg2.mp4"), Some(9), &[], [true; 2]).unwrap());
         assert_eq!(&a[..11], ["record", "--source", "pipewire", "--pipewire-fd", "9", "--pipewire-node", "42", "--frame", "2560x1440", "--rect", "160,200,202,102"]);
         assert!(a.windows(2).any(|w| w == ["--format", "mp4"]));
+    }
+
+    #[test]
+    fn each_source_is_switched_on_its_own() {
+        let dir = super::super::finish::tests::Dir::new();
+        let d = dir.0.as_path();
+        let runs = vec![sound_files(d, "t", 1, &[SoundSource::System, SoundSource::Microphone])];
+        for r in &runs[0] {
+            std::fs::write(&r.path, [1u8; 8]).unwrap();
+        }
+        let mut m = AudioMux { video: d.join("v.mp4"), runs: Arc::new(Mutex::new(runs)), on: Arc::new(AtomicU8::new(sound_bits([true, false]))), used: [true, false] };
+        m.set_on(SoundSource::System, false, None);
+        assert_eq!(m.is_on(), [false, false], "muting one source switches no other on");
+        m.set_on(SoundSource::System, true, None);
+        assert_eq!(m.is_on(), [true, false]);
+        // The microphone was never on: its file does not go into the video.
+        assert_eq!(m.joined().iter().map(|t| t.source).collect::<Vec<_>>(), [SoundSource::System]);
+        assert!(!d.join("rec-t-mic-1.raw").exists());
     }
 
     #[test]
@@ -930,7 +964,7 @@ mod tests {
         }
         let video = d.join("v.mp4");
         std::fs::write(&video, b"video").unwrap();
-        let mut m = AudioMux { video: video.clone(), sources: vec![SoundSource::System, SoundSource::Microphone], runs: Arc::new(Mutex::new(runs)), on: Arc::default(), used: true };
+        let mut m = AudioMux { video: video.clone(), runs: Arc::new(Mutex::new(runs)), on: Arc::default(), used: [true; 2] };
         let joined = m.joined();
         assert_eq!(joined.len(), 1);
         assert_eq!(std::fs::read(&joined[0].path).unwrap(), [[1u8; 8], [2u8; 8]].concat());

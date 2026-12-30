@@ -152,41 +152,23 @@ impl Drop for Track {
     }
 }
 
-/// Start the asked-for sources. One that cannot start (no microphone, no output
-/// device) is returned in the second list: the video still records.
-fn start_tracks(system: bool, mic: bool, sound: &SoundOptions, id: &str, clock: &Clock) -> (Vec<Track>, Vec<SoundSource>) {
-    let wanted = [(system, SoundSource::System, "system"), (mic, SoundSource::Microphone, "mic")].into_iter().filter(|w| w.0);
-    let (mut v, mut missing) = (Vec::new(), Vec::new());
-    let dir = match crate::util::runtime_dir() {
-        Ok(d) => d,
-        Err(e) => {
-            log::warn!("no folder for recording audio: {e:#}");
-            return (v, wanted.map(|w| w.1).collect());
-        }
-    };
-    for (_, source, name) in wanted {
-        match Track::start(source, sound.of(source), dir.join(format!("rec-{id}-{name}.raw")), clock) {
-            Ok(t) => v.push(t),
-            Err(e) => {
-                log::warn!("cannot record {name} audio: {e:#}");
-                missing.push(source);
-            }
-        }
-    }
-    (v, missing)
+/// Start recording `source` into a raw file of its own.
+fn start_track(source: SoundSource, sound: &SoundOptions, id: &str, clock: &Clock) -> Result<Track> {
+    let name = if source == SoundSource::System { "system" } else { "mic" };
+    let dir = crate::util::runtime_dir().context("no folder for recording audio")?;
+    Track::start(source, sound.of(source), dir.join(format!("rec-{id}-{name}.raw")), clock).with_context(|| format!("cannot record {name} audio"))
 }
 
 /// The temporary video and its sound tracks, muxed into the output when it stops.
 pub(crate) struct AudioMux {
     pub video: PathBuf,
-    /// Started with the sound first switched on; muted when it is switched off again.
+    /// A source's track starts when it is first switched on, and is muted while it is off.
     tracks: Vec<Track>,
-    /// The system sound, the microphone.
-    sources: (bool, bool),
     sound: SoundOptions,
     /// In the sound files' names.
     id: String,
-    on: bool,
+    /// Which sources are switched on, as (system, microphone).
+    on: [bool; 2],
     clock: Clock,
     /// The length of the parts before the last pause.
     parts: Duration,
@@ -209,31 +191,34 @@ fn locked(clock: &Clock) -> std::sync::MutexGuard<'_, Recorded> {
 }
 
 impl AudioMux {
-    /// The sound of a recording that is starting, with `sources` (system, microphone)
-    /// switched `on` or off, and the sources that could not be started. It counts from
-    /// [`AudioMux::resume`] on.
-    pub fn start(video: PathBuf, sources: (bool, bool), sound: SoundOptions, id: &str, on: bool) -> (AudioMux, Vec<SoundSource>) {
-        let mut a = AudioMux { video, tracks: Vec::new(), sources, sound, id: id.into(), on: false, clock: Clock::default(), parts: Duration::ZERO };
-        let missing = if on { a.set_on(true) } else { Vec::new() };
+    /// The sound of a recording that is starting, with the sources `on` (system,
+    /// microphone), and those that could not be started. It counts from [`AudioMux::resume`]
+    /// on.
+    pub fn start(video: PathBuf, on: [bool; 2], sound: SoundOptions, id: &str) -> (AudioMux, Vec<SoundSource>) {
+        let mut a = AudioMux { video, tracks: Vec::new(), sound, id: id.into(), on: [false; 2], clock: Clock::default(), parts: Duration::ZERO };
+        let missing = [SoundSource::System, SoundSource::Microphone].into_iter().filter(|s| on[*s as usize]).filter_map(|s| a.set_on(s, true)).collect();
         (a, missing)
     }
 
-    pub fn is_on(&self) -> bool {
+    pub fn is_on(&self) -> [bool; 2] {
         self.on
     }
 
-    /// Switch the sound; gives the sources that could not be started.
-    pub fn set_on(&mut self, on: bool) -> Vec<SoundSource> {
-        self.on = on;
-        for t in &self.tracks {
+    /// Switch a source; gives it back when it could not be started, and it stays off.
+    pub fn set_on(&mut self, source: SoundSource, on: bool) -> Option<SoundSource> {
+        if let Some(t) = self.tracks.iter().find(|t| t.source == source) {
             t.muted.store(!on, Ordering::SeqCst);
+        } else if on {
+            match start_track(source, &self.sound, &self.id, &self.clock) {
+                Ok(t) => self.tracks.push(t),
+                Err(e) => {
+                    log::warn!("{e:#}");
+                    return Some(source);
+                }
+            }
         }
-        if !on || !self.tracks.is_empty() {
-            return Vec::new();
-        }
-        let (tracks, missing) = start_tracks(self.sources.0, self.sources.1, &self.sound, &self.id, &self.clock);
-        self.tracks = tracks;
-        missing
+        self.on[source as usize] = on;
+        None
     }
 
     /// The video is paused: so is the sound.
@@ -300,9 +285,12 @@ impl AudioMux {
         Ok(sound)
     }
 
-    /// Stop the sound; the tracks that have any.
+    /// Stop the sound; the tracks that have any, the system sound first: the first one
+    /// decides the channels of the mix, and a microphone may have one only.
     fn ended(&mut self) -> Vec<Track> {
-        std::mem::take(&mut self.tracks).into_iter().filter_map(|mut t| t.end().then_some(t)).collect()
+        let mut tracks: Vec<Track> = std::mem::take(&mut self.tracks).into_iter().filter_map(|mut t| t.end().then_some(t)).collect();
+        tracks.sort_by_key(|t| t.source as usize);
+        tracks
     }
 
     /// The video can't be finished: save the sound beside `output`.
@@ -672,6 +660,8 @@ fn record<D: Packets>(device: D, mut reopen: impl FnMut() -> Result<D>, out: &mu
         }
         if is_muted {
             device = None;
+            // Nor may what was heard before it went off get into a run that begins later.
+            heard.clear();
         } else if let Some(d) = device.as_mut() {
             let mut result = Ok(());
             let read = d.read(&mut |data, bytes| {
@@ -814,11 +804,32 @@ mod tests {
         }
     }
 
+    /// Switched off while paused: nothing heard before that goes into what follows.
+    #[test]
+    fn muted_sound_does_not_get_in_when_the_video_goes_on() {
+        let (stop, muted, clock) = (AtomicBool::new(false), AtomicBool::new(false), Clock::default());
+        let mut out = Vec::new();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                muted.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(100));
+                // The first picture is a little old by the time its time gets here.
+                locked(&clock).since = Instant::now().checked_sub(Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(300));
+                stop.store(true, Ordering::SeqCst);
+            });
+            let flags = Flags { stop: &stop, clock: &clock, muted: &muted };
+            record(Clocked(7, Instant::now(), 0), || bail!("no other"), &mut out, (1000, 2), flags).unwrap();
+        });
+        assert!(!out.is_empty() && out.iter().all(|b| *b == 0));
+    }
+
     /// The device is open 0.7 s before the first picture, and stays open in the pause.
     #[test]
     fn the_sound_begins_with_the_first_picture_of_each_part() {
         let (stop, muted) = (AtomicBool::new(false), AtomicBool::new(false));
-        let mut mux = AudioMux { video: PathBuf::new(), tracks: Vec::new(), sources: (true, false), sound: SoundOptions::default(), id: String::new(), on: true, clock: Clock::default(), parts: Duration::ZERO };
+        let mut mux = AudioMux { video: PathBuf::new(), tracks: Vec::new(), sound: SoundOptions::default(), id: String::new(), on: [true, false], clock: Clock::default(), parts: Duration::ZERO };
         let clock = mux.clock.clone();
         let mut out = Vec::new();
         let zero = Instant::now();
@@ -979,7 +990,7 @@ mod tests {
         let output = d.0.join("clip.mp4");
         let raw = track(&d, "run/a.raw", Ok(()));
         let raw_path = raw.path.clone();
-        let sound = AudioMux { video: video.clone(), tracks: vec![raw], sources: (true, false), sound: SoundOptions::default(), id: String::new(), on: true, clock: Clock::default(), parts: Duration::ZERO }.finish(&output, VideoFormat::Mp4, false).unwrap();
+        let sound = AudioMux { video: video.clone(), tracks: vec![raw], sound: SoundOptions::default(), id: String::new(), on: [true, false], clock: Clock::default(), parts: Duration::ZERO }.finish(&output, VideoFormat::Mp4, false).unwrap();
         assert_eq!(std::fs::read(&output).unwrap(), b"not a video");
         assert_eq!(sound, [d.0.join("clip-system.wav")]);
         let wav = std::fs::read(&sound[0]).unwrap();

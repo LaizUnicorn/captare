@@ -662,8 +662,10 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
         }
         // The sound and frame-rate buttons work during the countdown too.
         let r = cx.update(|cx| settings_for(workflow.as_deref(), cx));
-        if !gif && !audio {
-            (opts.system_audio, opts.microphone, opts.sound_off) = (r.record_system_audio, r.record_microphone, r.sound_off);
+        let asked = sources_of(&r, audio);
+        if !gif {
+            [opts.system_audio, opts.microphone] = asked;
+            opts.sound_off = false;
         }
         opts.fps = if audio { opts.fps } else { frame_rate(&r, gif, shown) };
         let fps_used = opts.fps;
@@ -715,9 +717,12 @@ fn begin(gif: bool, target: Target, again: Option<Area>, workflow: Option<String
                 }
                 log::info!("{t}recording runs after {} ms", ms(begun));
                 tell_missing(missing, cx);
-                // The sound button may have been pressed while the recorder was starting.
-                if !gif && !audio {
-                    switch_sound(own.clone(), settings_for(workflow.as_deref(), cx).sound(), cx);
+                // A sound button may have been pressed while the recorder was starting.
+                if !gif {
+                    let now = sources_of(&settings_for(workflow.as_deref(), cx), audio);
+                    for source in SOURCES.into_iter().filter(|s| now[*s as usize] != asked[*s as usize]) {
+                        switch_sound(own.clone(), source, now[source as usize], cx);
+                    }
                 }
                 AppState::update_config(cx, |c| c.output.auto_increment += 1);
                 if let Some(h) = bar {
@@ -781,16 +786,24 @@ fn tell_missing(missing: Vec<SoundSource>, cx: &App) {
     }
 }
 
-/// Switch the sound of the recording of `slot`.
-fn switch_sound(slot: Slot, on: bool, cx: &App) {
-    /// The last wish: presses in a row end with it, in whatever order they get the lock.
-    static WANTED: AtomicBool = AtomicBool::new(false);
-    WANTED.store(on, Ordering::SeqCst);
+/// Sound switches on their way to the recorder.
+static SWITCHING: AtomicUsize = AtomicUsize::new(0);
+
+/// Switch one sound source of the recording of `slot`.
+fn switch_sound(slot: Slot, source: SoundSource, on: bool, cx: &App) {
+    /// The last wish for each source: presses in a row end with it, in whatever order they
+    /// get the lock.
+    static WANTED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    let wanted = &WANTED[source as usize];
+    wanted.store(on, Ordering::SeqCst);
+    let switching = Counted::new(&SWITCHING);
     cx.background_spawn(async move {
         if let Ok(mut g) = slot.lock()
             && let Some(r) = g.as_mut()
         {
-            r.set_sound(WANTED.load(Ordering::SeqCst));
+            r.set_sound(source, wanted.load(Ordering::SeqCst));
+            // While the recorder is still locked: whoever reads it next reads this.
+            drop(switching);
         }
     })
     .detach();
@@ -837,6 +850,27 @@ fn watch(slot: Slot, cx: &mut App) {
 pub(crate) fn settings_for(workflow: Option<&str>, cx: &App) -> captare_core::config::RecordingSettings {
     let c = AppState::config(cx);
     c.task_for(workflow).recording.unwrap_or_else(|| c.recording.clone())
+}
+
+/// The sound sources, in the order of the values kept for each (`source as usize`).
+const SOURCES: [SoundSource; 2] = [SoundSource::System, SoundSource::Microphone];
+
+/// Which sources a recording with `r` begins with, as (system, microphone). Only the sound
+/// (`audio`) is never off, and records the system's when none is chosen.
+fn sources_of(r: &captare_core::config::RecordingSettings, audio: bool) -> [bool; 2] {
+    if audio { [r.record_system_audio || !r.record_microphone, r.record_microphone] } else { [r.system_audio(), r.microphone()] }
+}
+
+/// Choose whether recordings have `source`, leaving the other one as it is.
+fn choose_source(r: &mut captare_core::config::RecordingSettings, audio: bool, source: SoundSource, on: bool) {
+    let mut chosen = sources_of(r, audio);
+    chosen[source as usize] = on;
+    let sound_off = r.sound_off;
+    r.set_sources(chosen[0], chosen[1]);
+    // Only the sound ignores "sound off": switching a source off there leaves it for videos.
+    if audio && !on {
+        r.sound_off = sound_off;
+    }
 }
 
 /// Update the recording settings of `workflow` (its own, or the global ones).
@@ -1187,8 +1221,9 @@ struct Bar {
     /// Last values read from the recorder (it is locked while a pause finishes).
     elapsed: Duration,
     can_pause: bool,
-    /// Whether sound is recorded; `None` where there can't be any (animations).
-    sound: Option<bool>,
+    /// The sources switched on in the recording that runs, as (system, microphone); `None`
+    /// until it is read, and where there is no sound to switch.
+    heard: Option<[bool; 2]>,
     /// What is recorded, for the frame rate of its monitor.
     shown: Option<Rect>,
     /// The frame rate this recording has (set when it starts).
@@ -1250,17 +1285,42 @@ fn refresh_preview_cam(workflow: Option<&str>, region: Option<Rect>, cx: &mut Ap
 }
 
 impl Bar {
-    /// The sound button: switches this recording, and the ones after it.
+    /// What the recording that runs has on; before it runs, what it will have.
+    fn sources(&self, r: &captare_core::config::RecordingSettings) -> [bool; 2] {
+        self.heard.filter(|_| self.phase == Phase::Recording).unwrap_or_else(|| sources_of(r, self.audio))
+    }
+
+    /// A source's button: switches it for this recording, and the ones after it.
+    fn set_source(&mut self, source: SoundSource, on: bool, cx: &mut Context<Self>) {
+        log::info!("{source:?} sound switched {} on the recording bar", if on { "on" } else { "off" });
+        let (workflow, audio) = (self.workflow.clone(), self.audio);
+        AppState::update_config(cx, move |c| save_rec(c, workflow.as_deref(), |r| choose_source(r, audio, source, on)));
+        if self.phase == Phase::Recording {
+            if let Some(heard) = &mut self.heard {
+                heard[source as usize] = on;
+            }
+            switch_sound(self.slot.clone(), source, on, cx);
+        }
+        // Task Settings and the main window show the same switches.
+        cx.refresh_windows();
+    }
+
+    /// The sound key: all sound off, or back on, for this recording and the ones after it.
     fn toggle_sound(&mut self, cx: &mut Context<Self>) {
-        let Some(on) = self.sound.map(|s| !s) else { return };
+        if self.gif || self.audio || !cfg!(any(windows, target_os = "linux")) {
+            return;
+        }
+        let on = self.sources(&settings_for(self.workflow.as_deref(), cx)) == [false; 2];
         log::info!("sound switched {} on the recording bar", if on { "on" } else { "off" });
-        self.sound = Some(on);
         let workflow = self.workflow.clone();
         AppState::update_config(cx, move |c| save_sound(c, workflow.as_deref(), on));
         if self.phase == Phase::Recording {
-            switch_sound(self.slot.clone(), on, cx);
+            let now = sources_of(&settings_for(self.workflow.as_deref(), cx), false);
+            self.heard = self.heard.map(|_| now);
+            for source in SOURCES {
+                switch_sound(self.slot.clone(), source, now[source as usize], cx);
+            }
         }
-        // Task Settings and the main window show the same switches.
         cx.refresh_windows();
     }
 
@@ -1294,15 +1354,10 @@ impl Bar {
                 AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.show_cursor = !r.show_cursor));
                 cx.notify();
             }
+            // Before the recording it is the system sound's button.
             (Phase::PreRecord, BarKey::Sound) if !self.gif => {
-                let wf = self.workflow.clone();
-                AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
-                    let on = !r.system_audio();
-                    r.record_system_audio = on;
-                    if on {
-                        r.sound_off = false;
-                    }
-                }));
+                let on = !self.sources(&settings_for(self.workflow.as_deref(), cx))[SoundSource::System as usize];
+                self.set_source(SoundSource::System, on, cx);
                 cx.notify();
             }
             (Phase::Countdown, BarKey::Discard) => CANCEL.store(true, Ordering::SeqCst),
@@ -1371,10 +1426,6 @@ impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
         let r = settings_for(self.workflow.as_deref(), cx);
-        // Keep the live sound toggle synced with Task Settings / tray / workflow changes.
-        if self.sound.is_some() {
-            self.sound = Some(r.sound());
-        }
         if self.phase == Phase::Recording
             && let Ok(g) = self.slot.try_lock()
             && let Some(rec) = g.as_ref()
@@ -1382,6 +1433,10 @@ impl Render for Bar {
             self.elapsed = rec.elapsed();
             self.paused = rec.is_paused();
             self.can_pause = rec.can_pause();
+            // The icons say what the recorder does, whatever the settings say by now.
+            if SWITCHING.load(Ordering::SeqCst) == 0 {
+                self.heard = rec.sound();
+            }
         }
         let cam_blocked = captare_capture::webcam::blocked();
         let asking = self.ask.filter(|_| self.phase == Phase::Recording);
@@ -1417,8 +1472,7 @@ impl Render for Bar {
             }
         };
         let cam_on = r.webcam.show && !cam_blocked;
-        let sys_on = r.system_audio();
-        let mic_on = r.microphone();
+        let [sys_on, mic_on] = self.sources(&r);
         let cursor_on = r.show_cursor;
         let hover = t.surface_hover;
         let wf = self.workflow.clone();
@@ -1479,10 +1533,6 @@ impl Render for Bar {
             crate::ui::widgets::selectable(btn, on && enabled, &t)
         };
         let wf_cam = self.workflow.clone();
-        let wf_sys = self.workflow.clone();
-        let slot_sys = self.slot.clone();
-        let wf_mic = self.workflow.clone();
-        let slot_mic = self.slot.clone();
         let wf_cur = self.workflow.clone();
         let mut el = self
             .root(&t, cx)
@@ -1537,22 +1587,14 @@ impl Render for Bar {
                                 if sys_on { "sound" } else { "sound-off" },
                                 sys_on,
                                 true,
-                                with_key(if sys_on { tr("Turn System Audio Off") } else { tr("Turn System Audio On") }, "M"),
+                                {
+                                    let tip = if sys_on { tr("Turn System Audio Off") } else { tr("Turn System Audio On") };
+                                    // Afterwards the key switches all sound.
+                                    if phase == Phase::PreRecord { with_key(tip, "M") } else { tip }
+                                },
                             )
-                            .on_click(move |_, _, cx| {
-                                let wf = wf_sys.clone();
-                                AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
-                                    let on = !r.system_audio();
-                                    r.record_system_audio = on;
-                                    if on {
-                                        r.sound_off = false;
-                                    }
-                                }));
-                                if phase == Phase::Recording {
-                                    switch_sound(slot_sys.clone(), settings_for(wf_sys.as_deref(), cx).sound(), cx);
-                                }
-                                cx.refresh_windows();
-                            }),
+                            // What the button shows is what it does.
+                            .on_click(cx.listener(move |b, _, _, cx| b.set_source(SoundSource::System, !sys_on, cx))),
                         )
                         .child(chev("bar-sys-menu", tr("System Audio Options"), OptionKind::Speaker)),
                 )
@@ -1569,20 +1611,7 @@ impl Render for Bar {
                                 true,
                                 if mic_on { tr("Turn Microphone Off") } else { tr("Turn Microphone On") },
                             )
-                            .on_click(move |_, _, cx| {
-                                let wf = wf_mic.clone();
-                                AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| {
-                                    let on = !r.microphone();
-                                    r.record_microphone = on;
-                                    if on {
-                                        r.sound_off = false;
-                                    }
-                                }));
-                                if phase == Phase::Recording {
-                                    switch_sound(slot_mic.clone(), settings_for(wf_mic.as_deref(), cx).sound(), cx);
-                                }
-                                cx.refresh_windows();
-                            }),
+                            .on_click(cx.listener(move |b, _, _, cx| b.set_source(SoundSource::Microphone, !mic_on, cx))),
                         )
                         .child(chev("bar-mic-menu", tr("Microphone Options"), OptionKind::Microphone)),
                 );
@@ -1877,7 +1906,6 @@ fn open_bar_phase(origin: &Origin, recorded: Option<Rect>, hidden: bool, slot: S
         linux_window_background: gpui::LinuxWindowBackground::Transparent,
         ..Default::default()
     };
-    let sound = (!gif && !audio && cfg!(any(windows, target_os = "linux"))).then(|| settings_for(workflow.as_deref(), cx).sound());
     match cx.open_window(opts, move |_, cx| {
         cx.new(|cx| {
             // Repaint four times a second for the timer and the countdown (no continuous
@@ -1891,7 +1919,7 @@ fn open_bar_phase(origin: &Origin, recorded: Option<Rect>, hidden: bool, slot: S
                 }
             })
             .detach();
-            Bar { phase, workflow, starts_at, slot, gif, audio, ask: None, max, paused: false, elapsed: Duration::ZERO, can_pause: false, sound, shown: region, fps: None, last_w: w, born: Instant::now(), focus: cx.focus_handle() }
+            Bar { phase, workflow, starts_at, slot, gif, audio, ask: None, max, paused: false, elapsed: Duration::ZERO, can_pause: false, heard: None, shown: region, fps: None, last_w: w, born: Instant::now(), focus: cx.focus_handle() }
         })
     }) {
         Ok(h) => {
@@ -2626,6 +2654,33 @@ impl Render for OptionMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_source_button_switches_its_own_source_only() {
+        use captare_core::config::RecordingSettings;
+        let mut r = RecordingSettings::default();
+        r.set_sources(true, true);
+        choose_source(&mut r, false, SoundSource::Microphone, false);
+        assert_eq!(sources_of(&r, false), [true, false]);
+        // With all sound muted, switching one source on leaves the other off.
+        for (on, expected) in [(SoundSource::System, [true, false]), (SoundSource::Microphone, [false, true])] {
+            r.set_sources(true, true);
+            r.set_sound(false);
+            choose_source(&mut r, false, on, true);
+            assert_eq!(sources_of(&r, false), expected);
+        }
+        // With the default settings, the microphone button gives the microphone alone.
+        let mut r = RecordingSettings::default();
+        choose_source(&mut r, false, SoundSource::Microphone, true);
+        assert_eq!(sources_of(&r, false), [false, true]);
+        // Only the sound: with nothing chosen it is the system's, and videos stay muted.
+        let mut r = RecordingSettings::default();
+        assert_eq!(sources_of(&r, true), [true, false]);
+        r.set_sources(true, true);
+        r.set_sound(false);
+        choose_source(&mut r, true, SoundSource::Microphone, false);
+        assert!(r.sound_off && sources_of(&r, true) == [true, false]);
+    }
 
     #[test]
     fn the_bar_keys() {

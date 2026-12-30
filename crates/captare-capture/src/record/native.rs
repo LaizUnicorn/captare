@@ -212,7 +212,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         };
         // The sound devices open meanwhile; the sound counts from the first picture on.
         #[cfg(windows)]
-        let mut sound = (!animated).then(|| super::wasapi::AudioMux::start(video_out.clone(), opts.sources(), opts.sound.clone(), &id, opts.sound_on()));
+        let mut sound = (!animated).then(|| super::wasapi::AudioMux::start(video_out.clone(), opts.heard(), opts.sound.clone(), &id));
         let since = match run.begun(&plan.log) {
             Ok(t) => t,
             Err(e) => {
