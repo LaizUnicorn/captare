@@ -1021,10 +1021,6 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             }
             cx.refresh_windows();
         }
-        Command::SetAfterCapture { tasks } => {
-            AppState::update_config(cx, |c| c.task.after_capture = tasks);
-            cx.refresh_windows();
-        }
         Command::Set { setting } => {
             AppState::update_config(cx, |c| setting.apply(c));
             cx.refresh_windows();

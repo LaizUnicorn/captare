@@ -346,11 +346,6 @@ pub fn run(cfg: &Config, lock: Lock, history: &Mutex<History>, env: &crate::arch
                         // (`name (1)`): the older copy goes only when the new one is beside it.
                         match env.with(&t.id, None, &CANCEL, |reg, ctx| browse::list(reg, &t.id, ctx, &dir)) {
                             Ok(after) => {
-                                let before = &listed[&dir];
-                                let fresh: Vec<&browse::RemoteEntry> = after.iter().filter(|e| !e.is_dir && !before.iter().any(|b| b.name == e.name)).collect();
-                                if up.remote_name.is_none() && fresh.len() == 1 {
-                                    arrived = fresh[0].name.clone();
-                                }
                                 let mut after = after;
                                 if arrived != old.name && let Some(new) = after.iter().find(|e| !e.is_dir && e.name == arrived && e.size.is_none_or(|n| n == size)).cloned() {
                                     match env.with(&t.id, None, &CANCEL, |reg, ctx| browse::delete(reg, &t.id, ctx, &old.path)) {
