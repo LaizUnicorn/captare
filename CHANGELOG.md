@@ -3,6 +3,19 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.48 - 2026-12-29
+
+### Fixed
+
+- The recording bar can be used again when the selected area reaches over it, such as a whole
+  screen: the frame around the area lay on top of the bar and took every click (Windows)
+- Around a whole screen, the frame no longer blocks the mouse before the recording starts
+  (Windows)
+- A video preview, thumbnail or conversion no longer waits forever in the rare case that the
+  system's own video decoder gets stuck, on Windows after jumping to another place, on Linux
+  while a file opens: the file is then opened again. If that doesn't help, Captare says that
+  the decoder stopped answering
+
 ## 0.1.47 - 2026-12-26
 
 ### Added
