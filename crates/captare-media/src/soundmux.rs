@@ -1402,14 +1402,12 @@ struct RawInput {
     format: SampleFormat,
     channels: usize,
     eof: bool,
-    /// Bytes of a frame not yet whole.
-    carry: Vec<u8>,
 }
 
 impl RawInput {
     fn open(t: &RawTrack) -> Result<RawInput> {
         let f = File::open(&t.path).with_context(|| format!("{}: No such file or directory", t.path.display()))?;
-        Ok(RawInput { r: BufReader::with_capacity(1 << 16, f), format: t.format, channels: t.channels as usize, eof: false, carry: Vec::new() })
+        Ok(RawInput { r: BufReader::with_capacity(1 << 16, f), format: t.format, channels: t.channels as usize, eof: false })
     }
 
     /// The next block, None at the end.
@@ -1418,11 +1416,10 @@ impl RawInput {
             return Ok(None);
         }
         let block = self.format.bytes() * self.channels;
-        let mut buf = std::mem::take(&mut self.carry);
         let want = READ_FRAMES * block;
-        let start = buf.len();
-        buf.resize(want, 0);
-        let mut got = start;
+        let mut buf = vec![0; want];
+        let mut got = 0;
+        // Only the end of the file leaves a part of a frame, which is dropped.
         while got < want {
             let n = self.r.read(&mut buf[got..])?;
             if n == 0 {
@@ -1431,14 +1428,9 @@ impl RawInput {
             }
             got += n;
         }
-        buf.truncate(got);
-        let whole = got / block * block;
-        if !self.eof {
-            self.carry = buf[whole..].to_vec();
-        }
-        buf.truncate(whole);
+        buf.truncate(got / block * block);
         if buf.is_empty() {
-            return Ok(if self.eof { None } else { Some(Samples::empty_like(self.format.decoded())) });
+            return Ok(None);
         }
         Ok(Some(match self.format {
             SampleFormat::F32 => Samples::F32(buf.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()),
@@ -1802,7 +1794,6 @@ struct SyncQueue {
     streams: Vec<SqStream>,
     head_stream: Option<usize>,
     head_finished_stream: Option<usize>,
-    finished: bool,
 }
 
 /// `av_compare_ts`.
@@ -1818,7 +1809,6 @@ impl SyncQueue {
             streams: tbs.iter().map(|&tb| SqStream { fifo: VecDeque::new(), tb, head_ts: None, finished: false }).collect(),
             head_stream: None,
             head_finished_stream: None,
-            finished: false,
         }
     }
 
@@ -1848,9 +1838,6 @@ impl SyncQueue {
                     s.finished = true;
                 }
             }
-        }
-        if self.streams.iter().all(|s| s.finished) {
-            self.finished = true;
         }
     }
 
@@ -2007,11 +1994,9 @@ impl SoundMux {
 
 #[allow(clippy::too_many_arguments)]
 fn run(video: &Path, tracks: &[RawTrack], output: &Path, kind: OutKind, sound: Sound, faststart: bool, cancel: &AtomicBool, o: &MuxOptions, created: &mut bool) -> Result<()> {
-    // the inputs open first, as in ffmpeg (a missing file fails before any output)
+    // the inputs open before the output, as in ffmpeg (a missing file fails before any output):
+    // the video here, the sound files in `SoundSide::new`
     let mut input = Input::open(video).with_context(|| format!("opening {}", video.display()))?;
-    for t in tracks {
-        File::open(&t.path).with_context(|| format!("{}: No such file or directory", t.path.display()))?;
-    }
     let streams: Vec<StreamInfo> = input.streams.clone();
     // -map 0:v
     let mapped: Vec<usize> = (0..streams.len()).filter(|&i| streams[i].track.is_video()).collect();
@@ -2236,12 +2221,6 @@ fn run(video: &Path, tracks: &[RawTrack], output: &Path, kind: OutKind, sound: S
         }
         drain(&mut sq, &mut out, &mut copies, &mut smux, nv, written)?;
     }
-    for k in 0..=nv {
-        if !sq.streams[k].finished {
-            sq.eof(k);
-        }
-    }
-    drain(&mut sq, &mut out, &mut copies, &mut smux, nv, written)?;
     out.finish()
 }
 
