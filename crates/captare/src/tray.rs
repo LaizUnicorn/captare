@@ -154,7 +154,6 @@ pub fn spawn(commands: Commands, menu: Vec<Entry>, mono: Option<[u8; 3]>) -> any
         // waiting for one, so the XEmbed fallback can take over.
         let sni_err = match tray.disable_dbus_name(sandboxed).spawn() {
             Ok(handle) => {
-                log::info!("tray icon: StatusNotifierItem");
                 return Ok(TrayHandle { imp: LinuxTray::Sni(handle) });
             }
             Err(e) => e,

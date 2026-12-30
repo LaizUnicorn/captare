@@ -431,14 +431,6 @@ pub(crate) async fn grab_with(cx: &mut AsyncApp, want_windows: bool, hide_own: b
             });
             log::debug!(target: "captare::timing", "{task}screen grab{} in {:.1} ms", if want_windows { " + window list" } else { "" }, t.elapsed().as_secs_f64() * 1000.0);
             let shots = shots?;
-            log::debug!(
-                "{task}screen captured with {}: {}{}{}{}",
-                c.backend_name(),
-                shots.iter().map(|s| format!("{} {}×{}", s.monitor.name, s.image.width(), s.image.height())).collect::<Vec<_>>().join(", "),
-                if cursor { ", with the cursor" } else { "" },
-                if hide_own { ", without Captare's windows" } else { "" },
-                if want_windows { format!(", {} windows to snap to", windows.len()) } else { String::new() }
-            );
             // Keep the remembered layout current (monitors may have changed since start).
             crate::ui::window::remember_layout(&captare_core::Layout { monitors: shots.iter().map(|s| s.monitor.clone()).collect() });
             Ok((Arc::new(shots), windows))

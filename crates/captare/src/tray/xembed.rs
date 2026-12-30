@@ -131,7 +131,6 @@ pub fn spawn(commands: Commands, mono: Option<[u8; 3]>, recording: bool) -> Resu
         }
     })?;
     ready_rx.recv_timeout(Duration::from_secs(5)).map_err(|_| anyhow!("the X11 tray icon did not start"))??;
-    log::info!("tray icon: XEmbed system tray");
     Ok(XEmbedTray { tx, wake })
 }
 
