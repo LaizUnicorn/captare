@@ -640,14 +640,17 @@ fn seafile_login_upload_share() {
 fn plik_sends_files_array() {
     let (base, rx) = serve(2, |r| if r.path == "/upload" { Reply::ok(r#"{"id":"U1","uploadToken":"TOK","files":[{"id":"F1","fileName":"shot.png"}]}"#) } else { Reply::ok("{}") });
     let env = env_with(&base, &[("url", &base)], &[("plik.token", "PT")]);
-    let r = run("plik", &env, &png()).unwrap();
-    assert_eq!(r.url, Some(format!("{base}/file/U1/F1/shot.png")));
+    let data = UploadData::Bytes { data: Arc::new(b"PNGDATA".to_vec()), name: "a b.png".into(), mime: "image/png".into() };
+    let r = run("plik", &env, &data).unwrap();
+    assert_eq!(r.url, Some(format!("{base}/file/U1/F1/a%20b.png")));
     let create = rx.recv().unwrap();
     assert_eq!(create.header("x-pliktoken"), Some("PT"));
     let v = json(&create);
-    assert_eq!(v["files"][0]["fileName"], "shot.png");
+    assert_eq!(v["files"][0]["fileName"], "a b.png");
     assert_eq!(v["files"][0]["fileSize"], 7);
-    assert_eq!(part(&parts(&rx.recv().unwrap()), "file").3, b"PNGDATA");
+    let up = rx.recv().unwrap();
+    assert_eq!(up.header("x-uploadtoken"), Some("TOK"));
+    assert_eq!(part(&parts(&up), "file").3, b"PNGDATA");
 }
 
 // ------------------------------------------------------------------------------ text

@@ -515,7 +515,7 @@ impl Uploader for Plik {
         let server = base(&ctx.opt("url"));
         let ttl: i64 = ctx.opt_or("ttl", "86400").trim().parse().unwrap_or(86400);
         let mut meta = serde_json::json!({
-            // Plik ≥ 1.3 takes `files` as an array (older servers used a map keyed by a client id).
+            // Plik ≥ 1.3 takes and answers `files` as an array.
             "files": [{"fileName": data.name(), "fileType": data.mime(), "fileSize": data.len().unwrap_or(0)}],
             "oneShot": ctx.opt_bool("one_shot", false),
             "removable": ctx.opt_bool("removable", true),
@@ -540,7 +540,7 @@ impl Uploader for Plik {
         let token = json_str(&v, &["uploadToken"]).unwrap_or_default().to_string();
         let file_id = v
             .get("files")
-            .and_then(|f| f.as_object().and_then(|o| o.values().next().cloned()).or_else(|| f.get(0).cloned()))
+            .and_then(|f| f.get(0))
             .and_then(|f| f.get("id").and_then(|i| i.as_str()).map(str::to_string))
             .ok_or_else(|| anyhow!("Plik returned no file id"))?;
         // The ids make up the link.
@@ -687,17 +687,5 @@ mod tests {
         assert_eq!(up.header("x-api-key"), Some("KEY"));
         let share = rx.recv().unwrap();
         assert!(String::from_utf8_lossy(&share.body).contains("\"AS1\""));
-    }
-
-    #[test]
-    fn plik_two_step() {
-        let (base, rx) = serve(2, |r| if r.path == "/upload" { Reply::ok(r#"{"id":"U1","uploadToken":"TOK","files":{"x":{"id":"F1"}}}"#) } else { Reply::ok("{}") });
-        let mut env = Env::new();
-        env.options.insert("url".into(), base.clone().into());
-        let r = Plik.upload(&env.ctx(), &png()).unwrap();
-        assert_eq!(r.url, Some(format!("{base}/file/U1/F1/a%20b.png")));
-        rx.recv().unwrap();
-        let up = rx.recv().unwrap();
-        assert_eq!(up.header("x-uploadtoken"), Some("TOK"));
     }
 }
