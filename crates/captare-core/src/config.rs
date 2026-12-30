@@ -826,8 +826,6 @@ pub struct RegionSettings {
     pub magnifier_zoom: u32,
     /// Thin lines between the magnified pixels (ShareX always draws them).
     pub magnifier_grid: bool,
-    /// Outer magnifier size in pixels (0 = automatic from pixels × zoom, else 50–500).
-    pub magnifier_size: u32,
     /// What scrolling the mouse wheel does while the magnifier is visible.
     pub magnifier_scroll: MagnifierScroll,
     pub show_crosshair: bool,
@@ -875,7 +873,6 @@ impl Default for RegionSettings {
             magnifier_pixels: 15,
             magnifier_zoom: 10,
             magnifier_grid: true,
-            magnifier_size: 0,
             magnifier_scroll: MagnifierScroll::Zoom,
             show_crosshair: false,
             show_center_crosshair: false,

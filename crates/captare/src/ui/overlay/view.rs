@@ -525,7 +525,7 @@ impl Render for OverlayView {
                 } else {
                     format!("{cx_i}, {cy_i}  #{:02X}{:02X}{:02X}", c[0], c[1], c[2])
                 };
-                let mag_size = if s.settings.magnifier_size > 0 { s.settings.magnifier_size.clamp(50, 500) as f32 } else { mag_px as f32 * mag_zoom as f32 };
+                let mag_size = mag_px as f32 * mag_zoom as f32;
                 let (lx, ly) = mag_origin(cur_local, mag_size, view);
                 let swatch = div().size(px(10.0)).rounded_sm().bg(gpui::rgb(u32::from_be_bytes([0, c[0], c[1], c[2]])));
                 root = root

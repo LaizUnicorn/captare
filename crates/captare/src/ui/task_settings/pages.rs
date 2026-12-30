@@ -1074,12 +1074,6 @@ impl TaskWindow {
                         t,
                     ))
                     .child(row(
-                        tr("Magnifier Size"),
-                        Some(tr("0 sizes automatically from pixels × zoom")),
-                        self.step("magsize", if r.magnifier_size == 0 { tr("Auto").into() } else { format!("{} px", r.magnifier_size) }, 60.0, G, |c, dir, shift| c.region.magnifier_size = stepped(c.region.magnifier_size, dir, if shift { 50 } else { 10 }, 0, 500), t, cx),
-                        t,
-                    ))
-                    .child(row(
                         tr("Magnifier Scroll Action"),
                         Some(tr("Hold Ctrl to flip between Zoom and Resize")),
                         self.choose("magscroll", &[(captare_core::config::MagnifierScroll::Zoom, tr("Zoom")), (captare_core::config::MagnifierScroll::Resize, tr("Resize"))], &r.magnifier_scroll, G, |c, v| c.region.magnifier_scroll = v, t),
