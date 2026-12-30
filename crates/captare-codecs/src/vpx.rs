@@ -121,25 +121,12 @@ pub struct Packet {
     pub keyframe: bool,
 }
 
-/// What a WebM/MP4 muxer needs for the vpcC / CodecPrivate record (the level it works out
-/// from the size and frame rate, as FFmpeg's vpcc.c does).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CodecInfo {
-    pub profile: u8,
-    pub bit_depth: u8,
-    /// vpcC chroma_subsampling: 1 = 4:2:0 collocated with luma (FFmpeg's choice when the chroma
-    /// location is not "left").
-    pub chroma_subsampling: u8,
-    pub full_range: bool,
-}
-
 pub struct Encoder {
     raw: *mut RawEnc,
     width: u32,
     height: u32,
     /// The duration of a picture given with duration 0.
     default_duration: u64,
-    full_range: bool,
 }
 
 // SAFETY: the libvpx context is used from one thread at a time (&mut self).
@@ -199,12 +186,7 @@ impl Encoder {
         } else {
             1
         };
-        Ok(Encoder { raw, width: s.width, height: s.height, default_duration, full_range: false })
-    }
-
-    /// For the muxer's vpcC / CodecPrivate.
-    pub fn codec_info(&self) -> CodecInfo {
-        CodecInfo { profile: 0, bit_depth: 8, chroma_subsampling: 1, full_range: self.full_range }
+        Ok(Encoder { raw, width: s.width, height: s.height, default_duration })
     }
 
     /// The colour the pictures carry, as libvpxenc.c passes the encoder's `colorspace` and
@@ -235,7 +217,6 @@ impl Encoder {
         if !w.is_empty() {
             log::warn!("{w}");
         }
-        self.full_range = range;
         Ok(())
     }
 

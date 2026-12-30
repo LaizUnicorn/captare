@@ -450,14 +450,6 @@ impl Mdct {
         Mdct { len, inv, map, exp, z: Vec::new(), pfa: Some(pfa) }
     }
 
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
     /// `ff_tx_mdct_inv` with stride 1: `src` holds `len` coefficients, `dst` gets `len`
     /// samples.
     pub fn inverse(&mut self, dst: &mut [f32], src: &[f32]) {

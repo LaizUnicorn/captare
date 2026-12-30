@@ -283,10 +283,6 @@ impl Scaler {
         (self.dst_w, self.dst_h)
     }
 
-    pub fn dst_format(&self) -> PixelFormat {
-        self.dst_fmt
-    }
-
     /// Converts one picture; the result keeps the source's `pts`.
     pub fn run(&self, src: &VideoFrame) -> Result<VideoFrame> {
         ensure!(
@@ -985,11 +981,6 @@ pub fn scaled_size(src_w: u32, src_h: u32, w: i32, h: i32) -> (u32, u32) {
         h = crate::types::rescale(w, ih, iw * factor_h) * factor_h;
     }
     (w.max(1) as u32, h.max(1) as u32)
-}
-
-/// `scale=trunc(iw/2)*2:trunc(ih/2)*2`.
-pub fn even_size(w: u32, h: u32) -> (u32, u32) {
-    ((w / 2 * 2).max(2), (h / 2 * 2).max(2))
 }
 
 /// Swaps B and R in place: BGRA output turned into RGBA (swscale's RGBA writers are the

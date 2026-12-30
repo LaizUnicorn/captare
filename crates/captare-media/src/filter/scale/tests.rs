@@ -147,7 +147,6 @@ fn sizes_follow_vf_scale() {
     assert_eq!(scaled_size(1000, 333, 320, -2), (320, 106));
     assert_eq!(scaled_size(1000, 333, 320, -1), (320, 107));
     assert_eq!(scaled_size(1920, 1080, -2, 720), (1280, 720));
-    assert_eq!(even_size(173, 97), (172, 96));
 }
 
 #[test]

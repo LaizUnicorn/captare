@@ -621,20 +621,6 @@ fn build_matrix(in_mask: u64, out_mask: u64, mix: MixLevels) -> Box<[[f64; NAMED
     m
 }
 
-/// The matrix for float samples and FFmpeg's default layout of `in_ch` channels.
-fn default_matrix(in_ch: usize, out_ch: usize) -> Result<Option<Vec<Vec<f32>>>> {
-    mix_matrix((in_ch, 0), (out_ch, 0), None, i32::MAX as f64)
-}
-
-/// Mixes interleaved audio of `in_ch` channels into stereo with swresample's default
-/// matrix (centre and surrounds at -3 dB, LFE dropped; mono goes to both sides at -3 dB).
-pub fn downmix_to_stereo(samples: &[f32], channels: usize) -> Result<Vec<f32>> {
-    match default_matrix(channels, 2)? {
-        None => Ok(samples.to_vec()),
-        Some(m) => Ok(apply_matrix(&m, samples, channels, false)),
-    }
-}
-
 /// `middle_first`: the centre and the LFE are added up before the rest (`mix6to2` and
 /// `mix8to2`), which rounds differently.
 fn apply_matrix(m: &[Vec<f32>], samples: &[f32], in_ch: usize, middle_first: bool) -> Vec<f32> {
@@ -663,10 +649,7 @@ fn apply_matrix(m: &[Vec<f32>], samples: &[f32], in_ch: usize, middle_first: boo
 /// giving the samples ffmpeg's `aresample` gives.
 #[derive(Debug, Clone)]
 pub struct Resampler {
-    in_rate: u32,
-    out_rate: u32,
     in_channels: usize,
-    out_channels: usize,
     matrix: Option<Vec<Vec<f32>>>,
     middle_first: bool,
     resample_first: bool,
@@ -718,10 +701,7 @@ impl Resampler {
         let res_ch = if resample_first { in_channels } else { out_channels };
         let index = pp.as_ref().map(|p| -p.phase_count * ((p.filter_length as i64 - 1) / 2)).unwrap_or(0);
         Ok(Resampler {
-            in_rate,
-            out_rate,
             in_channels,
-            out_channels,
             matrix,
             middle_first,
             resample_first,
@@ -732,18 +712,6 @@ impl Resampler {
             frac: 0,
             flushed: false,
         })
-    }
-
-    pub fn in_rate(&self) -> u32 {
-        self.in_rate
-    }
-
-    pub fn out_rate(&self) -> u32 {
-        self.out_rate
-    }
-
-    pub fn out_channels(&self) -> usize {
-        self.out_channels
     }
 
     /// Feeds interleaved samples (`in_channels` per frame); returns the interleaved output
@@ -1044,7 +1012,7 @@ mod tests {
 
     #[test]
     fn downmix_51() {
-        let m = default_matrix(6, 2).unwrap().unwrap();
+        let m = mix_matrix((6, 0), (2, 0), None, i32::MAX as f64).unwrap().unwrap();
         let k = std::f32::consts::FRAC_1_SQRT_2;
         assert_eq!(m[0], vec![1.0, 0.0, k, 0.0, k, 0.0]);
         assert_eq!(m[1], vec![0.0, 1.0, k, 0.0, 0.0, k]);
