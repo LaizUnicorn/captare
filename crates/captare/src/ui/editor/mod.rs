@@ -544,10 +544,7 @@ impl Editor {
 
     /// Offset (image px) of the rendered output's top-left within base coordinates.
     fn view_origin(&self) -> (f32, f32) {
-        match self.doc.crop {
-            Some(r) => (r.x as f32, r.y as f32),
-            None => (0.0, 0.0),
-        }
+        self.doc.crop.map_or((0.0, 0.0), |r| (r.x as f32, r.y as f32))
     }
 
     fn view_size(&self) -> (f32, f32) {

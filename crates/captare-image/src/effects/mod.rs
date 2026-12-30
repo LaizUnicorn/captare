@@ -97,8 +97,7 @@ pub fn apply_one(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
         }
         Skew { horizontally, vertically } => skew(&img, *horizontally, *vertically),
         // ---- Drawings
-        Border { width, color } => expand(&img, *width, *color),
-        Padding { size, color } => expand(&img, *size, *color),
+        Border { width: size, color } | Padding { size, color } => expand(&img, *size, *color),
         DrawBorder { border_type, size, dash_style, color, use_gradient, gradient } => {
             draw_border(&img, *border_type, *size, *dash_style, *color, use_gradient.then_some(gradient))
         }
