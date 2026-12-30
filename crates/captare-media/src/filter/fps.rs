@@ -1,8 +1,7 @@
 //! Constant frame rate from arbitrary timestamps: libavfilter's `fps` filter.
 //!
 //! Follows FFmpeg's libavfilter/vf_fps.c (`read_frame`, `write_frame`, `update_eof_pts`,
-//! `activate`) with its defaults `round=near` and `eof_action=round`; `start_time` is
-//! available through [`Fps::with_start_time`].
+//! `activate`) with its defaults `round=near`, `eof_action=round` and no `start_time`.
 //!
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
@@ -11,47 +10,26 @@ use crate::types::{Rational, Round, VideoFrame, rescale_rnd};
 /// `AV_NOPTS_VALUE`.
 const NOPTS: i64 = i64::MIN;
 
-/// What to do with the last frame (`eof_action`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum EofAction {
-    /// Round the end time like any other timestamp (the default).
-    #[default]
-    Round,
-    /// Keep the last frame up to the end time, rounded up.
-    Pass,
-}
-
 /// Drops and duplicates frames to reach a constant rate. `T` is the frame payload (a
 /// [`VideoFrame`], an `Arc` of one, an index...); it is cloned for duplicates.
 #[derive(Debug, Clone)]
 pub struct Fps<T> {
     in_tb: Rational,
     out_tb: Rational,
-    rounding: Round,
-    eof_action: EofAction,
-    start_time: Option<f64>,
-    in_pts_off: i64,
-    out_pts_off: i64,
     status: bool,
     status_pts: i64,
-    last_in_pts: i64,
-    last_frame_trimmed: bool,
     frames: Vec<(i64, T)>,
     next_pts: i64,
     cur_frame_out: u64,
     frames_out: u64,
-    /// Statistics as vf_fps logs them.
-    pub frames_in: u64,
-    pub dup: u64,
-    pub drop: u64,
 }
 
-/// `av_rescale_q_rnd(..., rnd | AV_ROUND_PASS_MINMAX)`.
-fn rescale_q_pass(t: i64, from: Rational, to: Rational, rnd: Round) -> i64 {
+/// `av_rescale_q_rnd(..., AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX)`.
+fn rescale_q_pass(t: i64, from: Rational, to: Rational) -> i64 {
     if t == i64::MIN || t == i64::MAX {
         return t;
     }
-    rescale_rnd(t, from.num * to.den, from.den * to.num, rnd)
+    rescale_rnd(t, from.num * to.den, from.den * to.num, Round::NearInf)
 }
 
 impl<T: Clone> Fps<T> {
@@ -61,50 +39,13 @@ impl<T: Clone> Fps<T> {
         Fps {
             in_tb: in_time_base,
             out_tb: out_rate.inv(),
-            rounding: Round::NearInf,
-            eof_action: EofAction::Round,
-            start_time: None,
-            in_pts_off: 0,
-            out_pts_off: 0,
             status: false,
             status_pts: NOPTS,
-            last_in_pts: 0,
-            last_frame_trimmed: false,
             frames: Vec::with_capacity(2),
             next_pts: NOPTS,
             cur_frame_out: 0,
             frames_out: 0,
-            frames_in: 0,
-            dup: 0,
-            drop: 0,
         }
-    }
-
-    /// `round=` (default nearest, ties away from zero).
-    pub fn with_rounding(mut self, rounding: Round) -> Fps<T> {
-        self.rounding = rounding;
-        self
-    }
-
-    pub fn with_eof_action(mut self, eof_action: EofAction) -> Fps<T> {
-        self.eof_action = eof_action;
-        self
-    }
-
-    /// `start_time=` in seconds: the first output timestamp.
-    pub fn with_start_time(mut self, seconds: f64) -> Fps<T> {
-        let first_pts = seconds * 1_000_000.0;
-        let tb_us = Rational::new(1, 1_000_000);
-        self.start_time = Some(seconds);
-        self.in_pts_off = rescale_q_pass(first_pts as i64, tb_us, self.in_tb, self.rounding);
-        self.out_pts_off = rescale_q_pass(first_pts as i64, tb_us, self.out_tb, self.rounding);
-        self.next_pts = self.out_pts_off;
-        self
-    }
-
-    /// The output time base (1 / rate).
-    pub fn out_time_base(&self) -> Rational {
-        self.out_tb
     }
 
     /// Feeds a frame (`pts` in the input time base, `None` when it has none) and returns
@@ -114,12 +55,8 @@ impl<T: Clone> Fps<T> {
         if self.status {
             return out;
         }
-        let in_pts = pts.unwrap_or(NOPTS);
-        self.last_in_pts = in_pts;
-        let p = rescale_q_pass(in_pts.wrapping_sub(if in_pts == NOPTS { 0 } else { self.in_pts_off }), self.in_tb, self.out_tb, self.rounding);
-        let p = if p == NOPTS || p == i64::MAX { p } else { self.out_pts_off + p };
+        let p = rescale_q_pass(pts.unwrap_or(NOPTS), self.in_tb, self.out_tb);
         self.frames.push((p, frame));
-        self.frames_in += 1;
         while self.frames.len() == 2 {
             self.write_frame(&mut out);
         }
@@ -132,9 +69,7 @@ impl<T: Clone> Fps<T> {
         let mut out = Vec::new();
         if !self.status {
             self.status = true;
-            let rnd = if self.eof_action == EofAction::Pass { Round::Up } else { self.rounding };
-            self.last_frame_trimmed = self.start_time.is_some() && self.last_in_pts < self.in_pts_off && end_pts <= self.in_pts_off;
-            self.status_pts = rescale_q_pass(end_pts, self.in_tb, self.out_tb, rnd);
+            self.status_pts = rescale_q_pass(end_pts, self.in_tb, self.out_tb);
         }
         while !self.frames.is_empty() {
             self.write_frame(&mut out);
@@ -146,11 +81,6 @@ impl<T: Clone> Fps<T> {
     fn shift_frame(&mut self) {
         self.frames.remove(0);
         self.frames_out += self.cur_frame_out;
-        if self.cur_frame_out > 1 {
-            self.dup += self.cur_frame_out - 1;
-        } else if self.cur_frame_out == 0 {
-            self.drop += 1;
-        }
         self.cur_frame_out = 0;
     }
 
@@ -167,7 +97,6 @@ impl<T: Clone> Fps<T> {
         let eof_before_or_at_next = self.status && self.status_pts <= self.next_pts;
         let first_output_due = self.frames_out == 0
             && self.cur_frame_out == 0
-            && !self.last_frame_trimmed
             && self.frames[0].0 == self.next_pts
             && self.status_pts == self.next_pts;
         if (self.frames.len() == 2 && self.frames[1].0 <= self.next_pts) || (eof_before_or_at_next && !first_output_due) {
@@ -292,7 +221,7 @@ mod tests {
             assert_eq!(crate::types::rescale_q(end, in_tb, out_rate.inv()), eof_out);
             let ours = run(in_tb, out_rate, &in_pts, end);
             // ffmpeg logs the frame's pts in the output time base; map ours the same way.
-            let conv: Vec<i64> = in_pts.iter().map(|&p| rescale_q_pass(p, in_tb, out_rate.inv(), Round::NearInf)).collect();
+            let conv: Vec<i64> = in_pts.iter().map(|&p| rescale_q_pass(p, in_tb, out_rate.inv())).collect();
             let ours_mapped: Vec<(i64, i64)> = ours.iter().map(|&(i, p)| (conv[i], p)).collect();
             assert_eq!(ours_mapped, writes, "fps={rate} setpts={expr}");
             eprintln!("fps {rate} setpts={expr}: {} in, {} out, identical", in_pts.len(), writes.len());
