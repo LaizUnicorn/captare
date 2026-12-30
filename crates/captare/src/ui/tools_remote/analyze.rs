@@ -476,16 +476,14 @@ impl Analyze {
         let host = destination(&settings);
         self.busy = true;
         self.error = false;
-        log::info!("image analysis: sending {} bytes to {host} ({}, model {})", png.len(), settings.provider, settings.model);
         self.status = trf!("Sending image to {host}…", host);
         cx.notify();
         let at = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
             let sent = png.clone();
             let r = cx.background_spawn(async move { ai::describe_image(&settings, &keys, &http, &png, &prompt) }).await;
-            match &r {
-                Ok(text) => log::info!("image analysis: answered with {} characters in {} ms", text.chars().count(), crate::trail::ms(at)),
-                Err(e) => crate::trail::error(&format!("image analysis failed after {} ms", crate::trail::ms(at)), e),
+            if let Err(e) = &r {
+                crate::trail::error(&format!("image analysis failed after {} ms", crate::trail::ms(at)), e);
             }
             let _ = this.update(cx, |v, cx| {
                 v.busy = false;

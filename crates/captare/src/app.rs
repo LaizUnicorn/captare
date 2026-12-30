@@ -303,17 +303,14 @@ fn warm_up_capturer(cx: &mut App) {
         // Also learn the true monitor layout, so windows fit the screen (gpui reports
         // physical sizes with fractional scaling).
         match AppState::with_capturer(&cap, backend, |c| Ok((c.backend_name(), c.layout()))) {
-            Ok((name, layout)) => {
-                log::debug!("capture backend ready: {name}");
-                match layout {
-                    Ok(l) => {
-                        log::info!("capture backend {name}, monitors:
+            Ok((name, layout)) => match layout {
+                Ok(l) => {
+                    log::info!("capture backend {name}, monitors:
 {}", crate::diagnostics::monitors(&l));
-                        crate::ui::window::remember_layout(&l)
-                    }
-                    Err(e) => log::debug!("monitor layout unavailable: {e:#}"),
+                    crate::ui::window::remember_layout(&l)
                 }
-            }
+                Err(e) => log::debug!("monitor layout unavailable: {e:#}"),
+            },
             Err(e) => log::warn!("capture backend unavailable: {e:#}"),
         }
     })

@@ -735,7 +735,6 @@ pub fn run(manual: bool, cx: &mut App) {
                     // Tried again at the next check, not at once.
                     let now = chrono::Local::now().timestamp();
                     AppState::update_config(cx, |c| c.backup.last_failed = now);
-                    log::error!("the backup failed: {e:#}");
                     crate::pipeline::error(tr("Backup"), &e, cx);
                 }
             }

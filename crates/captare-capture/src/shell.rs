@@ -362,7 +362,6 @@ pub fn program(which: Integration, places: &Places) -> Option<PathBuf> {
 pub fn set(which: Integration, on: bool, exe: &Path, labels: &Labels, places: &Places) -> Result<()> {
     #[cfg(windows)]
     {
-        log::debug!("Explorer integration: switching {which:?} {} for {}", if on { "on" } else { "off" }, exe.display());
         let icon = format!("{},0", quoted(exe));
         match (which, on) {
             (Integration::ContextMenu, true) => {

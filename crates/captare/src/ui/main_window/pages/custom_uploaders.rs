@@ -286,7 +286,6 @@ impl MainWindow {
             let _ = this.update(cx, |mw, cx| {
                 match r {
                     Ok((u, path)) => {
-                        log::info!("custom uploader saved to {}", path.display());
                         reload_registry(old_id.map(|o| (o, Some(u.id()))), cx);
                         mw.custom.editing = None;
                         mw.custom.status = Some(Status::Ok(trf!("Saved {name} to {path}", name = u.name, path = path.display()), sharex_notes(&u)));

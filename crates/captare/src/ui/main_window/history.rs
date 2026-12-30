@@ -422,9 +422,8 @@ pub(super) fn clear_history(type_to_clear: bool, cx: &mut Context<MainWindow>) {
             })
             .await;
         // Not inside `mw.update`: a failure is said also when the window was closed meanwhile.
-        cx.update(|cx| match r {
-            Ok(()) => log::info!("history cleared ({n} entries)"),
-            Err(e) => {
+        cx.update(|cx| {
+            if let Err(e) = r {
                 crate::trail::error("cannot clear the history", &e);
                 page_failure(Page::History, trf!("Cannot clear the history: {error}", error = format!("{e:#}")), cx);
             }

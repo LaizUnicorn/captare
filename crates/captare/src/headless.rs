@@ -172,9 +172,6 @@ pub fn record_history(hist: &std::sync::Mutex<History>, settings: &HistorySettin
             log::log!(trail::level(log::Level::Warn), "{t}old history entries not removed: {e:#}");
             Default::default()
         });
-        if !trimmed.is_empty() {
-            log::debug!("{t}{} old history entries removed (limit {})", trimmed.len(), settings.max_entries);
-        }
         for old in trimmed {
             remove_thumbnail(old);
         }

@@ -40,12 +40,13 @@ pub fn set(which: Integration, on: bool, cx: &mut App) {
         let r = cx
             .background_spawn(async move {
                 let exe = std::env::current_exe()?;
-                shell::set(which, on, &exe, &labels(), &places())
+                shell::set(which, on, &exe, &labels(), &places())?;
+                anyhow::Ok(exe)
             })
             .await;
         cx.update(|cx| {
             match r {
-                Ok(_) => log::info!("Explorer integration {which:?} turned {}", if on { "on" } else { "off" }),
+                Ok(exe) => log::info!("Explorer integration {which:?} turned {} for {}", if on { "on" } else { "off" }, exe.display()),
                 Err(e) => crate::pipeline::error(tr("Cannot change the Explorer integration"), &e, cx),
             }
             cx.refresh_windows();

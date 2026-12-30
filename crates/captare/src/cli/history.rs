@@ -100,7 +100,6 @@ pub fn run(cmd: &HistoryCmd, out: Out) -> anyhow::Result<()> {
             }
             h.clear()?;
             headless::remove_all_thumbnails();
-            log::info!("history cleared: {n} entries removed");
             out.info(format!("Removed {n} history entries"));
         }
     }

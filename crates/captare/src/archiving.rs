@@ -315,7 +315,6 @@ fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, opener: &
     }
     g.members = new;
     let t = std::time::Instant::now();
-    log::debug!("packing {} files ({} bytes) as {}", g.members.len(), g.bytes(), g.dir.join(&g.stem).display());
     let made = match archive::make(&g, opts, &CANCEL) {
         Ok(a) => a,
         Err(e) => {
