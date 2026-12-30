@@ -4,8 +4,6 @@
 //! durations, the sound decoded by ffmpeg (sample counts exact, SNR / largest difference
 //! printed: the AAC encoder port is not bit-exact), and the converters the format
 //! negotiation inserts (ffmpeg's verbose log).
-//!
-//! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
 use super::*;
 use crate::demux::mp4::tests::{ffmpeg, p, run as ff_run};

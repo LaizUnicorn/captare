@@ -1,7 +1,5 @@
 //! Tests for remux.rs: every function against the reference ffmpeg running the command
 //! Captare ran, on files that ffmpeg makes at test time.
-//!
-//! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
 use super::*;
 use crate::demux::mp4::tests::{box_diff, ffmpeg, p, run};

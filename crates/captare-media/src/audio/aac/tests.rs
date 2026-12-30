@@ -3,7 +3,6 @@
 //!
 //! The reference FFmpeg comes from the CAPTARE_REF_FFMPEG environment variable, else `ffmpeg`
 //! on PATH; without one the comparison tests print why and pass.
-//! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

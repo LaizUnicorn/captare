@@ -1,7 +1,5 @@
 //! The converter against the reference ffmpeg running Captare's own command line on the
 //! same inputs.
-//!
-//! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
 use super::*;
 use crate::filter::reftool::{RefFfmpeg, edited, ffmpeg};
