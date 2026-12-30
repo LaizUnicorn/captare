@@ -254,11 +254,11 @@ impl Session {
             if self.mode == OverlayMode::Freehand {
                 self.freehand.clear();
             }
-            return;
+        } else if self.selected_shape.take().is_none() && self.selection.take().is_none() {
+            return self.cancel(cx);
         }
-        if self.selected_shape.take().is_none() && self.selection.take().is_none() {
-            self.cancel(cx);
-        }
+        // The hover isn't followed over a drag or an area: take the window under the mouse.
+        self.refresh_hover(cx);
     }
 
     pub(super) fn on_down(&mut self, p: (f32, f32), button: MouseButton, modifiers: gpui::Modifiers, click_count: usize, window: &mut Window, cx: &mut Context<Self>) {
