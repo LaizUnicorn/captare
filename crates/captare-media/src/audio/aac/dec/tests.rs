@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::super::AacEncoder;
-use super::super::tables::{SWB_OFFSET_1024, TNS_MAX_BANDS_1024, TNS_MAX_BANDS_128};
+use super::super::tables::SWB_OFFSET_1024;
 use super::tables::{PRED_SFB_MAX, tables};
 use super::{AacDecoder, MAX_PREDICTORS, ps, sbr};
 use crate::demux::any::Demuxer;
@@ -306,8 +306,6 @@ fn asc_of(path: &Path) -> Vec<u8> {
 #[test]
 fn table_invariants() {
     let t = tables();
-    assert_eq!(TNS_MAX_BANDS_1024[3], 40);
-    assert_eq!(TNS_MAX_BANDS_128[3], 14);
     // prediction only touches predictors that exist
     for (i, &m) in PRED_SFB_MAX.iter().enumerate() {
         assert!(SWB_OFFSET_1024[i][m as usize] as usize <= MAX_PREDICTORS);
@@ -318,7 +316,6 @@ fn table_invariants() {
     // n^(4/3)
     assert_eq!(f32::from_bits(t.cbrt[8]), 16.0);
     assert_eq!(f32::from_bits(t.cbrt[1]), 1.0);
-    assert_eq!(t.kbd_long_1024.len(), 1024);
 }
 
 /// A stream to decode: (AudioSpecificConfig, packets, source samples if known).

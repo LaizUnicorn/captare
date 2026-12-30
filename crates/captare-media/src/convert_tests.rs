@@ -130,9 +130,8 @@ fn snr(a: &[f32], b: &[f32]) -> f64 {
 }
 
 /// The "Duration:" and "start:" ffmpeg prints for a file.
-fn duration_line(ff: &RefFfmpeg, file: &str) -> String {
+fn duration_line(file: &str) -> String {
     let out = std::process::Command::new(std::env::var_os("CAPTARE_REF_FFMPEG").unwrap_or("ffmpeg".into())).args(["-hide_banner", "-i", file]).output().expect("ffmpeg");
-    let _ = ff;
     String::from_utf8_lossy(&out.stderr).lines().find(|l| l.trim_start().starts_with("Duration:")).map(|l| l.trim().split(", bitrate").next().unwrap_or("").to_string()).unwrap_or_default()
 }
 
