@@ -187,8 +187,9 @@ fn check_gif_within(ff: &Path, name: &str, clip: &Clip, colours: Option<(u8, usi
         differing += usize::from(d > 0);
         largest = largest.max(d);
     }
-    eprintln!("gif {name}: {differing} pixels differ, by up to {largest} levels");
-    assert!(largest <= levels && differing * 100 <= da.len() / 4 * percent, "gif {name}: {differing} pixels differ, by up to {largest} levels");
+    let found = format!("gif {name}: {differing} pixels differ, by up to {largest} levels");
+    eprintln!("{found}");
+    assert!(largest <= levels && differing * 100 <= da.len() / 4 * percent, "{found}");
 }
 
 #[test]
