@@ -44,6 +44,13 @@ About page and, when there is an update, in the update window.
 - Scrolling sideways, or with Shift held, no longer makes the magnifier's sample smaller
   when the wheel resizes it
 
+### Removed
+
+- Windows: Captare no longer guesses the kind of audio device to time the shutter sound. The
+  sound now starts with 0.12 s of silence on every device, unless another of Captare's sounds
+  has just ended. With wired speakers, and while other audio plays, it can come a little later
+  than before
+
 ## 0.1.48 - 2026-12-29
 
 ### Fixed

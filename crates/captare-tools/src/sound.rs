@@ -387,15 +387,23 @@ mod imp {
         }
     }
 
+    /// The WAV of one of Captare's own sounds. Ask in the sound's turn, so that a sound it
+    /// waited for counts as a recent one.
+    fn captare_wav(s: Sound) -> &'static [u8] {
+        match s {
+            Sound::Shutter if recently_played() => super::own::shutter(),
+            Sound::Shutter => {
+                log::debug!("the shutter starts with silence: no sound has just ended");
+                super::own::shutter_after_silence()
+            }
+            _ => super::own::done(),
+        }
+    }
+
     /// Play the shutter or the "completed" sound, Captare's own. Blocks until it has ended.
     fn play_captare(s: Sound) {
         let played = in_turn(s, || {
-            // Chosen in its turn, so the sound it waited for counts as a recent one.
-            let wav = match s {
-                Sound::Shutter if recently_played() => super::own::shutter(),
-                Sound::Shutter => super::own::shutter_after_silence(),
-                _ => super::own::done(),
-            };
+            let wav = captare_wav(s);
             // SAFETY: `wav` is a complete WAV file in static memory; SND_MEMORY reads it
             // in place for the (synchronous) call.
             unsafe { PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT) }.as_bool()
@@ -456,10 +464,16 @@ mod imp {
 
     #[cfg(test)]
     mod tests {
-        use super::{in_turn, Sound};
+        use super::{captare_wav, in_turn, note_played, Sound};
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
         use std::time::{Duration, Instant};
+
+        #[test]
+        fn the_shutter_has_no_silence_just_after_a_sound() {
+            note_played();
+            assert_eq!(captare_wav(Sound::Shutter), super::super::own::shutter());
+        }
 
         #[test]
         fn a_stuck_sound_does_not_hold_up_the_next() {
