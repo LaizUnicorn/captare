@@ -73,7 +73,7 @@ pub(super) fn dropbox_delete(ctx: &UploadContext, path: &str) -> Result<()> {
 pub(super) fn dropbox_download(ctx: &UploadContext, path: &str, dest: &Path) -> Result<()> {
     let auth = bearer(ctx, "dropbox", &oauth::DROPBOX)?;
     let content = ctx.api("https://content.dropboxapi.com");
-    let arg = crate::builtin::cloud::dropbox_arg(&serde_json::json!({"path": dropbox_path(path)}));
+    let arg = serde_json::json!({"path": dropbox_path(path)}).to_string();
     http_download(ctx, Request::post(format!("{content}/2/files/download")).header("Authorization", auth).header("Dropbox-API-Arg", arg), dest)
         .context("Dropbox download")
 }

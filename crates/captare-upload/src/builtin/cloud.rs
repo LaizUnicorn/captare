@@ -28,22 +28,6 @@ fn with_fields(mut base: Vec<SettingField>, extra: Vec<SettingField>) -> Vec<Set
 
 pub struct Dropbox;
 
-/// Dropbox-API-Arg must be ASCII: escape everything else as \uXXXX.
-pub(crate) fn dropbox_arg(v: &serde_json::Value) -> String {
-    let mut out = String::new();
-    for c in v.to_string().chars() {
-        if c.is_ascii() {
-            out.push(c);
-        } else {
-            let mut buf = [0u16; 2];
-            for u in c.encode_utf16(&mut buf) {
-                out.push_str(&format!("\\u{u:04x}"));
-            }
-        }
-    }
-    out
-}
-
 /// Larger files go up in parts of this size, so a lost connection costs only one of them
 /// (and a single request may have 150 MB at most).
 const DROPBOX_PART: u64 = 16 << 20;
@@ -75,7 +59,7 @@ fn dropbox_in_parts(ctx: &UploadContext, content: &str, auth: &str, commit: &ser
         let r = ctx.http()?.send(
             Request::post(format!("{content}/2/files/upload_session/{step}"))
                 .header("Authorization", auth)
-                .header("Dropbox-API-Arg", dropbox_arg(&arg))
+                .header("Dropbox-API-Arg", arg.to_string())
                 .header("Content-Type", "application/octet-stream")
                 .body(Body::Bytes(part)),
             &Monitor { progress: &progress, cancel: ctx.cancel },
@@ -159,7 +143,7 @@ impl Uploader for Dropbox {
             ctx.send(
                 Request::post(format!("{content}/2/files/upload"))
                     .header("Authorization", auth.clone())
-                    .header("Dropbox-API-Arg", dropbox_arg(&arg))
+                    .header("Dropbox-API-Arg", arg.to_string())
                     .header("Content-Type", "application/octet-stream")
                     .body(data.as_body()),
             )?

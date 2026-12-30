@@ -860,11 +860,12 @@ impl Http {
 /// other control characters can't be sent: refused, as another try can't fix them.
 fn header_value(name: &str, v: &str) -> Result<http::HeaderValue> {
     let v = v.trim();
-    if v.chars().any(|c| c.is_control() && c != '\t') {
+    let json = v.starts_with('{') || v.starts_with('[');
+    // In JSON, a control character above ASCII goes as `\uXXXX` like any other.
+    if v.chars().any(|c| c.is_control() && c != '\t' && (c.is_ascii() || !json)) {
         return Err(crate::Refused(format!("the value of header {name:?} has a line break or another control character")).into());
     }
     let mut out = String::with_capacity(v.len());
-    let json = v.starts_with('{') || v.starts_with('[');
     for c in v.chars() {
         if c.is_ascii() {
             out.push(c);
@@ -1364,6 +1365,7 @@ mod tests {
         let e = v("a\r\nX-Evil: 1").unwrap_err();
         assert!(crate::is_refused(&e) && !crate::is_retryable(&e));
         assert!(v("tab\there").is_ok());
+        assert_eq!(v("{\"a\":\"\u{92}\"}").unwrap(), r#"{"a":"\u0092"}"#);
     }
 
     #[test]
