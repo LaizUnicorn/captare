@@ -212,11 +212,13 @@ mod tests {
         assert!(got.iter().enumerate().all(|(i, p)| p.0 == i as i64));
         let want = took.as_secs_f64() * 50.0;
         assert!((got.len() as f64 - want).abs() <= 2.0, "{} pictures in {took:?}", got.len());
-        // The ticks without a new picture repeat the last one.
-        assert_eq!(got[0].1, 0);
-        assert_eq!(got[1].1, 1);
-        assert_eq!(got[2].1, 1);
-        assert_eq!(got[3].1, 3);
+        // The ticks without a new picture repeat the last one. How many ticks a call fills
+        // depends on how late the system wakes the loop, so only the order is exact: 0, 1, 3,
+        // 5 and so on, each new one staying for at least the next call, which brings none.
+        let runs: Vec<_> = got.chunk_by(|a, b| a.1 == b.1).collect();
+        assert!(runs.len() > 2);
+        assert!(runs.iter().enumerate().all(|(i, r)| r[0].1 == (2 * i as u32).saturating_sub(1)));
+        assert!(runs[1..runs.len() - 1].iter().all(|r| r.len() >= 2));
         // A source that stalls for 300 ms: its ticks are filled, the length still matches.
         let (got, took) = run_fake(Some((10, Duration::from_millis(300))), 1.0);
         assert!(got.iter().enumerate().all(|(i, p)| p.0 == i as i64));
