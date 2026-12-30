@@ -311,7 +311,9 @@ impl Session {
                 } else if let Some(s) = self.selection.filter(|s| s.contains(p)) {
                     self.drag = Some(Drag::Move { grab: p, orig: s });
                 } else {
+                    // A `Select` overlay's callers take one area: none is set aside there.
                     if self.settings.multi_region
+                        && self.mode != OverlayMode::Select
                         && modifiers.control
                         && let Some(s) = self.selection.take()
                     {

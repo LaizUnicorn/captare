@@ -53,6 +53,9 @@ About page and, when there is an update, in the update window.
 - **Multiple Regions**: the areas you set aside with Ctrl-drag stay on screen when nothing is
   selected, for example after a right click dropped the last one, and so does the window or
   screen that would be captured with them. Before, they were hidden but still captured
+- **Multiple Regions**: where only one area is used, such as for a recording, a scrolling capture
+  or text recognition, Ctrl-drag now draws a new area. Before, the earlier one stayed on screen
+  and was then left out
 
 ## 0.1.48 - 2026-12-29
 
