@@ -1143,8 +1143,6 @@ pub struct Webcam {
     pub width_percent: u32,
     /// Gap from the edge of the recorded area, in pixels.
     pub margin: u32,
-    /// Requested webcam capture FPS (0 = camera default, else 5–60).
-    pub fps: u32,
     pub corner: Corner,
     /// Round, not rectangular.
     pub round: bool,
@@ -1152,7 +1150,7 @@ pub struct Webcam {
 
 impl Default for Webcam {
     fn default() -> Self {
-        Webcam { show: false, device: Device::default(), size: 220, width_percent: 0, margin: 16, fps: 0, corner: Corner::default(), round: true }
+        Webcam { show: false, device: Device::default(), size: 220, width_percent: 0, margin: 16, corner: Corner::default(), round: true }
     }
 }
 

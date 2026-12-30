@@ -6590,9 +6590,6 @@
 "Margin" = "Margin"
 
 # crates/captare/src/ui/task_settings/pages.rs
-"0 uses the camera default" = "0 uses the camera default"
-
-# crates/captare/src/ui/task_settings/pages.rs
 "Seconds before recording starts; the bar can cancel it" = "Seconds before recording starts; the bar can cancel it"
 
 # crates/captare/src/ui/task_settings/pages.rs

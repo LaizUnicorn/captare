@@ -1140,7 +1140,6 @@ impl TaskWindow {
                     .child(row(tr("Size"), None, self.step("camsize", format!("{} px", w.size), 60.0, G, |c, dir, shift| c.recording.webcam.size = stepped(c.recording.webcam.size, dir, if shift { 100 } else { 20 }, 80, 800), t, cx), t))
                     .child(row(tr("Width (%)"), Some(tr("0 uses fixed Size above")), self.step("campct", if w.width_percent == 0 { tr("Off").into() } else { format!("{} %", w.width_percent) }, 56.0, G, |c, dir, shift| c.recording.webcam.width_percent = stepped(c.recording.webcam.width_percent, dir, if shift { 10 } else { 1 }, 0, 50), t, cx), t))
                     .child(row(tr("Margin"), None, self.step("cammargin", format!("{} px", w.margin), 56.0, G, |c, dir, shift| c.recording.webcam.margin = stepped(c.recording.webcam.margin, dir, if shift { 16 } else { 4 }, 0, 200), t, cx), t))
-                    .child(row(tr("Frame Rate"), Some(tr("0 uses the camera default")), self.step("camfps", if w.fps == 0 { tr("Auto").into() } else { format!("{} fps", w.fps) }, 60.0, G, |c, dir, shift| c.recording.webcam.fps = stepped(c.recording.webcam.fps, dir, if shift { 10 } else { 5 }, 0, 60), t, cx), t))
                     .child(row(tr("Corner"), None, self.choose("camcorner", &corners, &w.corner, G, |c, v| c.recording.webcam.corner = v, t), t))
                     .child(row(tr("Shape"), None, self.choose("camshape", &[(true, tr("Round")), (false, tr("Rectangle"))], &w.round, G, |c, v| c.recording.webcam.round = v, t), t))
             });
