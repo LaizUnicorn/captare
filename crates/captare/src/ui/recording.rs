@@ -1493,7 +1493,6 @@ impl Render for Bar {
         let cursor_on = r.show_cursor;
         let hover = t.surface_hover;
         let wf = self.workflow.clone();
-        let region = self.shown;
         let phase = self.phase;
         let sep = || div().flex_none().w(px(1.0)).h(px(20.0)).mx(px(3.0)).bg(t.border);
         let grip = div()
@@ -1524,7 +1523,7 @@ impl Render for Bar {
                 .on_click(move |ev: &gpui::ClickEvent, window, cx| {
                     let p = window.bounds().origin + ev.position();
                     let wf = wf.clone();
-                    cx.defer(move |cx| open_option_menu(kind, (f32::from(p.x) as i32, f32::from(p.y) as i32), wf, region, cx));
+                    cx.defer(move |cx| open_option_menu(kind, (f32::from(p.x) as i32, f32::from(p.y) as i32), wf, cx));
                 })
         };
         // Exact same `tool_button`/`selectable` look as every floating bar (`32×32`, `42 px` tall).
@@ -1581,9 +1580,6 @@ impl Render for Bar {
                             d.on_click(move |_, _, cx| {
                                 let wf = wf_cam.clone();
                                 AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.show = !r.webcam.show));
-                                if phase == Phase::PreRecord {
-                                    refresh_preview_cam(wf_cam.as_deref(), region, cx);
-                                }
                                 cx.refresh_windows();
                             })
                         }),
@@ -2396,7 +2392,6 @@ enum DevicesState {
 struct OptionMenu {
     kind: OptionKind,
     workflow: Option<String>,
-    region: Option<Rect>,
     devices: DevicesState,
     opened: Instant,
     last_hover: Option<Instant>,
@@ -2404,7 +2399,7 @@ struct OptionMenu {
     focus: gpui::FocusHandle,
 }
 
-fn open_option_menu(kind: OptionKind, (x, y): (i32, i32), workflow: Option<String>, region: Option<Rect>, cx: &mut App) {
+fn open_option_menu(kind: OptionKind, (x, y): (i32, i32), workflow: Option<String>, cx: &mut App) {
     let was_same = cx.try_global::<OpenOption>().and_then(|o| o.0).and_then(|h| h.read_with(cx, |m, _| m.kind).ok()) == Some(kind);
     close_option_menu(cx);
     if was_same {
@@ -2481,7 +2476,7 @@ fn open_option_menu(kind: OptionKind, (x, y): (i32, i32), workflow: Option<Strin
                 .detach();
                 DevicesState::Loading
             };
-            OptionMenu { kind, workflow, region, devices, opened: Instant::now(), last_hover: None, was_active: false, focus }
+            OptionMenu { kind, workflow, devices, opened: Instant::now(), last_hover: None, was_active: false, focus }
         })
     });
     if let Ok(handle) = res {
@@ -2548,7 +2543,6 @@ impl Render for OptionMenu {
         let mut list = div().id("rec-opt-list").flex().flex_col().p_1p5().gap_0p5();
         let r = settings_for(self.workflow.as_deref(), cx);
         let wf = self.workflow.clone();
-        let region = self.region;
         match self.kind {
             OptionKind::Webcam => {
                 list = list.child(header(tr("Webcam")));
@@ -2560,7 +2554,6 @@ impl Render for OptionMenu {
                         list = list.child(row("opt-cam-default".into(), tr("Default Camera").into(), r.webcam.device.id.is_empty()).on_click(move |_, _, cx| {
                             let wf = wf0.clone();
                             AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.device = Device::default()));
-                            refresh_preview_cam(wf0.as_deref(), region, cx);
                             cx.refresh_windows();
                         }));
                         for (i, (id, name)) in devs.iter().enumerate() {
@@ -2568,7 +2561,6 @@ impl Render for OptionMenu {
                             list = list.child(row(format!("opt-cam-{i}"), name.clone(), r.webcam.device.id == *id).on_click(move |_, _, cx| {
                                 let (wf, id, name) = (wf_c.clone(), id_c.clone(), name_c.clone());
                                 AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.device = Device { id, name }));
-                                refresh_preview_cam(wf_c.as_deref(), region, cx);
                                 cx.refresh_windows();
                             }));
                         }
@@ -2580,7 +2572,6 @@ impl Render for OptionMenu {
                     list = list.child(row(format!("opt-corner-{corner:?}"), label.into(), r.webcam.corner == corner).on_click(move |_, _, cx| {
                         let wf = wf_c.clone();
                         AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.corner = corner));
-                        refresh_preview_cam(wf_c.as_deref(), region, cx);
                         cx.refresh_windows();
                     }));
                 }
@@ -2590,7 +2581,6 @@ impl Render for OptionMenu {
                     list = list.child(row(format!("opt-shape-{round}"), label.into(), r.webcam.round == round).on_click(move |_, _, cx| {
                         let wf = wf_c.clone();
                         AppState::update_config(cx, move |c| save_rec(c, wf.as_deref(), |r| r.webcam.round = round));
-                        refresh_preview_cam(wf_c.as_deref(), region, cx);
                         cx.refresh_windows();
                     }));
                 }
