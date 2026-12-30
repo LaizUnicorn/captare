@@ -235,7 +235,12 @@ impl PixelEditor {
             .on_scroll_wheel(cx.listener(|v, ev: &ScrollWheelEvent, _, cx| {
                 let d = ev.delta.pixel_delta(px(20.0));
                 if ev.modifiers.control || ev.modifiers.platform {
-                    v.zoom_step(f32::from(d.y) > 0.0);
+                    // Sideways or empty scrolls don't zoom.
+                    let dy = f32::from(d.y);
+                    if dy == 0.0 {
+                        return;
+                    }
+                    v.zoom_step(dy > 0.0);
                 } else {
                     v.pan.0 += f32::from(d.x);
                     v.pan.1 += f32::from(d.y);
