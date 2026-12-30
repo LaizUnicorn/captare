@@ -1,7 +1,7 @@
 //! Annotation document model and renderer (the image editor's engine).
 //!
 //! Shapes live in *image pixel coordinates* of the base image. The document can be
-//! cropped and padded; [`Document::render`] produces the full-resolution export and
+//! cropped; [`Document::render`] produces the full-resolution export and
 //! [`Document::render_scaled`] a fast preview at any zoom. Every vector shape is drawn
 //! anti-aliased with `tiny-skia`, optionally with a soft drop shadow; region effects
 //! (blur, pixelate, magnify, spotlight) operate on what has been composited so far, so
@@ -700,15 +700,11 @@ mod tests {
     }
 
     #[test]
-    fn crop_and_padding() {
+    fn crop_limits_the_output() {
         let mut d = doc();
         d.crop = Some(Rect::new(50, 25, 100, 50));
-        d.canvas_padding = 10;
-        d.canvas_color = Rgba::WHITE;
-        assert_eq!(d.output_size(), (120, 70));
-        let out = d.render();
-        assert_eq!(out.get_pixel(0, 0).0, [255, 255, 255, 255]);
-        assert_eq!(out.get_pixel(10, 10).0, d.base.get_pixel(50, 25).0);
+        assert_eq!(d.output_size(), (100, 50));
+        assert_eq!(d.render().get_pixel(0, 0).0, d.base.get_pixel(50, 25).0);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The annotation document: base image, shapes, crop and canvas, and rendering.
+//! The annotation document: base image, shapes and crop, and rendering.
 
 use super::*;
 
@@ -19,9 +19,6 @@ pub struct Document {
     pub shapes: Vec<Shape>,
     /// Visible region of the base image (image coordinates); `None` = whole image.
     pub crop: Option<Rect>,
-    /// Extra canvas around the (cropped) image, image pixels.
-    pub canvas_padding: u32,
-    pub canvas_color: Rgba,
     pub(super) base_cache: BaseCache,
 }
 
@@ -31,8 +28,6 @@ impl Clone for Document {
             base: self.base.clone(),
             shapes: self.shapes.clone(),
             crop: self.crop,
-            canvas_padding: self.canvas_padding,
-            canvas_color: self.canvas_color,
             base_cache: Mutex::new(Vec::new()),
         }
     }
@@ -54,8 +49,6 @@ impl Document {
             base: Arc::new(base),
             shapes: Vec::new(),
             crop: None,
-            canvas_padding: 0,
-            canvas_color: Rgba::TRANSPARENT,
             base_cache: Mutex::new(Vec::new()),
         }
     }
@@ -77,16 +70,14 @@ impl Document {
     /// Size of the exported image at scale 1.
     pub fn output_size(&self) -> (u32, u32) {
         let r = self.region();
-        let p = self.canvas_padding.min(8192) as i64 * 2;
-        ((r.w as i64 + p).max(0) as u32, (r.h as i64 + p).max(0) as u32)
+        (r.w.max(0) as u32, r.h.max(0) as u32)
     }
 
     /// Image-coordinate point that maps to output pixel (0, 0) is `-offset()`; i.e.
     /// `output = (image + offset) * scale`.
     pub fn offset(&self) -> Point {
         let r = self.region();
-        let p = self.canvas_padding.min(8192) as f32;
-        Point::new(p - r.x as f32, p - r.y as f32)
+        Point::new(-r.x as f32, -r.y as f32)
     }
 
     /// Full-resolution export.
@@ -126,12 +117,9 @@ impl Document {
             return None;
         }
         let mut canvas = Pixmap::new(w, h)?;
-        canvas.fill(skia_color(self.canvas_color));
-        let region = self.region();
-        let pad = self.canvas_padding.min(8192) as f32 * scale;
-        if let Some(base) = self.base_pixmap(scale, region) {
+        if let Some(base) = self.base_pixmap(scale, self.region()) {
             let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
-            canvas.draw_pixmap(pad.round() as i32, pad.round() as i32, Pixmap::as_ref(&base), &paint, Transform::identity(), None);
+            canvas.draw_pixmap(0, 0, Pixmap::as_ref(&base), &paint, Transform::identity(), None);
         }
         let ctx = self.ctx(scale);
         for (i, s) in self.shapes.iter().enumerate() {
@@ -268,7 +256,6 @@ impl Document {
         let area = Rect::new(x - AROUND, y - AROUND, 2 * AROUND + 1, 2 * AROUND + 1).intersect(&region)?;
         let mut part = self.clone();
         part.crop = Some(area);
-        part.canvas_padding = 0;
         let img = part.render();
         img.get_pixel_checked((x - area.x) as u32, (y - area.y) as u32).map(|px| Rgba(px.0))
     }

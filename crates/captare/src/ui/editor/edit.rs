@@ -117,7 +117,7 @@ impl Editor {
     /// Make the canvas larger when the selected shapes go past its edge. Part of the undo
     /// step of what was done to them.
     pub(super) fn grow_canvas(&mut self) {
-        if !self.prefs.grow_canvas || self.doc.canvas_padding > 0 {
+        if !self.prefs.grow_canvas {
             return;
         }
         let region = self.doc.region();
