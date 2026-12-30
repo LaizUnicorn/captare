@@ -117,7 +117,7 @@ fn file_streaming_with_progress() {
     let seen = AtomicU64::new(0);
     let progress = |sent: u64, _total: u64| seen.store(sent, Ordering::Relaxed);
     let m = multipart::Multipart::new().file("file", "big.bin", "application/octet-stream", f.path().to_path_buf());
-    let expected = m.content_length().unwrap();
+    let expected = m.reader().unwrap().1;
     let http = Http::new(&env.settings).unwrap();
     http.send(Request::post(base).multipart(m), &Monitor { progress: &progress, cancel: &env.cancel }).unwrap();
     assert_eq!(seen.load(Ordering::Relaxed), expected);

@@ -841,8 +841,8 @@ fn api_key_shorteners() {
 #[test]
 fn shorten_rejects_non_web_urls() {
     let env = env_with("http://127.0.0.1:9", &[], &[]);
-    assert!(crate::shorten(&Registry::new(vec![]), "is_gd", &env.ctx(), "file:///etc/passwd").is_err());
-    assert!(crate::shorten(&Registry::new(vec![]), "is_gd", &env.ctx(), "javascript:alert(1)").is_err());
+    assert!(crate::shorten_link(&Registry::new(vec![]), "is_gd", &env.ctx(), "file:///etc/passwd").is_err());
+    assert!(crate::shorten_link(&Registry::new(vec![]), "is_gd", &env.ctx(), "javascript:alert(1)").is_err());
 }
 
 // ------------------------------------------------------------------------------ email

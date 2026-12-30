@@ -397,14 +397,14 @@ fn e2e_get_shortener_and_error() {
     let u = at(SHORTENER_GET, &base);
     let reg = Registry::new(vec![u]);
     let env = Env::new();
-    assert_eq!(crate::shorten(&reg, "custom:Short GET", &env.ctx(), "https://long.example/a b?x=1&y=2").unwrap(), "https://sho.rt/1");
+    assert_eq!(crate::shorten_link(&reg, "custom:Short GET", &env.ctx(), "https://long.example/a b?x=1&y=2").unwrap().url, "https://sho.rt/1");
     let req = rx.recv().unwrap();
     assert_eq!(req.method, "GET");
     assert!(req.body.is_empty());
     let q: Vec<(String, String)> = url::Url::parse(&format!("http://x{}", req.path)).unwrap().query_pairs().into_owned().collect();
     assert!(q.contains(&("url".into(), "https://long.example/a b?x=1&y=2".into())), "{q:?}");
     assert!(q.contains(&("signature".into(), "s3cr3t".into())));
-    let e = crate::shorten(&reg, "custom:Short GET", &env.ctx(), "https://bad.example/").unwrap_err().to_string();
+    let e = crate::shorten_link(&reg, "custom:Short GET", &env.ctx(), "https://bad.example/").unwrap_err().to_string();
     assert!(e.contains("missing or malformed URL"), "{e}");
 }
 
@@ -437,7 +437,7 @@ fn e2e_legacy_get_shortener() {
     let (base, rx) = serve(1, |_| Reply::ok("https://lg.example/q\r\n"));
     let reg = Registry::new(vec![at(LEGACY_GET_SHORTENER, &base)]);
     let env = Env::new();
-    assert_eq!(crate::shorten(&reg, "custom:Legacy GET", &env.ctx(), "https://long.example/").unwrap(), "https://lg.example/q");
+    assert_eq!(crate::shorten_link(&reg, "custom:Legacy GET", &env.ctx(), "https://long.example/").unwrap().url, "https://lg.example/q");
     let req = rx.recv().unwrap();
     assert_eq!(req.method, "GET");
     assert!(req.path.starts_with("/api.php?") && req.path.contains("url=https%3A%2F%2Flong.example%2F"), "{}", req.path);
@@ -488,7 +488,7 @@ fn e2e_post_without_body_and_inputbox_default() {
     let (base, rx) = serve(1, |_| Reply::ok("https://s.example/auto"));
     let reg = Registry::new(vec![at(POST_NO_BODY, &base)]);
     let env = Env::new();
-    assert_eq!(crate::shorten(&reg, "custom:Post none", &env.ctx(), "https://long.example/").unwrap(), "https://s.example/auto");
+    assert_eq!(crate::shorten_link(&reg, "custom:Post none", &env.ctx(), "https://long.example/").unwrap().url, "https://s.example/auto");
     let req = rx.recv().unwrap();
     assert_eq!(req.method, "POST");
     assert!(req.body.is_empty());

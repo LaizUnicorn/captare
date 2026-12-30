@@ -840,11 +840,6 @@ pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &st
     r
 }
 
-/// Shorten `url` with the shortener `id`, returning the short URL.
-pub fn shorten(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
-    Ok(shorten_link(registry, id, ctx, url)?.url)
-}
-
 /// A short link and what is needed to manage it later.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ShortLink {
@@ -854,7 +849,8 @@ pub struct ShortLink {
     pub handle: remote::Handle,
 }
 
-/// Like [`shorten`], keeping what the shortener needs to delete the link or count its clicks.
+/// Shorten `url` with the shortener `id`, keeping what it needs to delete the link or count its
+/// clicks.
 pub fn shorten_link(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<ShortLink> {
     http::check_url(url, true).map_err(|e| anyhow!("cannot shorten: {e}"))?;
     let r = upload(registry, id, ctx, &UploadData::Url(url.to_string()))?;

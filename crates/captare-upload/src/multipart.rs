@@ -62,10 +62,6 @@ impl Multipart {
         Multipart { boundary: format!("----CaptareFormBoundary{tail}"), parts: Vec::new() }
     }
 
-    pub fn boundary(&self) -> &str {
-        &self.boundary
-    }
-
     /// Field names, for the log.
     pub(crate) fn names(&self) -> Vec<&str> {
         self.parts.iter().map(|p| p.name.as_str()).collect()
@@ -134,10 +130,6 @@ impl Multipart {
         format!("--{}--\r\n", self.boundary)
     }
 
-    pub fn content_length(&self) -> io::Result<u64> {
-        Ok(self.reader()?.1)
-    }
-
     /// A reader producing the encoded body, and how long that is. Files are opened now and
     /// streamed lazily; one that is changed meanwhile is an error.
     pub fn reader(&self) -> io::Result<(Box<dyn Read + Send>, u64)> {
@@ -164,13 +156,6 @@ impl Multipart {
         len += end.len() as u64;
         q.push_back(Box::new(Cursor::new(end)));
         Ok((Box::new(Chain { q }), len))
-    }
-
-    /// Encode fully into memory (small bodies, tests).
-    pub fn to_vec(&self) -> io::Result<Vec<u8>> {
-        let mut v = Vec::new();
-        self.reader()?.0.read_to_end(&mut v)?;
-        Ok(v)
     }
 }
 
@@ -258,9 +243,11 @@ mod tests {
             .text("evil\"name\r\nX-Injected: 1", "v")
             .file("fileToUpload", "shot \"1\".png", "image/png", f.path().to_path_buf())
             .bytes("b", "b.txt", "text/plain\r\nX: y", Arc::new(b"hello".to_vec()));
-        let body = m.to_vec().unwrap();
-        assert_eq!(body.len() as u64, m.content_length().unwrap());
-        let parts = parse(&body, m.boundary());
+        let (mut reader, len) = m.reader().unwrap();
+        let mut body = Vec::new();
+        reader.read_to_end(&mut body).unwrap();
+        assert_eq!(body.len() as u64, len);
+        let parts = parse(&body, &m.boundary);
         assert_eq!(parts.len(), 4);
         assert_eq!(parts[0].0, "reqtype");
         assert_eq!(parts[0].3, b"fileupload");
