@@ -75,6 +75,27 @@ fn serve_self(n: usize, handler: impl Fn(&Received, &str) -> Reply + Send + 'sta
     (base, rx)
 }
 
+/// Settings that name a destination Captare doesn't have load as before, and an upload to
+/// it, or to one of its accounts, says what to do.
+fn settings_keep_loading_without(id: &str) {
+    let account = format!("{id}@Work");
+    let toml = format!("[task]\nimage_destination = {id:?}\ntext_destination = {id:?}\n[uploaders.{id}]\nauthor = \"me\"\n[uploaders.{account:?}]\nauthor = \"me\"\n");
+    let config = captare_core::config::Config::parse(&toml).unwrap();
+    assert_eq!((config.task.image_destination.as_str(), config.task.text_destination.as_str()), (id, id));
+    let mut registry = Registry::new(vec![]);
+    registry.add_accounts(config.uploaders.keys().map(String::as_str));
+    for dest in [id, &account] {
+        let e = upload(&registry, dest, &Env::new().ctx(), &text()).unwrap_err();
+        assert!(crate::is_refused(&e), "{e:#}");
+        assert!(e.to_string().contains(&format!("no destination {dest:?}")) && e.to_string().contains("choose another one"), "{e}");
+    }
+}
+
+#[test]
+fn settings_naming_an_unknown_destination_still_load() {
+    settings_keep_loading_without("some_old_host");
+}
+
 // ------------------------------------------------------------------------------ image / file hosts
 
 #[test]

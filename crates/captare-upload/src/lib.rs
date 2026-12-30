@@ -725,7 +725,7 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
 }
 
 fn upload_inner(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
-    let up = registry.get(id).ok_or_else(|| Refused(format!("unknown uploader {id:?}")))?;
+    let up = registry.get(id).ok_or_else(|| Refused(format!("Captare has no destination {id:?} (some old services were removed): choose another one in Destination Settings")))?;
     // "Allow Insecure HTTP" is for destinations without credentials (old shorteners):
     // a saved password, key or token never goes out over plain http to the internet
     // (local hosts are always allowed, see `http::is_local_host`).
