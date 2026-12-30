@@ -177,12 +177,3 @@ the paths cut down to the file names (`--- a/slice.cc`).
 `crates/captare-codecs/build/dav1d.rs`. `shim/dav1d.c` asks it for pictures only right after
 giving it data, or at the end of the stream, as FFmpeg does: asked without, after a broken
 frame, 1.5.5 can wait forever.
-
-# OpenJPEG (ported, not vendored)
-
-`crates/captare-media/src/jpeg2000` is a Rust port of the decoding part of
-[OpenJPEG](https://github.com/uclouvain/openjpeg) 2.5.3 (tag `v2.5.3`, commit 210a8a5),
-BSD-2-Clause: codestream and JP2 boxes, tier-2 packets, tier-1 (EBCOT/MQ), dequantisation,
-the inverse 5/3 and 9/7 wavelets and the colour transforms. No OpenJPEG C code is built or
-shipped; its licence text is kept beside the port (`LICENSE`) and installed with every
-package. HTJ2K (Part 15) and Part 2 extensions are refused with an error.
