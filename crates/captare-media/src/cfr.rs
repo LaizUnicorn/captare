@@ -114,7 +114,7 @@ impl<S: Screen, F: FnMut() -> Result<S>> Pictures for Reopening<S, F> {
     }
 
     fn latest(&mut self, buf: &mut Vec<u8>) -> Result<Latest> {
-        if self.screen.is_none() && self.failed.is_some_and(|at| at.elapsed() < self.wait) {
+        if self.failed.is_some_and(|at| at.elapsed() < self.wait) {
             return Ok(Latest::Same);
         }
         // A screen that fails is dropped before the next one is opened: Windows refuses two
@@ -148,7 +148,7 @@ mod tests {
 
     use super::*;
 
-    /// A screen that has a new picture every `every` calls and takes `slow` once.
+    /// A screen with a new picture every other call, which stalls once as `slow` says.
     struct Fake {
         calls: u32,
         slow: Option<(u32, Duration)>,

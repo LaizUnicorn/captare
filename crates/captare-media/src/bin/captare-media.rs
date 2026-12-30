@@ -217,9 +217,13 @@ fn record(args: &Args) -> Result<()> {
         let mut o = std::io::stdout();
         let _ = writeln!(o, "recording {now}").and_then(|()| o.flush());
     };
-    let n = captare_media::capture::record(&source, args.get("cursor") != Some("0"), out, &STOP, &mut started)?;
+    let (n, failed) = captare_media::capture::record(&source, args.get("cursor") != Some("0"), out, &STOP, &mut started)?;
+    // Told also before an error: after a pause, Captare makes this part's sound this long.
     eprintln!("captare-media: {n} pictures recorded");
-    Ok(())
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 #[cfg(target_os = "linux")]

@@ -99,16 +99,14 @@ impl Screen for Grabber {
     }
 }
 
-/// Record `source` into `out` until `stop` is set; gives the number of pictures. The source
+/// Record `source` into `out` until `stop` is set; gives what [`Output::record`] gives, so
+/// the number of pictures is known also when an error ended the recording early. The source
 /// is opened before anything is written, so a source that cannot be recorded fails at once
 /// (Captare then tries the next way of recording). `on_start` is called at the first
 /// picture's time. A screen that can't be captured later is waited for ([`Reopening`]).
-pub fn record(source: &Source, cursor: bool, out: Output, stop: &AtomicBool, on_start: &mut dyn FnMut()) -> Result<u64> {
+pub fn record(source: &Source, cursor: bool, out: Output, stop: &AtomicBool, on_start: &mut dyn FnMut()) -> Result<(u64, Option<anyhow::Error>)> {
     let screen = Reopening::new(|| Grabber::open(source, cursor), TRY_AGAIN);
-    match out.record(screen, stop, &mut |_| on_start())? {
-        (_, Some(e)) => Err(e),
-        (n, None) => Ok(n),
-    }
+    out.record(screen, stop, &mut |_| on_start())
 }
 
 /// Whether the graphics card's encoder works here: three black 256x256 pictures, as
