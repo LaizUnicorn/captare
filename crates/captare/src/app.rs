@@ -1587,7 +1587,6 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         }
         A::Exit => ask_then_quit(cx),
     }
-    let _ = CaptureKind::Region;
 }
 
 /// Captare's icon as a file at `path`, written again when it isn't the current drawing (the

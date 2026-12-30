@@ -218,10 +218,7 @@ impl HotkeyManager {
             Imp::X11(x) => x.rebind(bindings),
             #[cfg(any(windows, target_os = "macos"))]
             Imp::Native(n) => n.rebind(bindings),
-            Imp::None => {
-                let _ = bindings;
-                Ok(())
-            }
+            Imp::None => Ok(()),
         }
     }
 
@@ -342,8 +339,6 @@ pub fn unavailable_keys() -> Vec<String> {
     {
         native::UNAVAILABLE.lock().map(|u| u.clone()).unwrap_or_default()
     }
-    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-    Vec::new()
 }
 
 /// Parse bindings, skipping (and logging) invalid accelerators.

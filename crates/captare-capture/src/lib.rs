@@ -55,12 +55,6 @@ pub use win::{
     mark_mouse, marking_mouse, set_above, set_borderless, window_frame, window_parts, window_with_alpha, work_areas,
 };
 
-#[cfg(not(windows))]
-pub fn set_frame_rect(_hwnd: isize, _region: captare_core::Rect, _border: f32) {}
-
-#[cfg(not(windows))]
-pub fn set_frame_interactive(_hwnd: isize, _interactive: bool) {}
-
 /// Pointer position in global logical coordinates, where the desktop tells it (KDE,
 /// Hyprland, X11); may block for a moment (a KWin script on KDE).
 #[cfg(target_os = "linux")]

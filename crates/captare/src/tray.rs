@@ -130,7 +130,6 @@ impl TrayHandle {
     }
 
     /// Which protocol shows the icon (for logs and diagnostics).
-    #[allow(dead_code)]
     pub fn kind(&self) -> &'static str {
         #[cfg(target_os = "linux")]
         return match &self.imp {

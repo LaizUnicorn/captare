@@ -289,7 +289,6 @@ pub struct Recorder {
     /// The same for sound switched on while recording, until it is asked for.
     late_missing: Arc<Mutex<Vec<SoundSource>>>,
     /// Keeps platform session state (portal session/connection) alive.
-    #[allow(dead_code)]
     keepalive: Option<Box<dyn std::any::Any + Send>>,
     /// Windows, Linux: sound recorded beside the video, muxed in when it stops.
     #[cfg(any(windows, target_os = "linux"))]
@@ -421,14 +420,12 @@ impl Recorder {
     }
 
     /// Allow pausing: `first` is the file the first run writes, `respawn` starts a run.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn set_respawn(&mut self, first: PathBuf, respawn: Respawn) {
         self.segments = vec![first];
         self.respawn = Some(respawn);
     }
 
     /// Remove `path` when the recording ends.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn remove_at_end(&mut self, path: PathBuf) {
         self.cleanup.push(path);
     }
