@@ -358,14 +358,13 @@ fn active_window(c: &Capturer) -> Option<captare_capture::WindowInfo> {
 fn select_via_app(kind: CaptureKind, delay: Option<f32>, cursor: bool) -> anyhow::Result<RgbaImage> {
     let r = ipc::send_starting(&Command::Select { kind, delay, cursor: Some(cursor) }, true)?;
     let sel: Selection = serde_json::from_value(reply_data(r)?).context("reading the selection")?;
-    let bytes = take_selection(&sel.image)?;
+    let bytes = take_selection(&selections_dir(), &sel.image)?;
     captare_image::encode::decode(&bytes).context("reading the selected image")
 }
 
-/// Read and delete a selection file, after checking it is one of ours.
-fn take_selection(p: &Path) -> anyhow::Result<Vec<u8>> {
-    let dir = selections_dir();
-    let ok_place = p.parent() == Some(dir.as_path()) && p.extension().is_some_and(|e| e == "png");
+/// Read and delete a selection file, after checking it is one of ours, in `dir`.
+fn take_selection(dir: &Path, p: &Path) -> anyhow::Result<Vec<u8>> {
+    let ok_place = p.parent() == Some(dir) && p.extension().is_some_and(|e| e == "png");
     let meta = std::fs::symlink_metadata(p).ok();
     if !ok_place || !meta.as_ref().is_some_and(|m| m.is_file()) {
         bail!("unexpected selection file {}", p.display());
@@ -381,14 +380,18 @@ mod tests {
 
     #[test]
     fn selections_must_come_from_the_private_dir() {
-        // A file of the test's own: what this accepts, it deletes.
+        // Folders of the test's own: what this accepts, it deletes.
         let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("selections");
+        std::fs::create_dir(&dir).unwrap();
         let outside = d.path().join("outside.png");
         std::fs::write(&outside, b"x").unwrap();
-        assert!(take_selection(&outside).is_err());
-        assert!(outside.exists());
-        assert!(take_selection(&selections_dir().join("../x.png")).is_err());
-        assert!(take_selection(&selections_dir().join("missing.png")).is_err());
+        // Named directly, and by a path that starts in the folder and leaves it.
+        for p in [outside.clone(), dir.join("../outside.png")] {
+            assert!(take_selection(&dir, &p).is_err(), "{}", p.display());
+            assert!(outside.exists());
+        }
+        assert!(take_selection(&dir, &dir.join("missing.png")).is_err());
     }
 
     #[test]
