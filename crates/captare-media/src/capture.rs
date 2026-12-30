@@ -20,14 +20,11 @@ use crate::record::Output;
 pub enum Source {
     /// Desktop Duplication of output `output` of the first graphics adapter; the rectangle
     /// is in that output's pixels.
-    #[cfg(windows)]
     Dda { output: u32, x: i32, y: i32, w: u32, h: u32 },
     /// GDI; the rectangle in virtual-screen pixels.
-    #[cfg(windows)]
     Gdi { x: i32, y: i32, w: u32, h: u32 },
     /// GDI again, of a window wherever it is moved (its handle). The pictures keep the size it
     /// had at first.
-    #[cfg(windows)]
     Window { hwnd: isize, w: u32, h: u32 },
     /// Black pictures: only the sound is recorded.
     Blank { w: u32, h: u32 },
@@ -36,19 +33,14 @@ pub enum Source {
 impl Source {
     pub fn size(&self) -> (u32, u32) {
         match *self {
-            #[cfg(windows)]
-            Source::Dda { w, h, .. } | Source::Gdi { w, h, .. } | Source::Window { w, h, .. } => (w, h),
-            Source::Blank { w, h } => (w, h),
+            Source::Dda { w, h, .. } | Source::Gdi { w, h, .. } | Source::Window { w, h, .. } | Source::Blank { w, h } => (w, h),
         }
     }
 }
 
 enum Grabber {
-    #[cfg(windows)]
     Dda(crate::win::dda::Dda),
-    #[cfg(windows)]
     Gdi(crate::win::gdi::Gdi),
-    #[cfg(windows)]
     Window(crate::win::gdi::Gdi, isize),
     Blank(usize),
 }
@@ -56,11 +48,8 @@ enum Grabber {
 impl Grabber {
     fn open(s: &Source, cursor: bool) -> Result<Grabber> {
         Ok(match *s {
-            #[cfg(windows)]
             Source::Dda { output, x, y, w, h } => Grabber::Dda(crate::win::dda::Dda::new(output, crate::win::dda::Area { x, y, w, h }, cursor)?),
-            #[cfg(windows)]
             Source::Gdi { x, y, w, h } => Grabber::Gdi(crate::win::gdi::Gdi::new(x, y, w, h, cursor)?),
-            #[cfg(windows)]
             Source::Window { hwnd, w, h } => {
                 let (x, y) = crate::win::gdi::window_place(hwnd).ok_or_else(|| anyhow::anyhow!("the window is gone"))?;
                 Grabber::Window(crate::win::gdi::Gdi::new(x, y, w, h, cursor)?, hwnd)
@@ -72,7 +61,6 @@ impl Grabber {
     /// The picture now, into `buf`. `first`: wait for the first desktop picture.
     fn grab(&mut self, buf: &mut Vec<u8>, first: bool) -> Result<()> {
         match self {
-            #[cfg(windows)]
             Grabber::Dda(d) => {
                 // Desktop Duplication gives a picture only when something changed; the first
                 // comes at once after it starts (ddagrab waits for it too).
@@ -91,9 +79,7 @@ impl Grabber {
                 }
                 Ok(())
             }
-            #[cfg(windows)]
             Grabber::Gdi(g) => g.grab(buf),
-            #[cfg(windows)]
             Grabber::Window(g, hwnd) => {
                 // Closed or minimized: the last picture stays.
                 if let Some((x, y)) = crate::win::gdi::window_place(*hwnd) {
@@ -154,7 +140,6 @@ pub fn record(source: &Source, cursor: bool, fps: u32, mut out: Output, stop: &A
 
 /// Whether the graphics card's encoder works here: three black 256x256 pictures, as
 /// Captare's test encode did (`-f lavfi -i color=black:s=256x256:r=30 -frames:v 3`).
-#[cfg(windows)]
 pub fn test_encoder(vendor: crate::win::mft::Vendor, hevc: bool) -> Result<()> {
     use crate::encode::{Container, Encoder, Kind, Settings};
     let s = Settings { kind: Kind::Hardware(vendor), width: 256, height: 256, fps: 30, quality: 23, preset: String::new(), realtime: true, cpu_used: 0, gop: Some(60), container: Container::Mp4 };
