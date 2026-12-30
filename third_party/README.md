@@ -1,5 +1,9 @@
 # Vendored crates
 
+All three copies leave out the `Cargo.lock` and `Cargo.toml.orig` of their crates.io packages,
+which nothing reads. `gpui_ce_wgpu` also leaves out its benchmark, example and integration
+test, and the `Cargo.toml` entries and dev-dependencies only they used.
+
 ## gpui_ce_linux 0.3.0
 
 The Linux platform backend of gpui-ce (Apache-2.0, see `gpui_ce_linux/LICENSE-APACHE`),

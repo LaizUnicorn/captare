@@ -4,7 +4,7 @@ use crate::{c_build, Target};
 
 const SRCS: &[&str] = &[
     "VbrTag.c", "bitstream.c", "encoder.c", "fft.c", "gain_analysis.c", "id3tag.c", "lame.c", "newmdct.c", "presets.c", "psymodel.c", "quantize.c",
-    "quantize_pvt.c", "reservoir.c", "set_get.c", "tables.c", "takehiro.c", "util.c", "vbrquantize.c", "version.c", "mpglib_interface.c",
+    "quantize_pvt.c", "reservoir.c", "set_get.c", "tables.c", "takehiro.c", "util.c", "vbrquantize.c", "version.c",
 ];
 
 pub fn build(t: &Target) {
