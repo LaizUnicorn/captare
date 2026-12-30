@@ -9,6 +9,7 @@ pub mod types;
 
 pub mod audio;
 pub mod avc;
+pub mod cfr;
 pub mod colour;
 pub mod hevc;
 pub mod demux;

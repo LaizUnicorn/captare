@@ -217,17 +217,9 @@ fn record(args: &Args) -> Result<()> {
         let mut o = std::io::stdout();
         let _ = writeln!(o, "recording {now}").and_then(|()| o.flush());
     };
-    match captare_media::capture::record(&source, args.get("cursor") != Some("0"), fps, out, &STOP, &mut started) {
-        Ok(n) => {
-            eprintln!("captare-media: {n} pictures recorded");
-            Ok(())
-        }
-        Err(e) => {
-            // Nothing half-made is left behind.
-            let _ = std::fs::remove_file(&output);
-            Err(e)
-        }
-    }
+    let n = captare_media::capture::record(&source, args.get("cursor") != Some("0"), out, &STOP, &mut started)?;
+    eprintln!("captare-media: {n} pictures recorded");
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

@@ -1,18 +1,16 @@
-//! Recording the screen at a constant frame rate, as Captare's ffmpeg command did with
-//! `-f lavfi -i ddagrab=...` or `-f gdigrab`, then constant-rate output sync (VSYNC_CFR):
-//! one picture per tick of the clock from the start; a tick the recorder had no time for is
-//! filled with the last picture, so the file always lasts as long as the recording did.
+//! Recording the screen on Windows, as Captare's ffmpeg command did with
+//! `-f lavfi -i ddagrab=...` or `-f gdigrab`, at the constant rate of [`crate::cfr`].
 //!
-//! Follows libavfilter/vsrc_ddagrab.c, libavdevice/gdigrab.c and fftools/ffmpeg_filter.c
-//! (`video_sync_process`).
+//! Follows libavfilter/vsrc_ddagrab.c and libavdevice/gdigrab.c.
 //!
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 
+use crate::cfr::{Reopening, Screen, TRY_AGAIN};
 use crate::record::Output;
 
 /// Where the pictures come from.
@@ -57,8 +55,9 @@ impl Grabber {
             Source::Blank { w, h } => Grabber::Blank(w as usize * h as usize * 4),
         })
     }
+}
 
-    /// The picture now, into `buf`. `first`: wait for the first desktop picture.
+impl Screen for Grabber {
     fn grab(&mut self, buf: &mut Vec<u8>, first: bool) -> Result<()> {
         match self {
             Grabber::Dda(d) => {
@@ -74,7 +73,8 @@ impl Grabber {
                 if first && !d.has_frame() {
                     bail!("Desktop Duplication gave no picture (is the screen off?)");
                 }
-                if changed || first || buf.is_empty() {
+                // Opened again, it has no picture at first: the last one stays.
+                if d.has_frame() && (changed || first) {
                     d.read(buf)?;
                 }
                 Ok(())
@@ -99,43 +99,16 @@ impl Grabber {
     }
 }
 
-/// Record `source` into `out` at `fps` until `stop` is set; gives the number of pictures.
-/// The source is opened before anything is written, so a source that cannot be recorded
-/// fails at once (Captare then tries the next way of recording). `on_start` is called at the
-/// first picture's time.
-pub fn record(source: &Source, cursor: bool, fps: u32, mut out: Output, stop: &AtomicBool, on_start: &mut dyn FnMut()) -> Result<u64> {
-    if fps == 0 || fps > 240 {
-        bail!("{fps} frames a second is not possible");
+/// Record `source` into `out` until `stop` is set; gives the number of pictures. The source
+/// is opened before anything is written, so a source that cannot be recorded fails at once
+/// (Captare then tries the next way of recording). `on_start` is called at the first
+/// picture's time. A screen that can't be captured later is waited for ([`Reopening`]).
+pub fn record(source: &Source, cursor: bool, out: Output, stop: &AtomicBool, on_start: &mut dyn FnMut()) -> Result<u64> {
+    let screen = Reopening::new(|| Grabber::open(source, cursor), TRY_AGAIN);
+    match out.record(screen, stop, &mut |_| on_start())? {
+        (_, Some(e)) => Err(e),
+        (n, None) => Ok(n),
     }
-    let mut g = Grabber::open(source, cursor)?;
-    let mut buf = Vec::new();
-    g.grab(&mut buf, true)?;
-    let period = Duration::from_secs_f64(1.0 / fps as f64);
-    let start = Instant::now();
-    on_start();
-    let mut k: u64 = 0;
-    while !stop.load(Ordering::Relaxed) {
-        let due = start + period.mul_f64(k as f64);
-        let now = Instant::now();
-        if due > now {
-            std::thread::sleep(due - now);
-        }
-        if k > 0 {
-            g.grab(&mut buf, false)?;
-        }
-        // Ticks that went by while the last picture was being made are filled with this one
-        // (what VSYNC_CFR does with ffmpeg's late frames).
-        let behind = (Instant::now().saturating_duration_since(start).as_secs_f64() * fps as f64).floor() as u64;
-        let upto = behind.max(k);
-        for pts in k..=upto {
-            out.write(&buf, pts as i64)?;
-        }
-        if upto > k {
-            log::debug!("{} pictures repeated: the recorder fell behind", upto - k);
-        }
-        k = upto + 1;
-    }
-    out.finish()
 }
 
 /// Whether the graphics card's encoder works here: three black 256x256 pictures, as

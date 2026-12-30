@@ -11,9 +11,12 @@
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 
+use crate::cfr::{Pictures, cfr};
 use crate::encode::{Container, Encoder};
 use crate::filter::scale::{Filter, Scaler};
 use crate::lossless::LosslessWriter;
@@ -192,6 +195,39 @@ impl Output {
         Ok(())
     }
 
+    /// Record `src` at the output's frame rate until `stop` (see [`cfr`]) and finish the file,
+    /// whatever ends it: a recording is never thrown away once a picture is in it. An `Err`
+    /// means none got in, and no file is left. Otherwise: the pictures written, and what
+    /// ended the recording early or kept the file from being finished. The file stays then,
+    /// for Captare to see whether it plays.
+    pub fn record(mut self, mut src: impl Pictures, stop: &AtomicBool, on_start: &mut dyn FnMut(Instant)) -> Result<(u64, Option<anyhow::Error>)> {
+        let path = self.path.clone();
+        let fps = self.fps;
+        let r = cfr(&mut src, fps, stop, on_start, &mut |px, pts| self.write(px, pts));
+        // The capture ends before the file is finished, which can take a while.
+        drop(src);
+        let (n, failed) = match r {
+            Ok((0, Some(e))) | Err(e) => {
+                drop(self);
+                let _ = std::fs::remove_file(&path);
+                return Err(e);
+            }
+            Ok(r) => r,
+        };
+        let failed = match (self.finish(), failed) {
+            (Ok(_), None) => None,
+            (Ok(_), Some(e)) => Some(e.context(format!("the recording ended after {n} pictures (the file is finished)"))),
+            (Err(e), first) => {
+                // Nothing got as far as the file.
+                if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+                    let _ = std::fs::remove_file(&path);
+                }
+                Some(first.unwrap_or(e).context(format!("the recording could not be finished after {n} pictures")))
+            }
+        };
+        Ok((n, failed))
+    }
+
     /// Flush the encoder and finish the file. A recording without a single picture is an
     /// error (and leaves no file).
     pub fn finish(mut self) -> Result<u64> {
@@ -228,6 +264,7 @@ impl Container {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cfr::Latest;
     use crate::encode::{Kind, Settings};
 
     /// Pictures that change: moving bars and noise, like a screen with a video on it.
@@ -286,6 +323,58 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Three new pictures, then what `then` says: a picture too small to be written, or the
+    /// source failing.
+    struct Failing {
+        pictures: usize,
+        len: usize,
+        then: &'static str,
+    }
+
+    impl Pictures for Failing {
+        fn first(&mut self, buf: &mut Vec<u8>) -> Result<()> {
+            match self.then {
+                "no screen" => bail!("no screen"),
+                then => *buf = vec![0; if then == "bad at once" { 1 } else { self.len }],
+            }
+            Ok(())
+        }
+
+        fn latest(&mut self, buf: &mut Vec<u8>) -> Result<Latest> {
+            self.pictures += 1;
+            if self.pictures > 2 {
+                match self.then {
+                    "bad picture" => buf.truncate(1),
+                    _ => bail!("the screen is gone"),
+                }
+            }
+            Ok(Latest::New)
+        }
+    }
+
+    #[test]
+    fn a_recording_is_kept_once_a_picture_is_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rec");
+        let stop = AtomicBool::new(false);
+        let record = |then| Output::new(&path, Format::Lossless, 8, 8, 30, None).unwrap().record(Failing { pictures: 0, len: 8 * 8 * 4, then }, &stop, &mut |_| {});
+        for then in ["bad picture", "source error"] {
+            let (n, failed) = record(then).unwrap();
+            assert!(n >= 3, "{then}: {n}");
+            assert!(format!("{:#}", failed.unwrap()).contains("the file is finished"), "{then}");
+            let mut r = crate::lossless::LosslessReader::open(&path).unwrap();
+            let mut read = 0;
+            while r.next().unwrap().is_some() {
+                read += 1;
+            }
+            assert_eq!(read, n, "{then}");
+        }
+        for then in ["no screen", "bad at once"] {
+            assert!(record(then).is_err(), "{then}");
+            assert!(!path.exists(), "{then}");
+        }
     }
 
     #[test]
