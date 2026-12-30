@@ -14,6 +14,7 @@ use captare_core::config::{ImageFormat, Secrets, UploadSettings};
 use captare_core::history::{EntryKind, HistoryEntry};
 use captare_core::naming::{self, NameContext};
 use captare_core::{AfterCaptureTask, AfterUploadTask, CaptureKind, Config, Rect, TaskSettings, fsutil, paths};
+use captare_image::annotate::Shape;
 use captare_upload::{DataKind, Registry, UploadContext, UploadData, UploadResult};
 use gpui::{App, AsyncApp};
 use image::RgbaImage;
@@ -701,31 +702,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
     // A whole window was picked: its transparency comes from the live screen.
     let picked = window.clone().filter(|w| see_through && !w.part && w.logical == region && polygon.is_none() && extra.is_empty());
     let annotations = res.annotations.clone();
-    let image = cx
-        .background_spawn(async move {
-            // Annotations drawn in the overlay are burnt in before masking, so a
-            // freehand shape clips them like the screenshot.
-            let mut img = overlay::render_annotations(captare_capture::stitch(&shots, region), &annotations, region);
-            if let Some(poly) = polygon {
-                let sx = img.width() as f32 / region.w.max(1) as f32;
-                let sy = img.height() as f32 / region.h.max(1) as f32;
-                let pts: Vec<(f32, f32)> = poly.iter().map(|(x, y)| ((x - region.x as f32) * sx, (y - region.y as f32) * sy)).collect();
-                crate::images::mask_polygon(&mut img, &pts);
-            }
-            if !extra.is_empty() {
-                let mut parts = vec![img];
-                parts.extend(extra.iter().map(|r| overlay::render_annotations(captare_capture::stitch(&shots, *r), &annotations, *r)));
-                img = captare_image::tools::combine(
-                    &parts,
-                    captare_image::tools::Orientation::Vertical,
-                    captare_image::tools::Align::Start,
-                    8,
-                    captare_core::effects::Rgba::TRANSPARENT,
-                )?;
-            }
-            anyhow::Ok(img)
-        })
-        .await?;
+    let image = cx.background_spawn(async move { overlay_image(&shots, &annotations, region, polygon.as_deref(), &extra) }).await?;
     let image = match picked {
         Some(w) => {
             // The overlay goes first.
@@ -741,6 +718,40 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
         None => image,
     };
     Ok(Some(Selected { image, meta: CaptureMeta { window, area: Some(region), ..Default::default() }, action: res.action }))
+}
+
+/// The picture of what was selected in the overlay: `region`, cut to `polygon` for a freehand
+/// or ellipse capture, with the areas of `extra` below it.
+fn overlay_image(shots: &[MonitorShot], annotations: &[Shape], region: Rect, polygon: Option<&[(f32, f32)]>, extra: &[overlay::Area]) -> anyhow::Result<RgbaImage> {
+    // Annotations drawn in the overlay are burnt in before masking, so a freehand shape clips
+    // them like the screenshot.
+    let mut img = overlay::render_annotations(captare_capture::stitch(shots, region), annotations, region);
+    cut_to(&mut img, region, polygon);
+    if !extra.is_empty() {
+        let mut parts = vec![img];
+        parts.extend(extra.iter().map(|(r, polygon)| {
+            let mut part = overlay::render_annotations(captare_capture::stitch(shots, *r), annotations, *r);
+            cut_to(&mut part, *r, polygon.as_deref());
+            part
+        }));
+        img = captare_image::tools::combine(
+            &parts,
+            captare_image::tools::Orientation::Vertical,
+            captare_image::tools::Align::Start,
+            8,
+            captare_core::effects::Rgba::TRANSPARENT,
+        )?;
+    }
+    Ok(img)
+}
+
+/// Clear `img`, which shows `region`, outside `polygon` (global logical coordinates).
+fn cut_to(img: &mut RgbaImage, region: Rect, polygon: Option<&[(f32, f32)]>) {
+    let Some(poly) = polygon else { return };
+    let sx = img.width() as f32 / region.w.max(1) as f32;
+    let sy = img.height() as f32 / region.h.max(1) as f32;
+    let pts: Vec<(f32, f32)> = poly.iter().map(|(x, y)| ((x - region.x as f32) * sx, (y - region.y as f32) * sy)).collect();
+    crate::images::mask_polygon(img, &pts);
 }
 
 /// The last or custom region, captured without interaction; `Ok(None)` when none is stored.
@@ -3222,6 +3233,25 @@ mod tests {
             assert_eq!(only_and_save(one, &[T::CopyImageToClipboard, T::SaveImageToFile, T::UploadImage], false), [one, T::SaveImageToFile]);
             assert_eq!(only_and_save(one, &[T::CopyImageToClipboard, T::UploadImage], false), [one], "saving is off");
             assert_eq!(only_and_save(one, &[T::CopyImageToClipboard, T::UploadImage], true), [one, T::SaveImageToFile], "saved instead of uploaded");
+        }
+    }
+
+    #[test]
+    fn every_area_of_a_multi_region_capture_is_cut_to_its_shape() {
+        let screen = image::Rgba([200, 30, 90, 255]);
+        let logical = Rect::new(0, 0, 100, 40);
+        let monitor = captare_core::Monitor { name: "A".into(), description: String::new(), logical, physical_width: 100, physical_height: 40, scale: 1.0, refresh_mhz: 0, primary: true };
+        let shots = [MonitorShot { monitor, image: RgbaImage::from_pixel(100, 40, screen) }];
+        // A diamond in each of two areas, the second away from the screen's corner.
+        let diamond = |x: f32, y: f32| Some(vec![(x + 10.0, y), (x + 20.0, y + 10.0), (x + 10.0, y + 20.0), (x, y + 10.0)]);
+        let extra = [(Rect::new(40, 10, 20, 20), diamond(40.0, 10.0))];
+        let img = overlay_image(&shots, &[], Rect::new(0, 0, 20, 20), diamond(0.0, 0.0).as_deref(), &extra).unwrap();
+        assert_eq!(img.dimensions(), (20, 48));
+        for top in [0, 28] {
+            assert_eq!(*img.get_pixel(10, top + 10), screen, "inside the area at {top}");
+            for (x, y) in [(0, 0), (19, 0), (0, 19), (19, 19)] {
+                assert_eq!(img.get_pixel(x, top + y)[3], 0, "corner {x},{y} of the area at {top}");
+            }
         }
     }
 

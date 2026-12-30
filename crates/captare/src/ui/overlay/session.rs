@@ -127,7 +127,7 @@ impl Session {
                     }
                     (RectF::from_points((x0, y0), (x1, y1)).to_rect(), Some(self.freehand.clone()))
                 } else if let Some(s) = self.selection.filter(|s| s.w >= 1.0 && s.h >= 1.0) {
-                    (s.to_rect(), (self.mode == OverlayMode::Ellipse && !self.whole).then(|| ellipse(s)))
+                    (s.to_rect(), outline(self.mode, s).filter(|_| !self.whole))
                 } else if let Some(w) = &window {
                     (w.logical, None)
                 } else if let Some(m) = self.layout.monitor_at(self.cursor.0.floor() as i32, self.cursor.1.floor() as i32) {
@@ -148,7 +148,7 @@ impl Session {
                     action,
                     color: None,
                     shots: self.shots.clone(),
-                    extra_regions: self.extra.iter().map(|r| self.layout.clamp(&r.to_rect())).collect(),
+                    extra_regions: earlier_areas(self.mode, &self.layout, &self.extra),
                     annotations: if self.annotate { self.shapes.clone() } else { vec![] },
                     cursor_on: self.cursor_on,
                 })
@@ -743,8 +743,18 @@ pub(super) fn moved_anchor(anchor: (f32, f32), before: (f32, f32), p: (f32, f32)
     (to(anchor.0, p.0 - before.0, b.x, b.right()), to(anchor.1, p.1 - before.1, b.y, b.bottom()))
 }
 
+/// The areas set aside by Ctrl-drag, as they are captured.
+fn earlier_areas(mode: OverlayMode, layout: &Layout, extra: &[RectF]) -> Vec<Area> {
+    extra.iter().map(|r| (layout.clamp(&r.to_rect()), outline(mode, *r))).collect()
+}
+
+/// What the area `r` is cut to: its ellipse in an ellipse capture, else nothing.
+pub(super) fn outline(mode: OverlayMode, r: RectF) -> Option<Vec<(f32, f32)>> {
+    (mode == OverlayMode::Ellipse).then(|| ellipse(r))
+}
+
 /// The ellipse inside `r`, as a polygon fine enough to look round.
-pub(super) fn ellipse(r: RectF) -> Vec<(f32, f32)> {
+fn ellipse(r: RectF) -> Vec<(f32, f32)> {
     let (rx, ry) = (r.w / 2.0, r.h / 2.0);
     let n = ((rx.max(ry) * 2.0) as usize).clamp(32, 720);
     (0..n).map(|i| (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| (r.x + rx + rx * c, r.y + ry + ry * s)).collect()
@@ -860,6 +870,18 @@ mod snap_tests {
         let near = |a: f32, b: f32| (a - b).abs() < 0.1;
         assert!(near(e.iter().map(|p| p.0).fold(f32::MAX, f32::min), 10.0) && near(e.iter().map(|p| p.0).fold(f32::MIN, f32::max), 210.0));
         assert!(near(e.iter().map(|p| p.1).fold(f32::MAX, f32::min), 20.0) && near(e.iter().map(|p| p.1).fold(f32::MIN, f32::max), 120.0));
+    }
+
+    #[test]
+    fn earlier_areas_of_an_ellipse_capture_are_ellipses() {
+        use captare_core::Rect;
+        let logical = Rect::new(0, 0, 1920, 1080);
+        let monitor = Monitor { name: "A".into(), description: String::new(), logical, physical_width: 1920, physical_height: 1080, scale: 1.0, refresh_mhz: 0, primary: true };
+        let layout = Layout { monitors: vec![monitor] };
+        let drawn = [RectF { x: 10.0, y: 20.0, w: 200.0, h: 100.0 }];
+        let rect = Rect::new(10, 20, 200, 100);
+        assert_eq!(earlier_areas(OverlayMode::Ellipse, &layout, &drawn), [(rect, Some(ellipse(drawn[0])))]);
+        assert_eq!(earlier_areas(OverlayMode::Region, &layout, &drawn), [(rect, None)]);
     }
 
     #[test]

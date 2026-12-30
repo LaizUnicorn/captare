@@ -78,6 +78,10 @@ pub enum QuickAction {
     Qr,
 }
 
+/// A rectangle to capture and, for a shape inside it, the outline it is cut to (global
+/// logical coordinates).
+pub type Area = (Rect, Option<Vec<(f32, f32)>>);
+
 pub struct OverlayResult {
     pub region: Rect,
     pub polygon: Option<Vec<(f32, f32)>>,
@@ -85,8 +89,8 @@ pub struct OverlayResult {
     pub action: QuickAction,
     pub color: Option<[u8; 4]>,
     pub shots: Arc<Vec<MonitorShot>>,
-    /// Additional rectangles for multi-region capture.
-    pub extra_regions: Vec<Rect>,
+    /// Additional areas for multi-region capture.
+    pub extra_regions: Vec<Area>,
     /// Annotations drawn in the overlay, in global logical coordinates. Render them onto
     /// a stitched region with [`render_annotations`].
     pub annotations: Vec<Shape>,

@@ -246,8 +246,13 @@ impl Render for OverlayView {
         let boxes = sel_local.iter().chain(extra_local.iter().filter(|_| sel_local.is_some())).chain(hov_local.iter()).copied();
         let ants = has_box && !s.closing && ants_here(boxes, Bounds::new(point(px(0.0), px(0.0)), view));
         let free_local: Vec<Point<Pixels>> = s.freehand.iter().map(|p| self.local(p.0, p.1)).collect();
-        // The shape inside the area.
-        let round: Vec<Point<Pixels>> = selection.filter(|_| mode == OverlayMode::Ellipse && !s.whole).map(session::ellipse).unwrap_or_default().into_iter().map(|p| self.local(p.0, p.1)).collect();
+        // The shapes inside the areas; the earlier ones show while there is a selection.
+        let rounds: Vec<Vec<Point<Pixels>>> = selection
+            .into_iter()
+            .flat_map(|current| s.extra.iter().copied().chain((!s.whole).then_some(current)))
+            .filter_map(|r| session::outline(mode, r))
+            .map(|shape| shape.into_iter().map(|p| self.local(p.0, p.1)).collect())
+            .collect();
         let ruler_local = ruler.map(|(a, b)| (self.local(a.0, a.1), self.local(b.0, b.1)));
         let edges_local = edges.map(|e| [(e.left, e.at.1), (e.right, e.at.1), (e.at.0, e.top), (e.at.0, e.bottom)].map(|(x, y)| self.local(x, y)));
         let label_at = ruler_local.map(|(_, b)| b).or(edges.map(|e| self.local(e.at.0, e.at.1)));
@@ -421,7 +426,7 @@ impl Render for OverlayView {
                                     window.paint_quad(fill(hb, inside).corner_radii(px(d / 2.0)).border_widths(px(1.5)).border_color(edge));
                                 }
                             }
-                            if !round.is_empty() && !closing {
+                            for round in rounds.iter().filter(|_| !closing) {
                                 let mut pb = PathBuilder::stroke(px(1.5));
                                 pb.move_to(round[0]);
                                 round[1..].iter().for_each(|p| pb.line_to(*p));
