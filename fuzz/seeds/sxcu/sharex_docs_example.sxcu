@@ -1,0 +1,16 @@
+{
+  "Version": "17.0.0",
+  "Name": "Example",
+  "DestinationType": "ImageUploader, TextUploader, FileUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "https://example.com/upload.php",
+  "Parameters": { "api_key": "eUM14R4g4pMS", "private": "true" },
+  "Headers": { "Authorization": "Basic {base64:USERNAME:PASSWORD}" },
+  "Body": "MultipartFormData",
+  "Arguments": { "title": "{filename}", "month": "%mo" },
+  "FileFormName": "file_image",
+  "URL": "https://{random:subdomain1|subdomain2}.example.com/{json:files[0].url}",
+  "ThumbnailURL": "{json:files[0].thumbnail}",
+  "DeletionURL": "{json:files[0].deletion}",
+  "ErrorMessage": "{json:error.message}"
+}

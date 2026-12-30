@@ -187,7 +187,7 @@ fn main() -> anyhow::Result<()> {
     let logo = logo_path.display().to_string();
     let mut looks: Vec<(String, Vec<ImageEffect>)> = vec![
         ("Original".into(), vec![]),
-        ("Preset: Showcase".into(), captare_core::Config::default().effect_presets[0].effects.clone()),
+        ("Preset: Showcase".into(), captare_core::Config::default().effect_presets[0].active()),
     ];
     for mut e in ImageEffect::catalog() {
         // Make image-based effects visible and transparent-edge effects meaningful.

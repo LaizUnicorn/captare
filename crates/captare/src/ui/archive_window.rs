@@ -113,6 +113,8 @@ pub struct ArchiveWindow {
     asking: Option<(PathBuf, Locked, Job)>,
     /// Passwords typed this session, per archive.
     passwords: HashMap<PathBuf, SecretString>,
+    /// Private key files chosen this session, per archive (doesn't overwrite Settings).
+    key_files: HashMap<PathBuf, PathBuf>,
     /// A History entry whose file to open once the list has loaded.
     open_after_load: Option<i64>,
     previews: HashMap<i64, Preview>,
@@ -157,6 +159,7 @@ pub fn available(cx: &App) -> bool {
 pub fn refresh(cx: &mut App) {
     // What was archived changed: asked for again when next needed.
     *ARCHIVED_IDS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::history_sources::invalidate();
     cx.defer(|cx| {
         if let Some(h) = cx.try_global::<ArchiveHandle>().and_then(|g| g.0) {
             let _ = h.update(cx, |w, _, cx| w.reload(cx));
@@ -293,6 +296,7 @@ pub fn open(cx: &mut App) {
                 busy: None,
                 asking: None,
                 passwords: HashMap::new(),
+                key_files: HashMap::new(),
                 open_after_load: None,
                 previews: HashMap::new(),
                 viewing: None,
@@ -471,7 +475,8 @@ impl ArchiveWindow {
             .get(archive)
             .cloned()
             .or_else(|| AppState::get(cx).secrets.get(crate::archiving::PASSWORD_KEY).filter(|p| !p.is_empty()).map(|p| SecretString::from(p.to_string())));
-        Unlock { password, key_file: cfg.key_file.clone() }
+        let key_file = self.key_files.get(archive).cloned().or_else(|| cfg.key_file.clone());
+        Unlock { password, key_file }
     }
 
     /// Take a file (or a whole archive) out, then show, open or save it.
@@ -483,6 +488,14 @@ impl ArchiveWindow {
             },
             Job::ExtractAll(a, _) => (a.clone(), None),
         };
+        if matches!(job, Job::Open(_))
+            && let Some(f) = &file
+            && !crate::history_sources::is_safe_to_open(Path::new(&f.member))
+        {
+            self.notice = Some((tr("This file type cannot be opened directly from an archive or backup.").to_string(), true));
+            cx.notify();
+            return;
+        }
         let remote = match &file {
             Some(f) => f.remote.clone(),
             None => self.archives.iter().find(|a| a.path == archive_path).and_then(|a| a.remote.clone()),
@@ -525,7 +538,13 @@ impl ArchiveWindow {
                     w.busy = None;
                 }
                 match res {
-                    Ok(Done::Opened(path)) => AppState::get(cx).commands.send(Command::OpenPath { path }),
+                    Ok(Done::Opened(path)) => {
+                        if !crate::history_sources::is_safe_to_open(&path) {
+                            w.notice = Some((tr("This file type cannot be opened directly from an archive or backup.").to_string(), true));
+                        } else {
+                            AppState::get(cx).commands.send(Command::OpenPath { path });
+                        }
+                    }
                     Ok(Done::Previewed(p, thumb)) => {
                         // Unlocked: an earlier "wrong password" no longer applies.
                         if w.notice.as_ref().is_some_and(|n| n.1) {
@@ -607,6 +626,7 @@ impl ArchiveWindow {
                 return;
             }
             if self.asking.is_some() {
+                self.password.update(cx, |s, cx| s.emplace("", cx));
                 self.asking = None;
             } else if self.menu.is_open() {
                 self.menu.close();
@@ -627,9 +647,6 @@ impl ArchiveWindow {
             return;
         }
         match ev.keystroke.key.as_str() {
-            "escape" if self.asking.is_some() => self.asking = None,
-            "escape" if self.menu.is_open() => self.menu.close(),
-            "escape" if self.viewing.is_some() => self.viewing = None,
             k if self.viewing.is_some() && self.player.clone().is_some_and(|p| p.update(cx, |p, cx| p.key(k, cx))) => {}
             "left" | "up" if self.viewing.is_some() => self.step(-1, cx),
             "right" | "down" if self.viewing.is_some() => self.step(1, cx),
@@ -759,9 +776,9 @@ impl ArchiveWindow {
             let _ = this.update(cx, |w, cx| {
                 match r.map(|f| f.into_iter().next()) {
                     Ok(Some(file)) => {
-                        AppState::update_config(cx, |c| c.archive.key_file = Some(file));
-                        w.unlocked(None);
-                        if let Some((_, _, job)) = w.asking.take() {
+                        if let Some((archive, _, job)) = w.asking.take() {
+                            w.key_files.insert(archive.clone(), file);
+                            w.unlocked(Some(&archive));
                             w.run(job, cx);
                         }
                     }
@@ -791,13 +808,23 @@ impl ArchiveWindow {
     }
 
     fn forget(&mut self, archive: PathBuf, cx: &mut Context<Self>) {
-        if let Ok(h) = AppState::get(cx).history.lock()
-            && let Err(e) = h.forget_archive(&archive)
-        {
-            crate::trail::error("cannot take the archive off the list", &e);
-            self.notice = Some((format!("{e:#}"), true));
-        }
-        self.reload(cx);
+        let hist = AppState::get(cx).history.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?.forget_archive(&archive)?;
+                    anyhow::Ok(())
+                })
+                .await;
+            let _ = this.update(cx, |aw, cx| {
+                if let Err(e) = res {
+                    crate::trail::error("cannot take the archive off the list", &e);
+                    aw.notice = Some((format!("{e:#}"), true));
+                }
+                aw.reload(cx);
+            });
+        })
+        .detach();
     }
 
     fn menu_items(&self, key: &MenuKey, cx: &mut Context<Self>) -> Vec<MenuItem> {
@@ -1155,6 +1182,7 @@ impl ArchiveWindow {
         if let Some((archive, locked, _)) = &self.asking {
             let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let cancel = icon_button("close", tr("Cancel"), t).size(px(22.0)).on_click(cx.listener(|w, _, _, cx| {
+                w.password.update(cx, |s, cx| s.emplace("", cx));
                 w.asking = None;
                 cx.notify();
             }));
@@ -1198,6 +1226,8 @@ impl ArchiveWindow {
                                     .top_0()
                                     .bottom_0()
                                     .left(px(9.0))
+                                    .right(px(9.0))
+                                    .overflow_hidden()
                                     .flex()
                                     .items_center()
                                     .text_sm()
@@ -1396,6 +1426,8 @@ impl ArchiveWindow {
         for f in shown.into_iter().take(self.grid_limit) {
             let id = f.id;
             let sel = self.selected == Some(id);
+            let has_thumb = self.thumbs.contains_key(&id);
+            let is_video = crate::ui::player::is_video_entry(f.kind, f.file_name());
             let preview: gpui::AnyElement = match self.thumbs.get(&id) {
                 Some(p) => img(p.clone()).size_full().object_fit(ObjectFit::Contain).into_any_element(),
                 None => icon(kind_icon(f.kind), t.text_muted, 32.0).into_any_element(),
@@ -1414,7 +1446,20 @@ impl ArchiveWindow {
                     .cursor_pointer()
                     .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| w.click(id, ev, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.right_click(id, ev, cx)))
-                    .child(div().relative().h(px(w * 0.62)).w_full().flex().items_center().justify_center().bg(t.bg_alt).child(preview).children(type_badge(f.file_name(), false, cx)).children(self.archive_alert(&f.archive, 14.0, t).map(|a| crate::ui::main_window::alert_disc(a, 5.0, 20.0))))
+                    .child(
+                        div()
+                            .relative()
+                            .h(px(w * 0.62))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(t.bg_alt)
+                            .child(preview)
+                            .when(has_thumb && is_video, |d| d.child(crate::ui::player::video_watermark(22.0)))
+                            .children(type_badge(f.file_name(), false, cx))
+                            .children(self.archive_alert(&f.archive, 14.0, t).map(|a| crate::ui::main_window::alert_disc(a, 5.0, 20.0))),
+                    )
                     .child(
                         div()
                             .flex()
@@ -1455,6 +1500,9 @@ impl ArchiveWindow {
         if let Some(e) = player.and_then(|p| p.error()) {
             return div().p_4().text_sm().text_color(t.danger).child(e.to_string()).into_any_element();
         }
+        if player.is_some_and(|p| p.is_starting()) {
+            return div().into_any_element();
+        }
         let note = |text: String, color: gpui::Rgba| div().p_4().text_sm().text_color(color).child(text).into_any_element();
         match self.previews.get(&f.id) {
             Some(Preview::Image(p)) => fit(p),
@@ -1470,7 +1518,7 @@ impl ArchiveWindow {
                 .p_3()
                 .rounded(px(t.radius))
                 .bg(t.surface)
-                .font_family("monospace")
+                .font_family(crate::theme::mono_font())
                 .text_xs()
                 .child(soft_wrap(text))
                 .map(|d| scrolls("arch-text", d))

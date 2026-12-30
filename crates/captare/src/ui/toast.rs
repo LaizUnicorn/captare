@@ -32,6 +32,8 @@ pub struct Spec {
     pub url: Option<String>,
     /// Buttons: what each runs, and its label.
     pub buttons: Vec<(Command, String)>,
+    /// The buttons the user chose, instead (see [`fitting`]).
+    pub picks: Vec<ToastClickAction>,
     /// An error: shown longer, with the error colour, even when notifications are off.
     pub error: bool,
     /// A workflow's own look and click actions (`None`: the global ones).
@@ -211,7 +213,7 @@ fn place(spec: Spec, pointer: Option<(i32, i32)>, cx: &mut App) {
         + if spec.body.is_empty() { 0.0 } else { 4.0 + lines as f32 * LINE_H }
         + if has_bar(&spec) { 8.0 + BAR_H } else { 0.0 }
         + image_h.map(|h| h + 8.0).unwrap_or(0.0)
-        + if spec.buttons.is_empty() { 0.0 } else { 8.0 + BUTTONS_H }
+        + if spec.buttons.is_empty() && spec.picks.is_empty() { 0.0 } else { 8.0 + BUTTONS_H }
         + PAD;
     let (area, display) = screen_area(s.screen, pointer, cx);
     // Below (or above) the pop-ups still open in this corner of this screen (those on
@@ -432,11 +434,15 @@ pub struct Toast {
 
 impl Toast {
     fn new(spec: Spec, image_h: Option<f32>, picture_px: Option<(u32, u32)>, lines: usize, s: &NotificationSettings, handle: gpui::AnyWindowHandle, cx: &mut Context<Self>) -> Self {
-        let fade = Duration::from_secs_f32(s.fade.clamp(0.0, 10.0));
+        let finite_clamp = |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        let fade = Duration::from_secs_f32(finite_clamp(s.fade, 0.0, 10.0, 0.3));
         // Errors stay longer: they have more to read.
         let (stay, auto_hide) = match spec.progress {
-            Some(_) => (s.progress_duration.clamp(0.0, 600.0), s.auto_hide && s.progress_duration > 0.0),
-            None => (s.duration.clamp(0.5, 120.0) * if spec.error { 2.5 } else { 1.0 }, s.auto_hide && !must_be_answered(&spec)),
+            Some(_) => {
+                let d = finite_clamp(s.progress_duration, 0.0, 600.0, 3.0);
+                (d, s.auto_hide && d > 0.0)
+            }
+            None => (finite_clamp(s.duration, 0.5, 120.0, 5.0) * if spec.error { 2.5 } else { 1.0 }, s.auto_hide && !must_be_answered(&spec)),
         };
         // Animated GIFs keep playing from the file itself.
         if let (Some(p), Some((w, h))) = (spec.image.clone().filter(|p| !is_gif(p)), picture_px) {
@@ -591,6 +597,19 @@ fn is_image(p: &Path) -> bool {
     )
 }
 
+/// Those of `chosen` that can do something for a notification about `file` or a link.
+pub fn fitting(chosen: &[ToastClickAction], file: Option<&Path>, link: bool) -> Vec<ToastClickAction> {
+    use ToastClickAction as A;
+    let fits = |a: &ToastClickAction| match a {
+        A::Nothing => false,
+        A::Close => file.is_some() || link,
+        A::OpenUrl | A::CopyUrl | A::OpenFile => file.is_some() || link,
+        A::CopyImage | A::Annotate | A::PinToScreen => file.is_some_and(is_image),
+        A::OpenFolder | A::CopyFile | A::CopyFilePath | A::Upload | A::DeleteFile => file.is_some(),
+    };
+    chosen.iter().copied().filter(fits).collect()
+}
+
 /// Carry out a click action on what the notification is about.
 fn run(action: ToastClickAction, spec: &Spec, cx: &mut App) {
     use ToastClickAction as A;
@@ -607,6 +626,12 @@ fn run(action: ToastClickAction, spec: &Spec, cx: &mut App) {
         A::Annotate => image_file.clone().map(|path| Command::EditImage { path }),
         A::Upload => file.clone().map(|p| Command::UploadPaths { paths: vec![p], workflow: None }),
         A::PinToScreen => image_file.clone().map(|path| Command::PinImage { path }),
+        A::DeleteFile => {
+            if let Some(f) = file.clone() {
+                crate::ui::main_window::ask_delete_file(f, cx);
+            }
+            None
+        }
         A::CopyFile => {
             if let Some(f) = file.clone() {
                 crate::app::report_failure(tr("Cannot copy to the clipboard"), move || captare_capture::clipboard::set_files(vec![f]), cx);
@@ -721,6 +746,20 @@ impl Render for Toast {
             };
             root = root.child(div().flex_none().mt(px(8.0)).h(px(h)).w_full().flex().items_center().justify_center().rounded(px(6.0)).bg(t.bg_alt).overflow_hidden().children(picture));
         }
+        if !self.spec.picks.is_empty() {
+            let mut row = div().flex().flex_none().w_full().min_w_0().mt(px(8.0)).h(px(BUTTONS_H)).gap_2();
+            for (i, a) in self.spec.picks.iter().copied().enumerate() {
+                let kind = if i == 0 { ButtonKind::Primary } else { ButtonKind::Normal };
+                row = row.child(button(("toast-pick", i), "", kind, &t).gap_0().flex_shrink(1.0).min_w_0().child(div().min_w_0().truncate().child(action_label(a))).h(px(BUTTONS_H)).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.act(a, cx);
+                    }),
+                ));
+            }
+            root = root.child(row);
+        }
         if !self.spec.buttons.is_empty() {
             let mut row = div().flex().flex_none().w_full().min_w_0().mt(px(8.0)).h(px(BUTTONS_H)).gap_2();
             for (i, (cmd, label)) in self.spec.buttons.iter().enumerate() {
@@ -806,6 +845,7 @@ mod tests {
             file: None,
             url: None,
             buttons: vec![(c, String::new())],
+            picks: vec![],
             error: true,
             settings: None,
             while_busy: None,
@@ -813,6 +853,17 @@ mod tests {
         };
         assert!(must_be_answered(&spec(Command::RetrySave { id: 1, save_as: false })));
         assert!(!must_be_answered(&spec(Command::Quit)));
+    }
+
+    #[test]
+    fn only_buttons_that_can_do_something_show() {
+        use ToastClickAction as A;
+        let all = A::ALL;
+        assert!(fitting(&all, None, false).is_empty());
+        assert_eq!(fitting(&all, None, true), [A::Close, A::OpenUrl, A::OpenFile, A::CopyUrl]);
+        let video = fitting(&all, Some(Path::new("a.mp4")), false);
+        assert!(video.contains(&A::DeleteFile) && !video.contains(&A::Annotate) && !video.contains(&A::Nothing));
+        assert_eq!(fitting(&[A::CopyImage, A::OpenUrl], Some(Path::new("a.png")), false), [A::CopyImage, A::OpenUrl], "in the order chosen");
     }
 
     #[test]

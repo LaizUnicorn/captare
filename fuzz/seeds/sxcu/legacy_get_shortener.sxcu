@@ -1,0 +1,8 @@
+{
+  "Name": "Legacy GET",
+  "DestinationType": "URLShortener",
+  "RequestType": "GET",
+  "RequestURL": "https://example.com/api.php",
+  "Arguments": { "url": "$input$", "format": "simple" },
+  "ResponseType": "Text"
+}

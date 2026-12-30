@@ -1,0 +1,10 @@
+{
+  "Version": "15.0.0",
+  "Name": "Error200",
+  "DestinationType": "FileUploader",
+  "RequestURL": "https://example.com/up",
+  "Body": "MultipartFormData",
+  "FileFormName": "file",
+  "URL": "{json:data.link}",
+  "ErrorMessage": "{json:error.message}"
+}

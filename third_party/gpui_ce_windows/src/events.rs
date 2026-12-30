@@ -28,6 +28,8 @@ pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_USER + 5;
 pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_USER + 6;
 pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
 pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
+/// Captare: drag the files of `WindowsWindowState::files_to_drag` out of the window.
+pub(crate) const WM_GPUI_DRAG_FILES: u32 = WM_USER + 11;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
@@ -159,7 +161,8 @@ impl WindowsWindowInner {
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_CURSOR_STYLE_CHANGED
             | WM_GPUI_FORCE_UPDATE_WINDOW
-            | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
+            | WM_GPUI_GPU_DEVICE_LOST
+            | WM_GPUI_DRAG_FILES => self.handle_gpui_events(handle, msg, wparam, lparam),
             _ => None,
         };
         if let Some(n) = handled {
@@ -204,16 +207,21 @@ impl WindowsWindowInner {
     }
 
     fn handle_get_min_max_info_msg(&self, lparam: LPARAM) -> Option<isize> {
-        let min_size = self.state.min_size?;
+        let min_size = self.state.min_size;
+        if min_size.is_none() && self.is_resizable {
+            return None;
+        }
         let scale_factor = self.state.scale_factor.get();
         let boarder_offset = &self.state.border_offset;
 
         unsafe {
             let minmax_info = &mut *(lparam.0 as *mut MINMAXINFO);
-            minmax_info.ptMinTrackSize.x = min_size.width.scale(scale_factor).as_f32() as i32
-                + boarder_offset.width_offset.get();
-            minmax_info.ptMinTrackSize.y = min_size.height.scale(scale_factor).as_f32() as i32
-                + boarder_offset.height_offset.get();
+            if let Some(min_size) = min_size {
+                minmax_info.ptMinTrackSize.x = min_size.width.scale(scale_factor).as_f32() as i32
+                    + boarder_offset.width_offset.get();
+                minmax_info.ptMinTrackSize.y = min_size.height.scale(scale_factor).as_f32() as i32
+                    + boarder_offset.height_offset.get();
+            }
             // Captare: Windows' own limit is about the size of the desktop. A window only
             // the program resizes (a pinned picture, zoomed in) gets the size it asks for.
             if !self.is_resizable {
@@ -1325,6 +1333,10 @@ impl WindowsWindowInner {
             WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
+            WM_GPUI_DRAG_FILES => {
+                self.drag_files();
+                Some(0)
+            }
             _ => unreachable!(),
         }
     }

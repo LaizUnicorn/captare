@@ -17,7 +17,12 @@ impl S3 {
         let access = need(ctx.secret("s3", "access_key"), "S3 access key")?.to_string();
         let secret = need(ctx.secret("s3", "secret_key"), "S3 secret key")?.to_string();
         let bucket = ctx.opt("bucket");
-        if bucket.is_empty() || !bucket.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_')) {
+        if bucket.is_empty()
+            || bucket.contains("..")
+            || bucket.starts_with('.')
+            || bucket.ends_with('.')
+            || !bucket.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+        {
             bail!("invalid S3 bucket name");
         }
         let endpoint = ctx.opt_or("endpoint", "s3.amazonaws.com");
@@ -91,8 +96,9 @@ impl S3 {
         anyhow!("S3 {what} failed (HTTP {}): {msg}", r.status)
     }
 
-    pub(super) fn list(&self, ctx: &UploadContext, dir: &str) -> Result<Vec<RemoteEntry>> {
-        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+    /// The entries of `dir` whose names begin with `start`.
+    pub(super) fn list(&self, ctx: &UploadContext, dir: &str, start: &str) -> Result<Vec<RemoteEntry>> {
+        let prefix = if dir.is_empty() { start.to_string() } else { format!("{dir}/{start}") };
         let mut out = Vec::new();
         let mut token: Option<String> = None;
         for n in 1..=100 {

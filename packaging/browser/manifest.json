@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Captare",
+  "version": "1.0",
+  "description": "__MSG_about__",
+  "default_locale": "en",
+  "minimum_chrome_version": "121",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2xQSdfuXxyXH6Uxs3tJfHwbKV271UcXnUQcghng8jt/YHMyoz59XPfLj5nVG+uJDvY/pGThMfz47qNgsgpbdtvx9ItC0e5Zh5huhZwES5D6Wam/8kOd4v6FZu7/tcqh+rjatL/NcLlMGaTZNCepwaUuJTok3pyIdF+1wFp9XeauXIxKtcno50hvIRjnKGkvO2GwV+W0B4dlxIteiEcH597OoY9S4uMBNF54msWmEGn7jZiG2rUGxe+sFbbLJsPHf1GsGkHKSt8l/qdDBeYngTM7n31bxxzBa6SPhuvMawXu47ioJ59K6M+hTqBxPkWNH0IjtQZnQNphPCB5n8AIlRQIDAQAB",
+  "browser_specific_settings": { "gecko": { "id": "browser@captare", "strict_min_version": "121.0" } },
+  "permissions": ["contextMenus", "nativeMessaging", "notifications"],
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "icons": { "16": "icon-16.png", "48": "icon-48.png", "128": "icon-128.png" }
+}

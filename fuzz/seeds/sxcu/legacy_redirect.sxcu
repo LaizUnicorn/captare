@@ -1,0 +1,9 @@
+{
+  "Version": "12.4.1",
+  "Name": "Legacy redirect",
+  "DestinationType": "FileUploader",
+  "RequestType": "POST",
+  "RequestURL": "https://example.com/up",
+  "FileFormName": "f",
+  "ResponseType": "RedirectionURL"
+}

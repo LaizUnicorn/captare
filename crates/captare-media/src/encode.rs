@@ -71,9 +71,6 @@ pub struct Encoder {
     extradata: Option<Vec<u8>>,
     /// Packets that came before the configuration was known.
     out: Vec<Packet>,
-    /// Hardware: the times (100 ns) of the pictures sent, to give packets back in 1/fps.
-    #[cfg(windows)]
-    sent: std::collections::VecDeque<i64>,
 }
 
 impl Encoder {
@@ -143,8 +140,6 @@ impl Encoder {
             s: s.clone(),
             extradata,
             out: Vec::new(),
-            #[cfg(windows)]
-            sent: Default::default(),
         })
     }
 
@@ -163,7 +158,7 @@ impl Encoder {
                     quality: q,
                     gop: s.gop.unwrap_or(s.fps * 2),
                 })?;
-                Ok(Encoder { inner: Inner::Hardware(e), s: Settings { kind: s.kind, ..s.clone() }, extradata: None, out: Vec::new(), sent: Default::default() })
+                Ok(Encoder { inner: Inner::Hardware(e), s: Settings { kind: s.kind, ..s.clone() }, extradata: None, out: Vec::new() })
             }
             _ => Encoder::new(&Settings { kind: Kind::X265, ..s.clone() }),
         }
@@ -232,7 +227,6 @@ impl Encoder {
                     }
                 }
                 let t = pts * 10_000_000 / self.s.fps as i64;
-                self.sent.push_back(t);
                 e.encode(&nv12, t, 10_000_000 / self.s.fps as i64, false)?;
                 self.take_hw();
             }

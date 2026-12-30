@@ -3,6 +3,405 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.47 - 2026-12-26
+
+### Added
+
+- Recognized text, text from QR codes, AI image descriptions and text you upload are saved as
+  files with your captures: **TXT** by default, or RTF, CSV, MD or DOCX. Text sent as a
+  secret (OneTimeSecret, PrivateBin) is not
+- Shortened links and links from QR codes are saved as files that open them: **URL** by
+  default, or WEBLOC (macOS), DESKTOP (Linux) or HTML. Both are under File Naming in the
+  Task Settings, also per workflow
+- **Upload Anonymously** for Imgur, Catbox, vgy.me, img.fish, Pastebin and OneTimeSecret:
+  uploads go out as a guest's while your account stays set up
+
+### Improved
+
+- Home and the History window show the beginning of a text, or the address of a link, as its
+  thumbnail, and the preview shows the text
+
+### Fixed
+
+- Recognizing text or scanning a QR code no longer adds a picture without a file to the
+  History, only the text or link
+
+## 0.1.46 - 2026-12-26
+
+### Added
+
+- Emoji, boxes, ellipses, text, speech balloons and pictures can be rotated right in the
+  capture overlay, as in the image editor: drag the round handle above the selected shape
+  (hold Shift for steps of 15°)
+
+## 0.1.45 - 2026-12-26
+
+### Improved
+
+- When Captare stops reacting, the log says so while it happens, for how long, and what was
+  done just before. If it is closed in that state, the next start offers a report, as after a
+  crash
+- The log follows every step in the capture overlay and the image editor: tools, shapes,
+  text (its length only), undo, selections, image operations and how the capture ended
+
+### Fixed
+
+- Opening the emoji list, or placing the first text, no longer freezes the capture overlay
+  for seconds while the fonts are looked up: the list says **Loading Emoji…** until it is
+  ready
+
+## 0.1.44 - 2026-12-26
+
+### Improved
+
+- Home and the History window mark files that are now only in an archive or a backup, also in
+  search results. Point at the mark to see which archive or backup
+
+### Fixed
+
+- A copy opened from an archive or backup and changed in another program is no longer deleted
+  when Captare closes: it is moved to **Edited Copies** in the screenshots folder, and Captare
+  says so the next time it starts
+- **Last Backup** in Settings no longer shows a time when a scheduled backup failed
+
+## 0.1.43 - 2026-12-26
+
+### Improved
+
+- Converted the Home toolbar's **Favorites**, **View**, and **Clear History** controls into
+  compact, theme-matched `32×32` icon buttons with a subtle vertical divider before Clear
+  History and balanced optical alignment
+- Switched the **Scan Captare Folders, Archives & Backups** button icon from an archive box to
+  a clockwise circular arrow (`rotate-right`) in both the Home toolbar and History window
+
+## 0.1.42 - 2026-12-26
+
+### Fixed
+
+- Excluded `secrets.toml` and `secrets.toml.unreadable*` copies from unencrypted backups on
+  Linux, masked stored secret inputs in Settings with a Show/Hide toggle, and cleared Archive
+  viewer password input on Escape
+- Enforced an allowlist when opening files extracted from archives or backups (blocking
+  executables, scripts, installers, `.svg`, and `.svgz`) across History, Home lightbox, and
+  Archive Viewer (before extraction as well as after)
+- Tightened URL download checks: normalized IPv6-mapped IPv4, failed closed on DNS errors,
+  handled IPv6 literals directly, decoded NAT64 `64:ff9b::/96` embedded IPv4 (preserving DNS64
+  public sites while blocking private targets), blocked `0.0.0.0/8`, CGNAT `100.64.0.0/10`,
+  multicast, broadcast, and `240.0.0.0/4` (and `198.18.0.0/15` for literal IPs only, preserving
+  fake-IP TUN proxies), while keeping plain-HTTP LAN exceptions narrow
+- Hardened IPC against stalled connections and stale tokens (`MAX_CONNS = 16` with `busy` reply,
+  rejecting stale tokens when no instance holds the lock, and blocking lock handoff via
+  `F_SETLKW` / `File::lock()` after `--replace`)
+- Prevented stored archive and backup copies from being overwritten or recorded as live paths on
+  Edit, Pin → Annotate, Open, or Upload Again (with durable `unsent` retries for failed uploads
+  and atomic scratch copies that clear read-only safely and preserve newer user edits)
+- Fixed mirror backups failing on foreign-uid network mounts (creating new `Captare Mirror`
+  folders with `0700` without altering existing folders or ownership checks, and setting `0600`
+  on `history.sqlite3` copies on Unix), handled backup folders equal to or enclosing capture,
+  thumbnail, or config roots, and added `RunningGuard` plus hourly backoff on scheduled lock
+  failures
+- Sanitized remote archive filenames, fixed filename collision loops, flushed `.part` files to
+  disk before rename/delete in recording finish and archive copies, and ran daily log cleanup
+  on rollover
+- Fixed History preview responsiveness and edge cases: dropped the History lock before disk
+  probes, made `STORED_IDS` stale-while-revalidate with generation tracking, retried queued
+  remote actions, stopped locked local candidates from downloading remote backups before
+  prompting, fixed Home lightbox Unlock Cancel re-prompting, preserved active scratch folders in
+  `clean_viewed`, closed leaked recording overlays, and clamped custom log retention input
+
+## 0.1.41 - 2026-12-26
+
+### Added
+
+- History now loads archived and backed-up files inline across both the History window and Home
+  History lightbox (local unencrypted archives and mirror copies load automatically; encrypted
+  containers show an inline password/key unlock prompt; remote containers load on demand)
+- Added a `backup_files` index in History SQLite for Full/Changes backup archives and mirror
+  backup copies (preferring local mirror, then local archive, then remote), separate from
+  `archive_files` so Archive Viewer and Stats stay accurate
+- Added a **Scan Captare Folders, Archives & Backups** button to both History toolbars to discover
+  and index unindexed files in live capture folders, local archives, `Captare Mirror/`, and backup
+  archives without duplicating entries
+- Added **60 Days** and a **Custom** exact-days retention option (1–3650 days via text input or
+  stepper) under **Settings → Debug Log → Keep Log Files**
+
+## 0.1.40 - 2026-12-25
+
+### Added
+
+- Animated image thumbnails (`GIF`, `WebP`, `APNG`, animated `PNG`, `AVIF`, `JXL`) now play on
+  mouse hover across Home and History views
+- Video thumbnails now show a proportional play-button watermark across Home, History, and
+  Archive views
+
+### Improved
+
+- Display Diagnostics monitor boxes are now clickable to select a monitor and focus its details
+  below (clicking again shows all monitors; Copy and Save still export the full report)
+
+### Fixed
+
+- In-app Windows `.msi` updates now run silently (`/qn /norestart LAUNCHAFTER=1`) to avoid
+  Microsoft's glitched `/passive` dialog text overlap while still relaunching Captare cleanly
+
+## 0.1.39 - 2026-12-25
+
+### Fixed
+
+- Uses the allowed `Improved` heading in the changelog so release builds pass all checks
+
+## 0.1.38 - 2026-12-25
+
+### Added
+
+- `Recording Border` setting in **Task Settings → Screen Recording** (`Dotted` default / `Solid`)
+  with live switching during recording
+
+### Improved
+
+- Single unified recording bar across `PreRecord`, `Countdown`, and `Recording` matching the
+  capture overlay's floating bars (`rounded_lg`, `p(4)`, `gap(2)`, `bg(0.96)`, `border_1`,
+  `shadow_lg`, `grip`, `1×20` separators, `widgets::selectable` controls), locked to one fixed
+  width per mode so clicking Record never resizes the bar
+- Aligned the annotation toolbar, quick action bar, and unified recording bar to uniform
+  `32 × 32` buttons (`42 px` tall)
+- `System Audio` and `Microphone` toggles in the recording bar now call `switch_sound` live while
+  recording, and option menu hover matches `ui/menu.rs` (`t.surface_hover`)
+
+## 0.1.37 - 2026-12-25
+
+### Fixed
+
+- Pre-recording border (Windows) can now be moved by dragging its interior and resized from all 8
+  edges/corners before starting, saving any adjustment to `capture.last_region` and restoring
+  click-through immediately on Record
+- Clicking Record now keeps the same bar and border windows alive through Countdown and Recording,
+  resizing in place to the original action bar layout (`356 px` GIF/audio, `396 px` video) while
+  preserving its dragged position
+- Pre-recording uses the exact 1 px white capture marching-ants border, and countdown/paused/
+  recording use a bolded 3 px marching-ants version in the theme's warning/danger colors
+- Cross-window settings sync: the recording bar reads live sound state, the pre-recording loop
+  refreshes the webcam preview when Task Settings changes `recording.webcam`, and debounced text
+  edits refresh other open windows after saving
+- Uniform About page font: file paths and CLI commands now use the app's `theme.font_family`
+  (`Segoe UI` on Windows, system sans on Linux) with proper `\` backslashes
+
+## 0.1.36 - 2026-12-25
+
+### Added
+
+- Pre-recording toolbar (ShareX-style) with Record, Webcam toggle/preview, System Audio &
+  Microphone toggles/selectors, Show Cursor, Mouse Highlighter (Windows), FPS, Settings and Cancel
+  (can be disabled via `pre_record` in Recording settings)
+- Pixel Editor multi-layer editing (`Normal`, `Multiply`, `Screen`, `Overlay`, `Darken`, `Lighten`,
+  `Diff` blend modes, opacity, visibility, duplicate, reorder, merge down, flatten, full-stack
+  undo/redo)
+- Pixel Editor animation timeline with frames, per-frame duration, onion skinning, live playback,
+  and animated GIF export
+- Photo Editor overlay layers with blend modes, opacity, visibility, duplicate, delete and reorder
+- Image Editor: inline Background Settings sidebar, `Flatten Image` (`Ctrl+Shift+F`),
+  `Toggle Toolbars` (`Ctrl+H`), and toolbar customization (show/hide & reorder tools inside Tool
+  Shortcuts)
+- Region overlay: `dim_all_except_selection`, separate Center & Screen crosshair toggles, custom
+  info text template (`$x`, `$y`, `$r`, `$g`, `$b`, `$hex`, `$HEX`, `$n`), magnifier outer size and
+  scroll action (`Zoom`/`Resize`), and `SwapToolType` / `CaptureSelection` mouse-button actions
+- Recording & Pin to Screen: audio gain unlocked up to 400%, webcam width %, margin & FPS, and
+  extra Pin to Screen options (`scale_step`, `opacity_step`, `keep_center_location`,
+  `high_quality_scale`, border/background colors, minimize size)
+- Image Effects: `DrawLine`, `DrawShape`, extended `WindowFrame` params (`title`, `corner_radius`,
+  `shadow_size`, `padding`), and ShareX v22 `.sxie` preset import mappings
+- OpenRouter quick preset for Analyze Image and Custom URL Template sharing UI (`{url}` / `$url$`)
+
+### Fixed
+
+- The start-recording sound now plays synchronously before audio capture opens (with a brief output
+  drain pause), so it is no longer captured in the recording
+- The screenshot shutter sound dynamically adapts its silent wake-up lead-in to the active Windows
+  audio device (Bluetooth/USB/DisplayPort/analog/active/recent), preventing clipped clicks when
+  headsets wake from sleep
+- Fixed backslashes rendering as `¥` in monospace fields on Windows by using `Consolas`
+  (`theme::mono_font()`) instead of generic `"monospace"`
+- Idle recording menu items (`Stop`, `Pause or Resume`, `Restart`, `Abort Recording`) are now
+  hidden when no recording is active
+- Display Diagnostics now shows real monitor model names on Windows (`QueryDisplayConfig`), a
+  refresh timestamp, a capture vs. window-system layout match verdict, and device/model tile labels
+
+## 0.1.35 - 2026-12-24
+
+### Added
+
+- Analyze Image has its own entries for OpenAI, Anthropic, Google DeepMind, Microsoft, NVIDIA, Meta,
+  Amazon Web Services, xAI, Mistral AI and DeepSeek, each with the models that can read pictures.
+  Captare loads a provider's current list with your key, so new models appear on their own
+- Every provider keeps its own API key, address and model. Amazon Web Services works with a Bedrock
+  API key or with an access key
+- Ollama, LM Studio and your own providers (Add Custom Provider), on this computer, in your network
+  or on the internet. Local ones need no key
+- What you set up before stays as it is, under OpenAI-compatible or Anthropic
+
+### Improved
+
+- Analyze Image says what is wrong when a provider refuses: the key, the model, too many requests,
+  no credit left, or a model that can't read pictures
+- Models that think before they answer get extra room for it (`ai.thinking_tokens`), so they no
+  longer run out before the description
+
+### Fixed
+
+- Full codebase audit fixes across uploads, settings, capture/recording, history, tools, codecs,
+  media helper, and UI stability
+- Security hardening: public-host checks on tool downloads, `Disable Uploads` enforced in Analyze
+  Image (including model list fetch), browser data URLs, Share With, and immediate refusal without
+  retries when uploads are turned off; stricter validation for S3 buckets, Bitly segments,
+  Imgur album links, and non-finite TOML floats
+- Fixed a heap buffer overflow in the libde265 AVX2 shim, overflow/EOS handling in SVT-AV1,
+  buffer alignment and bounds checks in libwebp/x264/x265, Opus error rollback timing, and
+  defensive bounds/null guards in `captare-media` (including MKV SimpleTag nesting DoS and
+  LosslessReader allocation cap)
+- Fixed Windows tray menu double-scaling at 125%+ DPI, mouse button swap handling, HDR frame
+  release on errors, maximized window border checks, lock-free webcam polling, history NOCASE
+  lookups and orphaned hash cleanup, duplicate history delete rows, and UI-thread stalls when
+  renaming history items or forgetting archives
+- Fixed clearing optional settings and `output.second_dir`/sound file paths via `captare config`,
+  live draft handling in Custom Uploaders, and stale async result guards across tools
+- Fixed 8 bugs in Analyze Image AI providers: host normalization, Azure Claude endpoint rewriting,
+  Microsoft Chat-to-Responses fallback error reporting, filtering thinking/reasoning blocks from
+  Chat Completions arrays, local model probing and strict JSON checks, cache key scoping by API
+  format, mutex-guarded model cache writes, and preserving legacy keys when a provider has its own
+
+## 0.1.34 - 2026-12-24
+
+### Added
+
+- Auto Capture has its settings in the app, in Task Settings > Screenshot: what to capture, the
+  time between captures, when to stop, and waiting for uploads to finish. It starts and stops
+  there too
+- Custom Region, in Task Settings > Screenshot: type the area or select it on the screen
+- Uploads never replace a file of the same name. Captare shows which names are taken and lets you
+  change them one by one, or give all files of the upload one new name. Where nobody can be
+  asked, such as on the command line, the new file gets a number
+- Drag captures from Home or History into other programs, drop files, text or links anywhere on
+  the main window to upload them, and press Ctrl+V on Home to upload what you copied (Captare asks
+  first)
+- Recordings: choose which output and which microphone are recorded, and how loud
+- Recordings: show your webcam in a small window while recording, round or rectangular, in any
+  corner. Off by default
+- Block the Webcam, in Settings > Uploads & Privacy: Captare then never opens a webcam, nor looks
+  for one
+- Record Audio Only saves what you hear or say as an M4A file
+- A Restart button on the recording bar starts the same recording again
+- Follow a Moving Window (Windows): a recorded window stays in the video when you move it
+- Capture an ellipse, or a window picked by part of its title
+- Region selection snaps to panels inside windows, or to every button and field (Windows). Hold
+  Ctrl while drawing to move the selection
+- Region selection on only the monitor with the mouse, and a choice of what the right, middle
+  and side mouse buttons do in it
+- Scrolling Capture can scroll with the scroll bar, the arrow key or Page Down where the mouse
+  wheel does nothing
+- Transparent Windows (Windows): a captured window keeps its see-through parts, round corners
+  and shadow
+- A welcome window on the very first start: language, theme and starting with the desktop
+- Portable copy: Captare in a folder that holds its settings, history and captures, for a USB
+  stick. Made in Settings > General. `--data-dir FOLDER` starts a second Captare that keeps
+  everything in that folder
+- Task Settings: another file name for window captures; a random effect preset, effects only on
+  captures of an area, or the effects window first; what a thumbnail's name gets added, and no
+  thumbnails of small pictures
+- Uploads: the file behind a copied link, the type of uploaded text and what to put around it, an
+  emptied clipboard when an upload starts, and an After Upload window that closes by itself
+- Settings: how many recent items the tray menu has and in which order, ignoring a shortcut that
+  repeats, and a main window that stays on top (Windows). Toggle Light/Dark Theme can be a hotkey
+- Command line: `captare https://…` uploads the file behind a link, and `captare TOOL FILE` opens
+  a tool with a file, such as `captare image-resizer photo.png`
+- Network Monitor in Tools: how fast the internet answers as a graph, and a log of when it was
+  gone. It checks only while its window is open
+- Hotkeys to take the border off the window in front, to keep it above the others, and to open
+  the tray menu at the mouse
+- Mouse Highlighter, Borderless Window and Keep Above Others now work on Windows. The highlighter
+  can run while recording only
+- By File Type, in Task Settings > Uploads: send some file types to another destination
+- Remote Storage Browser: make folders and rename. A Browse button in the destination settings
+  chooses the folder uploads go to. Nothing on the server is ever replaced
+- Imgur uploads to an account can go into an album
+- MEGA as a destination. Files are encrypted on your computer before they are sent
+- Import ShareX's effect presets (`.sxie`) with their pictures, and turn single effects of a
+  preset off without losing their settings
+- More codes for file names: `%ra{10}` for ten random characters, `%i{4}` for a counter with
+  zeros in front, random words, animals and emoji, a line of a text file, and counters in other
+  number systems
+- The text recognition window shows the picture with a box around every line. Pick lines there, and
+  search for the text or translate it in your browser
+- Editor: the canvas grows when you draw past its edge (Options turns it off), a crop can be
+  adjusted before it is applied, four arrow styles, recent images, and your own tool shortcuts
+- Pins: size, opacity, corner of the screen, border and shadow, in Task Settings > Pin to Screen
+- Image Beautifier: your own picture or nothing as the background, fixed proportions such as 16:9,
+  inner padding, and evening out uneven edges. It remembers your settings
+- Video Converter: quality, width and frame rate
+- Color Picker: type a color in any format, and pick from the recent ones
+- Browser Extension, in Settings > General: "Upload with Captare" in the right-click menu of
+  Chrome, Edge, Brave, Firefox and others, for pictures, videos, links and selected text. Off by
+  default
+- Custom uploaders are made and changed in a form. The JSON is still there, one click away
+- 157 more image effects, with their options: frames and borders, film and print looks, glitches,
+  mosaics, warps, 3D turns, weather, neon, pencil and ink, Remove Background and more. ShareX
+  presets that use them can be imported
+- History notes the program and window title of each capture (Settings, History, can be turned
+  off): search and filter by them, and see which programs you capture most
+- Import a folder of pictures and videos into History; the files stay where they are
+- Edit an entry's type, destination and links by hand
+- More statistics: the last 12 months as a calendar, hours, weekdays and days in a row, also as a
+  picture to share
+- Stop one upload and let the others go on (in the sidebar)
+- History can hide entries whose file is missing, and remember the last search
+- Watch folders can have the settings of a hotkey each (destination, tasks, names) and list which
+  files count
+- Pictures uploaded as files, from a watch folder or the clipboard can go through the after-capture
+  tasks first (Task Settings, Uploads)
+- If the File Exists: keep both, ask, replace (the old file goes to the Recycle Bin) or don't save
+- Your own sounds for captures, finished tasks, actions and errors, each with its own switch
+- Choose the buttons of notifications, and Delete File as a button or click
+- Measure finds the edges of what is under the mouse: point at a button or a gap and its size shows
+- Hash Checker can compare two files
+- Tools have more options, and keep them: alignment, spacing, rows and background in Image
+  Combiner; depth, hidden files, sizes, full path and your own style sheet in Directory Indexer;
+  height, format and folder in Image Thumbnailer; separate pictures, random moments, file
+  details, spacing, shadow and border in Video Thumbnailer; compression, transparency, background
+  and file names in Image Converter; cropping, scale, quality and repeats in the GIF tools; an
+  output folder in Image Splitter
+- Home: a click can open the file, its folder, its link or the editor; names can be above the pictures or hidden; pictures dropped on another one open the Image Combiner
+- History menus: Show Upload Error, Show Response, and Open and Copy for a saved thumbnail
+- Running uploads show their speed, how long they have run and how long they still take
+- Uploads: name files by the file name pattern; share copied links; upload a list of a copied folder path
+- File names in another time zone, and `%t{40}` for the first 40 characters of the window title
+- Administrators can turn off uploads or updates for everyone on a computer (`DisableUploads`, `DisableUpdates`)
+
+### Improved
+
+- A new README with moving pictures of the main features, and docs for the portable copy, `--data-dir`
+  and the administrator settings
+- Discarding or restarting a recording asks on the bar first. Task Settings > Screen Recording
+  turns the question off
+- Captures of an HDR monitor keep their colors instead of coming out washed out (Windows)
+- Big files go to S3 in parts, so files over 5 GB work and a lost connection repeats one part
+  only
+
+### Fixed
+
+- Chinese names show all their characters on Windows, also when Captare is in another language
+- After an update Captare's window opens in front of the others, also when you kept working
+  while it was installed. It opened behind them. Only a full-screen program stays in front
+- Videos start playing at once in the previews. They showed a picture from their middle, jumped
+  to the first one, and stood still for a moment while the sound was started
+- The sound of recordings on Windows is in step with the picture. It came late by the time the
+  recorder took to start, often half a second or more, and later still after each pause. Sound
+  switched on during a recording came a little early
+- Damaged MP4, MPEG and AC-3 files could end the helper that reads videos, or keep it busy
+  without end
+- A regular expression in a custom uploader or a JSON path that calls itself could keep Captare
+  busy without end, and a huge group number in one could end it. Both now give an error
+- A recording that gives no picture within a few seconds of starting tries the next way of
+  recording on Windows, instead of ending
+
 ## 0.1.33 - 2026-12-23
 
 ### Added

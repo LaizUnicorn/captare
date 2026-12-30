@@ -12,6 +12,7 @@ pub mod annotate;
 pub mod effects;
 pub mod encode;
 pub mod ops;
+pub mod sheet;
 pub mod metadata;
 pub mod text;
 pub mod tools;

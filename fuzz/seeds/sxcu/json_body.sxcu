@@ -1,0 +1,12 @@
+{
+  "Version": "16.0.0",
+  "Name": "JSON paste",
+  "DestinationType": "TextUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "https://example.com/documents",
+  "Headers": { "Authorization": "Basic {base64:user:p\\|w}", "X-Mirror": "{random:eu|us}" },
+  "Body": "JSON",
+  "Data": "{\"text\":\"{input}\",\"name\":\"{FileName}\",\"literal\":\"{base64:x} \\\\ {random:1|2}\",\"year\":\"%y\"}",
+  "URL": "https://example.com/{json:key}",
+  "DeletionURL": "https://example.com/delete/{json:key}/{json:secret}"
+}

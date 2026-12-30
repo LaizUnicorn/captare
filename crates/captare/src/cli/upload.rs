@@ -115,14 +115,22 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
     let named_ups = Uploads { settings: &typed, ..ups };
     let mut results = Vec::new();
     log::info!("{} file(s) to upload{}", files.len(), opts.destination.as_ref().map(|d| format!(" to {d}")).unwrap_or_default());
-    for (input, f, removed) in files {
+    // Named by the pattern like in the app; the counter is the app's, so it isn't moved on here.
+    let u = &env.config.upload;
+    let by_pattern = (u.name_files_by_pattern && !u.random_file_name && !opts.text).then(|| {
+        let own: Vec<String> = files.iter().map(|(_, f, _)| f.original.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+        headless::names_by_pattern(&env.task.filename_template, &own, env.config.output.auto_increment)
+    });
+    for (i, (input, f, removed)) in files.iter().enumerate() {
         let mut res = Uploaded { input: input.clone(), metadata_removed: *removed, ..Uploaded::default() };
         let r = (|| -> anyhow::Result<()> {
             let named = input == "-" && opts.stdin_named;
             let ups = if named { &named_ups } else { &ups };
+            let mut typed_text = None;
             let (kind, mut entry, data) = if opts.text {
                 let text = read_text(&f.path)?;
-                let (entry, mut data) = headless::text_upload(text);
+                typed_text = Some(text.clone());
+                let (entry, mut data) = headless::text_upload(text, &env.config.upload);
                 // The text goes up under the name --name gave it, not a time stamp.
                 if named
                     && let (UploadData::Text { name, .. }, Some(n)) = (&mut data, f.original.file_name())
@@ -132,16 +140,30 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
                 (DataKind::Text, entry, data)
             } else {
                 let plan = headless::plan_file(&f.path, &f.original)?;
-                (plan.kind, plan.entry, plan.data)
+                let data = match &by_pattern {
+                    Some(names) if input != "-" => plan.data.renamed(names[i].clone()),
+                    _ => plan.data,
+                };
+                (plan.kind, plan.entry, data)
             };
             // Standard input was saved to a temporary file that is gone after the upload:
             // history keeps its name only, not a path that leads nowhere.
             if input == "-" {
                 entry.file_path = None;
             }
+            // Text is saved as a file, as in the app.
+            let to = opts.destination.clone().unwrap_or_else(|| headless::destination_of(&env.task, kind, data.name()));
+            if opts.text
+                && input == "-"
+                && !headless::secret_text(&to)
+                && let Some(text) = &typed_text
+                && let Some(e) = headless::save_text(&env.config, &env.task, &headless::next_name(&env.config), &env.history, text, &mut entry)
+            {
+                out.info(format!("captare: saving the text failed: {e:#}"));
+            }
             // An explicit --destination is used alone; the workflow's own gets its fallbacks.
             let explicit = opts.destination.is_some();
-            let dest = opts.destination.clone().unwrap_or_else(|| headless::destination(&env.task, kind));
+            let dest = opts.destination.clone().unwrap_or_else(|| headless::destination_of(&env.task, kind, data.name()));
             anyhow::ensure!(!dest.is_empty(), captare_upload::NoUploader);
             res.destination = dest.clone();
             out.info(format!("Uploading {input} to {dest}…"));
@@ -436,12 +458,21 @@ pub fn shorten(cli: &Cli, a: &ShortenArgs, out: Out) -> anyhow::Result<()> {
             r.with_context(|| format!("shortening {u} with {dest}"))
         })
         .collect();
+    // Refreshed sign-ins (e.g. Bitly OAuth) are kept whether or not shortening worked.
+    if let Err(e) = persist_secrets(None) {
+        log::info!("the refreshed sign-in was not saved: {e:#}");
+        out.info(format!("captare: {e:#}"));
+    }
     // In History as the app's Shorten URL keeps them.
     for (u, r) in a.urls.iter().zip(&results) {
         if let Ok(s) = r {
             let id = if s.uploader.is_empty() { dest.as_str() } else { s.uploader.as_str() };
             let name = env.registry.get(id).map(|u| u.name()).unwrap_or_else(|| id.to_string());
-            headless::record_history(&env.history, &env.config.history, &headless::url_entry(u, s, &name), None);
+            let mut entry = headless::url_entry(u, s, &name);
+            if let Some(e) = headless::save_link(&env.config, &env.task, &headless::next_name(&env.config), &env.history, &s.url, &mut entry) {
+                out.info(format!("captare: saving the link failed: {e:#}"));
+            }
+            headless::record_history(&env.history, &env.config.history, &entry, None);
         }
     }
     let short: Vec<&str> = results.iter().filter_map(|r| r.as_ref().ok().map(|s| s.url.as_str())).collect();
@@ -704,7 +735,7 @@ mod tests {
     #[test]
     fn a_typed_name_is_not_replaced() {
         use captare_upload::mock::{Reply, serve};
-        let (base, rx) = serve(4, |_| Reply { status: 201, headers: vec![], body: String::new() });
+        let (base, rx) = serve(6, |_| Reply { status: 201, headers: vec![], body: String::new() });
         let mut config = Config::default();
         config.upload.timeout_secs = 10;
         assert!(config.upload.random_file_name, "the default");
@@ -728,7 +759,7 @@ mod tests {
         let opts = UploadOptions { stdin_named: true, text: true, ..UploadOptions::default() };
         let res = upload_files(&env, &files, &opts, &|_, _| {}, Out { json: true, quiet: true });
         assert_eq!(res[0].error, None);
-        // Each upload is followed by the question how much of it is stored.
+        // Before each upload the names there are looked at, after it how much of it is stored.
         let paths: Vec<String> = rx.try_iter().filter(|r| r.method == "PUT").map(|r| r.path).collect();
         assert_eq!(paths, ["/report.bin", "/notes.txt"]);
     }

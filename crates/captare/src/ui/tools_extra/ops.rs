@@ -42,6 +42,29 @@ pub(super) fn encode_as(img: &RgbaImage, format: ImageFormat, quality: u8, png: 
     captare_image::encode::encode(img, &captare_image::encode::EncodeOptions { format, jpeg_quality: quality, png_compression: png })
 }
 
+/// `img` as a format can hold it: see-through parts on the background chosen, when the
+/// format has none or they aren't wanted.
+pub(super) fn prepared(img: RgbaImage, format: Option<ImageFormat>, o: &crate::ui::tools::options::Convert) -> RgbaImage {
+    let keeps = !matches!(format, Some(ImageFormat::Jpeg | ImageFormat::Bmp));
+    if (keeps && o.transparency) || img.pixels().all(|p| p.0[3] == 255) {
+        return img;
+    }
+    let mut out = RgbaImage::from_pixel(img.width(), img.height(), image::Rgba(crgba(o.background, 255).0));
+    image::imageops::overlay(&mut out, &img, 0, 0);
+    out
+}
+
+pub(super) fn convert_image(img: RgbaImage, format: ImageFormat, o: &crate::ui::tools::options::Convert) -> anyhow::Result<Vec<u8>> {
+    let img = prepared(img, Some(format), o);
+    if format == ImageFormat::Gif && o.gif_quality != GifQuality::Normal {
+        anyhow::ensure!(img.width().max(img.height()) <= captare_image::encode::max_side(format), tr("The picture is too large for a GIF"));
+        let mut out = Vec::new();
+        image::codecs::gif::GifEncoder::new_with_speed(&mut out, o.gif_quality.speed()).encode(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8)?;
+        return Ok(out);
+    }
+    encode_as(&img, format, o.quality.clamp(1, 100) as u8, o.png)
+}
+
 /// The resized image, and whether it had to be smaller than asked (see [`target_size`]).
 pub(super) fn resize_image(img: &RgbaImage, how: (ResizeMode, u32, u32, u32, bool, bool)) -> (RgbaImage, bool) {
     let ((tw, th), limited) = target_size(img.dimensions(), how);
@@ -243,19 +266,21 @@ pub(super) fn png_text_chunks(bytes: &[u8], out: &mut Vec<(String, String)>) -> 
     n
 }
 
-pub(super) fn build_gif(files: &[PathBuf], delay_ms: u32, scale: u32, looping: bool, cancel: &AtomicBool, count: &AtomicU32) -> anyhow::Result<Vec<u8>> {
+pub(super) fn build_gif(files: &[PathBuf], o: &crate::ui::tools::options::Gif, cancel: &AtomicBool, count: &AtomicU32) -> anyhow::Result<Vec<u8>> {
     use image::codecs::gif::{GifEncoder, Repeat};
     use image::{Delay, Frame};
+    let delay_ms = o.delay.clamp(20, 60_000);
     let first = captare_image::encode::open(&files[0])?;
-    let f = scale as f64 / 100.0;
+    let f = o.scale.clamp(5, 400) as f64 / 100.0;
     let (w, h) = (((first.width() as f64 * f).round() as u32).max(1), ((first.height() as f64 * f).round() as u32).max(1));
     if !captare_image::size_ok(w, h) {
         anyhow::bail!(trf!("{width} × {height} pixels is too large for a GIF. Choose a smaller scale.", width = w, height = h));
     }
     let mut out = Vec::new();
     {
-        let mut enc = GifEncoder::new_with_speed(&mut out, 10);
-        enc.set_repeat(if looping { Repeat::Infinite } else { Repeat::Finite(0) })?;
+        let mut enc = GifEncoder::new_with_speed(&mut out, o.quality.speed());
+        // The file says how often to repeat after the first time.
+        enc.set_repeat(if o.forever { Repeat::Infinite } else { Repeat::Finite(o.plays.clamp(1, 1000) as u16 - 1) })?;
         for p in files {
             if cancel.load(Ordering::Relaxed) {
                 anyhow::bail!("cancelled");
@@ -407,7 +432,7 @@ mod tests {
         std::fs::write(&one, captare_image::encode::encode_png(&img(4, 4, [255, 0, 0, 255])).unwrap()).unwrap();
         std::fs::write(&two, captare_image::encode::encode_png(&img(4, 4, [0, 0, 255, 255])).unwrap()).unwrap();
         let gif = tmp("moving.gif");
-        std::fs::write(&gif, build_gif(&[one.clone(), two], 100, 100, true, &AtomicBool::new(false), &AtomicU32::new(0)).unwrap()).unwrap();
+        std::fs::write(&gif, build_gif(&[one.clone(), two], &crate::ui::tools::options::Gif { delay: 100, ..Default::default() }, &AtomicBool::new(false), &AtomicU32::new(0)).unwrap()).unwrap();
         assert!(loses_pictures(&gif) && !loses_pictures(&one));
         let ico = tmp("sizes.ico");
         std::fs::write(&ico, encode_ico(&img(64, 64, [9, 9, 9, 255]), &[16, 32]).unwrap()).unwrap();
@@ -470,7 +495,7 @@ mod tests {
         let p2 = tmp("b.png");
         std::fs::write(&p1, captare_image::encode::encode_png(&img(40, 20, [255, 0, 0, 255])).unwrap()).unwrap();
         std::fs::write(&p2, captare_image::encode::encode_png(&img(20, 40, [0, 0, 255, 255])).unwrap()).unwrap();
-        let gif = build_gif(&[p1, p2], 100, 50, true, &AtomicBool::new(false), &AtomicU32::new(0)).unwrap();
+        let gif = build_gif(&[p1, p2], &crate::ui::tools::options::Gif { delay: 100, scale: 50, ..Default::default() }, &AtomicBool::new(false), &AtomicU32::new(0)).unwrap();
         assert_eq!(&gif[0..6], b"GIF89a");
         let dec = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&gif)).unwrap();
         use image::AnimationDecoder;

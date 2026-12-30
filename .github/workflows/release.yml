@@ -34,9 +34,17 @@ jobs:
         run: |
           set -eu
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=$GITHUB_SHA"
+          failed=0
           while :; do
             # The run that passed, else "running", else nothing.
-            found=$(gh api "$runs" --jq '[.workflow_runs[] | select(.conclusion == "success").id, (select(.status != "completed") | "running")] | (map(numbers) + map(strings))[0] // empty')
+            if ! found=$(gh api "$runs" --jq '[.workflow_runs[] | select(.conclusion == "success").id, (select(.status != "completed") | "running")] | (map(numbers) + map(strings))[0] // empty'); then
+              # One failed request must not end a wait of an hour.
+              failed=$((failed + 1))
+              if [ "$failed" -ge 10 ]; then echo "::error::GitHub doesn't say which builds there are"; exit 1; fi
+              sleep 30
+              continue
+            fi
+            failed=0
             if [ "$found" != running ]; then break; fi
             sleep 60
           done

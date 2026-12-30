@@ -279,9 +279,19 @@ fn onedrive_parts(ctx: &UploadContext, session: &str, data: &UploadData, size: u
         pause(tries, ctx.cancel)?;
         // `{"nextExpectedRanges": ["12345-55232"]}`; unknown: this part again.
         let next = ctx.send(Request::get(session)).ok().filter(|r| r.is_success()).and_then(|r| r.json().ok());
-        if let Some(at) = next.as_ref().and_then(|v| v["nextExpectedRanges"][0].as_str()?.split('-').next()?.parse::<u64>().ok()).filter(|at| *at < size) {
-            log::debug!("onedrive: it has {at} bytes, going on there");
-            off = at;
+        if let Some(at) = next.as_ref().and_then(|v| v["nextExpectedRanges"][0].as_str()?.split('-').next()?.parse::<u64>().ok()).filter(|at| *at <= size) {
+            if at == size {
+                // The last chunk arrived and only its answer got lost; ask for the item.
+                if let Ok(done) = ctx.send(Request::get(session)).and_then(|r| r.error_for_status()).and_then(|r| r.json())
+                    && done.get("id").is_some()
+                {
+                    (ctx.progress)(size, size);
+                    return Ok(done);
+                }
+            } else {
+                log::debug!("onedrive: it has {at} bytes, going on there");
+                off = at;
+            }
         }
     }
 }
@@ -341,6 +351,9 @@ impl Uploader for OneDrive {
                     .header("Authorization", auth.clone())
                     .json(&serde_json::json!({"item": {"@microsoft.graph.conflictBehavior": "rename"}})),
             )?;
+            if !s.is_success() {
+                return Err(failed(s.status, format!("OneDrive: no upload session (HTTP {}): {}", s.status, snippet(&s.body))));
+            }
             let session = json_str(&s.json()?, &["uploadUrl"]).ok_or_else(|| anyhow!("OneDrive: no upload session: {}", snippet(&s.body)))?.to_string();
             // Chunks must be multiples of 320 KiB.
             const CHUNK: u64 = 320 * 1024 * 32;
@@ -445,7 +458,7 @@ fn google_resumable(ctx: &UploadContext, init_url: &str, auth: &str, meta: &serd
                 Ok(r) if r.status == 308 => match r.header("range") {
                     None => break 0,
                     Some(v) => match v.trim().strip_prefix("bytes=0-").and_then(|n| n.parse::<u64>().ok()) {
-                        Some(n) if n + 1 < size => break n + 1,
+                        Some(n) if n.checked_add(1).is_some_and(|next| next < size) => break n + 1,
                         _ => return Err(e),
                     },
                 },

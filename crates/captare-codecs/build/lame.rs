@@ -37,6 +37,7 @@ pub fn build(t: &Target) {
     }
     if t.x86_64() {
         b.file(src.join("libmp3lame/vector/xmm_quantize_sub.c"));
+        println!("cargo:rerun-if-changed={}", src.join("libmp3lame/vector/xmm_quantize_sub.c").display());
     }
     b.compile("mp3lame");
 }

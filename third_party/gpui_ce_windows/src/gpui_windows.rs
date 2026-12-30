@@ -39,6 +39,7 @@ pub(crate) use window::*;
 pub(crate) use wrapper::*;
 
 pub use directx_devices::{cpu_rendering, set_cpu_rendering};
+pub use window::take_dropped_text;
 pub use platform::WindowsPlatform;
 
 pub(crate) use windows::Win32::Foundation::HWND;

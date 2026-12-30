@@ -4,6 +4,7 @@
 //! Every other crate depends on this one, so it stays free of UI, network and
 //! platform-capture code.
 
+pub mod ai_providers;
 pub mod config;
 pub mod effects;
 pub mod error;
@@ -14,6 +15,7 @@ pub mod integrity;
 pub mod logs;
 pub mod naming;
 pub mod paths;
+pub mod policy;
 pub mod programs;
 pub mod result_format;
 pub mod search;

@@ -211,11 +211,11 @@ impl Decoder {
         if let [a, b] = &mut all[..] {
             for (x, y) in a.iter_mut().zip(b) {
                 match h.layout {
-                    8 => *y = *x - *y,
-                    9 => *x += *y,
+                    8 => *y = x.wrapping_sub(*y),
+                    9 => *x = x.wrapping_add(*y),
                     10 => {
-                        let mid = *x << 1 | *y & 1;
-                        (*x, *y) = ((mid + *y) >> 1, (mid - *y) >> 1);
+                        let mid = x.wrapping_shl(1) | (*y & 1);
+                        (*x, *y) = (mid.wrapping_add(*y) >> 1, mid.wrapping_sub(*y) >> 1);
                     }
                     _ => {}
                 }

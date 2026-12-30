@@ -44,6 +44,8 @@ mod mpeg12;
 mod mpeg4;
 #[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
 mod soft;
+#[cfg(all(any(windows, target_os = "linux"), feature = "worker"))]
+pub mod camera;
 #[cfg(all(windows, feature = "worker"))]
 pub mod capture;
 #[cfg(feature = "worker")]
@@ -56,5 +58,8 @@ pub mod play;
 pub mod record;
 #[cfg(all(test, feature = "worker"))]
 mod x264_banner;
+
+#[cfg(all(target_os = "linux", feature = "fuzzing"))]
+pub mod fuzzing;
 
 pub use types::*;

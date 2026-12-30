@@ -70,7 +70,10 @@ pub fn screen_color_picker(cx: &mut App) {
         if let Err(e) = cx.background_spawn(async move { captare_capture::clipboard::set_text(t2) }).await {
             return cx.update(|cx| pipeline::error(tr("Cannot copy to the clipboard"), &e, cx));
         }
-        cx.update(|cx| pipeline::notify_text(trf!("Copied {color}", color = text), format!("{} · {} · {}", col.hex(), col.rgb_string(), col.name()), cx));
+        cx.update(|cx| {
+            pipeline::play_action(cx);
+            pipeline::notify_text(trf!("Copied {color}", color = text), format!("{} · {} · {}", col.hex(), col.rgb_string(), col.name()), cx)
+        });
     })
     .detach();
 }
@@ -154,6 +157,7 @@ pub fn scan_screen_qr(cx: &mut App) {
         };
         let codes = cx.background_spawn(async move { shots.iter().flat_map(|s| captare_tools::qr::decode(&s.image)).collect::<Vec<_>>() }).await;
         log::debug!("QR scan: {} code(s) found", codes.len());
+        let found = codes.clone();
         cx.update(|cx| {
             if codes.is_empty() {
                 pipeline::notify_text(tr("No QR code found on screen"), "", cx);
@@ -161,6 +165,8 @@ pub fn scan_screen_qr(cx: &mut App) {
                 open_text_result(tr("QR Codes on Screen"), codes.join("\n\n"), cx);
             }
         });
+        let config = cx.update(|cx| AppState::config(cx).clone());
+        pipeline::keep_found(found, &config.task, &crate::headless::next_name(&config), false, cx).await;
     })
     .detach();
 }
@@ -175,6 +181,7 @@ pub fn set_auto_capture(want: Option<bool>, workflow: Option<String>, cx: &mut A
         if flag.swap(false, Ordering::SeqCst) {
             log::info!("auto capture stopped");
             pipeline::notify_text(tr("Auto capture stopped"), "", cx);
+            cx.refresh_windows();
         }
         return;
     }
@@ -187,17 +194,43 @@ pub fn set_auto_capture(want: Option<bool>, workflow: Option<String>, cx: &mut A
     let ac = AppState::config(cx).auto_capture.clone();
     log::info!("auto capture started: {:?} every {} s, limit {}", ac.kind, ac.interval_secs, ac.repeat_limit);
     pipeline::notify_text(tr("Auto capture started"), trf!("Every {seconds} s · run the action again to stop", seconds = format!("{:.0}", ac.interval_secs)), cx);
+    cx.refresh_windows();
     cx.spawn(async move |cx| {
         let mut n = 0u32;
         while flag.load(Ordering::SeqCst) {
+            if ac.wait_for_uploads && !crate::ui::progress::idle() {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                continue;
+            }
             cx.update(|cx| pipeline::capture(ac.kind, workflow.clone(), cx));
             n += 1;
             if ac.repeat_limit > 0 && n >= ac.repeat_limit {
                 log::info!("auto capture ended after {n} captures");
                 flag.store(false, Ordering::SeqCst);
+                cx.update(|cx| cx.refresh_windows());
                 break;
             }
-            cx.background_executor().timer(std::time::Duration::from_secs_f32(ac.interval_secs.max(1.0))).await;
+            let wait = if ac.interval_secs.is_finite() { ac.interval_secs.clamp(1.0, 86_400.0) } else { 5.0 };
+            cx.background_executor().timer(std::time::Duration::from_secs_f32(wait)).await;
+        }
+    })
+    .detach();
+}
+
+/// Draw the area for `CaptureKind::CustomRegion` on the screen and keep it.
+pub fn choose_custom_region(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let r = async {
+            let (shots, windows) = pipeline::grab(cx, true).await?;
+            anyhow::Ok(pipeline::run_overlay(crate::ui::overlay::OverlayMode::Select, shots, windows, cx).await)
+        };
+        match r.await {
+            Ok(Some(sel)) => cx.update(|cx| {
+                AppState::update_config(cx, |c| c.capture.custom_region = Some(sel.region.as_array()));
+                cx.refresh_windows();
+            }),
+            Ok(None) => {}
+            Err(e) => cx.update(|cx| pipeline::error(tr("Capture failed"), &e, cx)),
         }
     })
     .detach();

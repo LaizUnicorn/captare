@@ -154,7 +154,11 @@ int csvt_step(csvt *c, const uint8_t *const *planes, const int *strides, int64_t
         c->io.y_stride = (uint32_t)strides[0];
         c->io.cb_stride = (uint32_t)strides[1];
         c->io.cr_stride = (uint32_t)strides[2];
-        c->in.n_filled_len = (uint32_t)(strides[0] * c->cfg.source_height + (strides[1] + strides[2]) * ((c->cfg.source_height + 1) / 2));
+        {
+            uint64_t filled = (uint64_t)strides[0] * (uint64_t)c->cfg.source_height + ((uint64_t)strides[1] + (uint64_t)strides[2]) * (uint64_t)((c->cfg.source_height + 1) / 2);
+            if (filled > UINT32_MAX) return -3;
+            c->in.n_filled_len = (uint32_t)filled;
+        }
         c->in.flags = 0;
         c->in.p_app_private = NULL;
         c->in.pts = pts;
@@ -162,13 +166,14 @@ int csvt_step(csvt *c, const uint8_t *const *planes, const int *strides, int64_t
         if (c->gop_size == 1) c->in.pic_type = EB_AV1_KEY_PICTURE;
         c->in.metadata = NULL;
         e = svt_av1_enc_send_picture(c->h, &c->in);
-        if (e != EB_ErrorNone) return -3;
+        if (e != EB_ErrorNone && e != EB_NoErrorFrameSkipped) return -3;
     } else if (c->eos == EOS_NOT_REACHED) {
         EbBufferHeaderType last;
         memset(&last, 0, sizeof(last));
         last.pic_type = EB_AV1_INVALID_PICTURE;
         last.flags = EB_BUFFERFLAG_EOS;
-        svt_av1_enc_send_picture(c->h, &last);
+        e = svt_av1_enc_send_picture(c->h, &last);
+        if (e != EB_ErrorNone) return -3;
         c->eos = EOS_SENT;
     }
     EbBufferHeaderType *pkt = NULL;

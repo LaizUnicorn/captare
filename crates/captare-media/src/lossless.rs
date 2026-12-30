@@ -46,8 +46,14 @@ impl<W: Write> LosslessWriter<W> {
         for v in [width, height, rate.num as u32, rate.den as u32] {
             out.write_all(&v.to_le_bytes())?;
         }
-        let n = width as usize * height as usize * 4;
-        Ok(LosslessWriter { out, width, height, prev: vec![0; n], delta: vec![0; n], zstd: zstd::bulk::Compressor::new(LEVEL)?, frames: 0 })
+        let n = (width as usize).checked_mul(height as usize).and_then(|p| p.checked_mul(4)).ok_or_else(|| anyhow::anyhow!("bad picture size"))?;
+        let mut prev = Vec::new();
+        prev.try_reserve_exact(n).map_err(|_| anyhow::anyhow!("not enough memory for the lossless recording"))?;
+        prev.resize(n, 0);
+        let mut delta = Vec::new();
+        delta.try_reserve_exact(n).map_err(|_| anyhow::anyhow!("not enough memory for the lossless recording"))?;
+        delta.resize(n, 0);
+        Ok(LosslessWriter { out, width, height, prev, delta, zstd: zstd::bulk::Compressor::new(LEVEL)?, frames: 0 })
     }
 
     /// One BGRA picture (`width * height * 4` bytes, rows packed) shown at frame `pts`.
@@ -113,15 +119,21 @@ impl<R: Read> LosslessReader<R> {
         }
         let v = |i: usize| u32::from_le_bytes(h[i..i + 4].try_into().unwrap());
         let (width, height, num, den) = (v(8), v(12), v(16), v(20));
-        if width == 0 || height == 0 || width > 32768 || height > 32768 || num == 0 || den == 0 {
+        // Cap pixel count to avoid OOM aborts from crafted headers (16384x8192 BGRA ~ 512 MiB).
+        const MAX_PIXELS: u64 = 128 * 1024 * 1024;
+        if width == 0 || height == 0 || width > 32768 || height > 32768 || u64::from(width) * u64::from(height) > MAX_PIXELS || num == 0 || den == 0 {
             bail!("a damaged lossless recording");
         }
+        let bytes = (width as usize).checked_mul(height as usize).and_then(|p| p.checked_mul(4)).ok_or_else(|| anyhow::anyhow!("a damaged lossless recording"))?;
+        let mut cur = Vec::new();
+        cur.try_reserve_exact(bytes).map_err(|_| anyhow::anyhow!("not enough memory for the lossless recording"))?;
+        cur.resize(bytes, 0);
         Ok(LosslessReader {
             input,
             width,
             height,
             rate: Rational::new(num as i64, den as i64),
-            cur: vec![0; width as usize * height as usize * 4],
+            cur,
             packed: Vec::new(),
             zstd: zstd::bulk::Decompressor::new()?,
         })

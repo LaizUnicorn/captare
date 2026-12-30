@@ -189,6 +189,7 @@ mod tests {
             include_str!("../../../.github/workflows/ci.yml"),
             include_str!("../../../.github/workflows/release.yml"),
             include_str!("../../../.github/workflows/macos.yml"),
+            include_str!("../../../.github/workflows/fuzz.yml"),
             include_str!("../../../.github/actions/rust-cache/action.yml"),
             include_str!("../../../.github/actions/test-samples/action.yml"),
         ]

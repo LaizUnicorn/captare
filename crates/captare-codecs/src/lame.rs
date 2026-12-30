@@ -159,13 +159,11 @@ impl Encoder {
         }
         self.pending.extend_from_slice(samples);
         let whole = self.frame_size * self.channels;
-        let mut done = 0;
-        while self.pending.len() - done >= whole {
-            let frame = self.pending[done..done + whole].to_vec();
+        while self.pending.len() >= whole {
+            let frame = self.pending[..whole].to_vec();
             self.encode_frame(&frame)?;
-            done += whole;
+            self.pending.drain(..whole);
         }
-        self.pending.drain(..done);
         Ok(self.take_frames())
     }
 

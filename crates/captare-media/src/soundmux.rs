@@ -121,8 +121,8 @@ pub enum Sound {
 /// as `-shortest` cuts. `faststart` moves the MP4 index to the front. The video is copied;
 /// nothing is held in memory beyond small queues. On error or cancellation no output is
 /// left behind.
-pub fn mux_sound(video: &Path, tracks: &[RawTrack], output: &Path, sound: Sound, faststart: bool, cancel: &AtomicBool) -> Result<()> {
-    mux_sound_with(video, tracks, output, sound, faststart, cancel, &MuxOptions::default())
+pub fn mux_sound(video: &Path, tracks: &[RawTrack], output: &Path, sound: Sound, faststart: bool, sound_only: bool, cancel: &AtomicBool) -> Result<()> {
+    mux_sound_with(video, tracks, output, sound, faststart, cancel, &MuxOptions { sound_only, ..MuxOptions::default() })
 }
 
 /// Settings tests use to compare with `ffmpeg -fflags +bitexact`.
@@ -131,6 +131,8 @@ pub(crate) struct MuxOptions {
     /// `-fflags +bitexact`: no ©too, Matroska apps "Lavf", the sound's encoder tag
     /// "Lavc aac" / "Lavc libopus".
     pub bitexact: bool,
+    /// Leave the pictures out: the file has the sound alone, as long as the video (MP4 / M4A).
+    pub sound_only: bool,
 }
 
 pub(crate) fn mux_sound_with(video: &Path, tracks: &[RawTrack], output: &Path, sound: Sound, faststart: bool, cancel: &AtomicBool, o: &MuxOptions) -> Result<()> {
@@ -146,6 +148,7 @@ pub(crate) fn mux_sound_with(video: &Path, tracks: &[RawTrack], output: &Path, s
         bail!("{}: the output must not be the video", output.display());
     }
     let kind = out_kind(output)?;
+    ensure!(!o.sound_only || matches!(kind, OutKind::Mp4(_)), "{}: sound alone is written as M4A", output.display());
     // an existing file is only removed once this run has started writing it
     let mut created = false;
     let r = run(video, tracks, output, kind, sound, faststart, cancel, o, &mut created);
@@ -2082,6 +2085,9 @@ fn run(video: &Path, tracks: &[RawTrack], output: &Path, kind: OutKind, sound: S
         duration: None,
         codec_tag: String::new(),
     });
+    // The pictures are read (they say how long the sound is) and not written.
+    let written = if o.sound_only { nv } else { 0 };
+    out_tracks.drain(..written);
     let mut smux = SoundMux { in_tb: Rational::new(1, enc_rate), out_tb: sound_tb, strict: if matches!(kind, OutKind::Mp4(_)) { 1 } else { 0 }, last_mux_dts: None };
     let enc_name = match sound {
         Sound::Aac160k => "aac",
@@ -2091,7 +2097,7 @@ fn run(video: &Path, tracks: &[RawTrack], output: &Path, kind: OutKind, sound: S
     *created = true;
     let mut out = match kind {
         OutKind::Mp4(flavor) => {
-            let mut tracks_opts: Vec<Mp4TrackOptions> = mapped.iter().map(|&i| input.mp4_mux.get(i).cloned().unwrap_or_default()).collect();
+            let mut tracks_opts: Vec<Mp4TrackOptions> = mapped[written..].iter().map(|&i| input.mp4_mux.get(i).cloned().unwrap_or_default()).collect();
             tracks_opts.push(Mp4TrackOptions { bit_rate: snd.enc.bit_rate(), ..Mp4TrackOptions::default() });
             let mut opts = Mp4Options {
                 faststart,
@@ -2104,7 +2110,7 @@ fn run(video: &Path, tracks: &[RawTrack], output: &Path, kind: OutKind, sound: S
                 opts.hevc_tag = if h.codec_tag == "hvc1" { *b"hvc1" } else { *b"hev1" };
             }
             let mut w = Mp4Writer::create_flavored(output, &out_tracks, opts, flavor)?;
-            for (k, &i) in mapped.iter().enumerate() {
+            for (k, &i) in mapped[written..].iter().enumerate() {
                 if let Some(m) = streams[i].matrix {
                     w.set_display_matrix(k, m);
                 }
@@ -2198,7 +2204,7 @@ fn run(video: &Path, tracks: &[RawTrack], output: &Path, kind: OutKind, sound: S
                     sq.eof(k);
                 }
                 video_done = true;
-                drain(&mut sq, &mut out, &mut copies, &mut smux, nv)?;
+                drain(&mut sq, &mut out, &mut copies, &mut smux, nv, written)?;
                 continue;
             };
             let Some(&Some(k)) = out_index.get(p.stream) else { continue };
@@ -2231,27 +2237,28 @@ fn run(video: &Path, tracks: &[RawTrack], output: &Path, kind: OutKind, sound: S
                 sound_done = true;
             }
         }
-        drain(&mut sq, &mut out, &mut copies, &mut smux, nv)?;
+        drain(&mut sq, &mut out, &mut copies, &mut smux, nv, written)?;
     }
     for k in 0..=nv {
         if !sq.streams[k].finished {
             sq.eof(k);
         }
     }
-    drain(&mut sq, &mut out, &mut copies, &mut smux, nv)?;
+    drain(&mut sq, &mut out, &mut copies, &mut smux, nv, written)?;
     out.finish()
 }
 
 /// Every packet the sync queue releases, through `mux_fixup_ts` to the muxer.
-fn drain(sq: &mut SyncQueue, out: &mut Output, copies: &mut [CopyStream], smux: &mut SoundMux, nv: usize) -> Result<()> {
+fn drain(sq: &mut SyncQueue, out: &mut Output, copies: &mut [CopyStream], smux: &mut SoundMux, nv: usize, skipped: usize) -> Result<()> {
     while let Some((k, item)) = sq.receive() {
         match item {
+            Item::Video(_) if skipped > 0 => {}
             Item::Video(p) => {
                 let op = mux_fixup(&mut copies[k], k, p)?;
                 out.write(op, None)?;
             }
             Item::Sound(p) => {
-                let (op, side) = smux.fixup(nv, p);
+                let (op, side) = smux.fixup(nv - skipped, p);
                 out.write(op, side)?;
             }
         }

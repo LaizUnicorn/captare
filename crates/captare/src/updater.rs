@@ -503,7 +503,7 @@ pub fn start(cx: &mut App) {
         if state.skipped.is_empty() { "none" } else { &state.skipped }
     );
     // Not for a version the user chose to skip, as after a check.
-    set_available(is_newer(&available, current()) && available != state.skipped, cx);
+    set_available(is_newer(&available, current()) && available != state.skipped && !captare_core::policy::get().no_updates, cx);
     cx.spawn(async move |cx| {
         // Let the app settle (and the network come up at login) first.
         cx.background_executor().timer(Duration::from_secs(60)).await;
@@ -610,6 +610,12 @@ impl Drop for Offering {
 }
 
 async fn check(manual: bool, cx: &mut AsyncApp) {
+    if captare_core::policy::get().no_updates {
+        if manual {
+            cx.update(|cx| crate::pipeline::notify_text(tr("Updates Are Turned Off"), tr("The administrator of this computer turned it off."), cx));
+        }
+        return log::debug!("no update check: turned off by the administrator");
+    }
     let Some(_busy) = CHECKING.try_lock() else { return log::debug!("update check left out: one is running already") };
     log::info!("{} update check (running {})", if manual { "manual" } else { "automatic" }, current());
     cx.update(|cx| cx.refresh_windows());
@@ -849,8 +855,9 @@ fn install(kind: InstallKind, file: &Path, sha: &str) -> Result<Restart> {
         }
         InstallKind::WindowsMsi => {
             let locked = lock_and_check(file, sha)?;
-            // /passive shows progress only; the package starts Captare when it's done.
-            Command::new("msiexec").arg("/i").arg(file).args(["/passive", "/norestart"]).spawn().context("starting msiexec")?;
+            // /qn avoids Windows' glitched /passive dialog; LAUNCHAFTER=1 tells captare.wxs
+            // to start Captare when the upgrade finishes.
+            Command::new("msiexec").arg("/i").arg(file).args(["/qn", "/norestart", "LAUNCHAFTER=1"]).spawn().context("starting msiexec")?;
             std::mem::forget(locked);
             Ok(Restart::ByInstaller)
         }

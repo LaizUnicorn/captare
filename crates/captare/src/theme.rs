@@ -258,6 +258,17 @@ fn default_font() -> String {
     return "Noto Sans".into();
 }
 
+/// Platform monospace font. On Windows, generic `"monospace"` can resolve to a CJK face
+/// (such as MS Gothic) whose `U+005C` glyph renders as `¥` instead of `\`.
+pub fn mono_font() -> &'static str {
+    #[cfg(target_os = "windows")]
+    return "Consolas";
+    #[cfg(target_os = "macos")]
+    return "Menlo";
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    return "monospace";
+}
+
 #[cfg(target_os = "linux")]
 mod kde {
     //! Minimal `kdeglobals` reader (INI). Only active on Plasma sessions.

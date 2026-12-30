@@ -269,11 +269,12 @@ impl Uploader for Vgyme {
         Category::Popular
     }
     fn fields(&self) -> Vec<SettingField> {
-        vec![SettingField::new("user_key", "User Key (optional)", Secret).help("From https://vgy.me/account/details to upload into your account")]
+        vec![SettingField::new("user_key", "User Key (optional)", Secret).help("From https://vgy.me/account/details to upload into your account"),
+            crate::anonymous_field("Uploads leave the user key out, so they aren't listed in your account.")]
     }
     fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
         let mut m = Multipart::new().data("file", data);
-        if let Some(k) = ctx.secret("vgyme", "user_key") {
+        if let Some(k) = ctx.account_secret("vgyme", "user_key") {
             m = m.text("userkey", k);
         }
         let r = ctx.send(Request::post(format!("{}/upload", ctx.api("https://vgy.me"))).multipart(m))?;
@@ -700,6 +701,7 @@ impl Uploader for ImgFish {
     fn fields(&self) -> Vec<SettingField> {
         vec![
             SettingField::new("api_key", "API Key (optional)", Secret),
+            crate::anonymous_field("Uploads leave the API key out, so they aren't tied to your account."),
             SettingField::new("length", "File ID Length (8-32)", Number).default("8"),
         ]
     }
@@ -708,7 +710,7 @@ impl Uploader for ImgFish {
         let mut req = Request::post(format!("{}/up", ctx.api("https://img.fish")))
             .header("Accept", "application/json")
             .multipart(Multipart::new().text("length", &len.to_string()).data("file", data));
-        if let Some(k) = ctx.secret("imgfish", "api_key") {
+        if let Some(k) = ctx.account_secret("imgfish", "api_key") {
             req = req.header("x-api-key", k);
         }
         let r = ctx.send(req)?;

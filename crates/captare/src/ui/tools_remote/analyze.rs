@@ -1,24 +1,39 @@
 //! Analyze image (ShareX "Analyze image"): opt-in description of an image by a
 //! user-configured AI provider.
 
+use captare_core::ai_providers::{AWS, CustomProvider, Format, MICROSOFT, PROVIDERS};
+use captare_upload::ai::{self, Credentials, models};
+
 use super::*;
 
 /// Describe an image with the configured AI provider (opt-in; network on the background executor).
 pub async fn analyze_image(png: Vec<u8>, cx: &mut gpui::AsyncApp) -> anyhow::Result<String> {
-    let (settings, key, http) = cx.update(|cx| {
+    let (settings, keys, http) = cx.update(|cx| {
         let st = AppState::get(cx);
-        (st.config.ai.clone(), st.secrets.get(SECRET_KEY).map(str::to_string), st.config.upload.clone())
+        (st.config.ai.clone(), Credentials::saved(&st.config.ai, &st.secrets), st.config.upload.clone())
     });
-    let Some(key) = key else {
+    if http.off() {
+        let how = if captare_core::policy::get().no_uploads { tr("The administrator of this computer turned it off.") } else { tr("Turn it back on in Settings, under Uploads & Privacy.") };
+        anyhow::bail!("{} {how}", tr("Uploads are turned off."));
+    }
+    if !keys.complete(&settings) && !ai::key_is_optional(&settings) {
         anyhow::bail!("{}", tr("AI image analysis is not configured: set an API key in Tools → Analyze Image…"));
-    };
+    }
     let prompt = settings.prompt.clone();
-    cx.background_spawn(async move { captare_upload::ai::describe_image(&settings, &key, &http, &png, &prompt) }).await
+    cx.background_spawn(async move { ai::describe_image(&settings, &keys, &http, &png, &prompt) }).await
 }
 
 /// Whether `sent` is still the image in the window: an answer about another is not shown.
 fn is_shown(shown: Option<&Arc<Vec<u8>>>, sent: &Arc<Vec<u8>>) -> bool {
     shown.is_some_and(|s| Arc::ptr_eq(s, sent))
+}
+
+/// The list that is unfolded.
+#[derive(Clone, Copy, PartialEq)]
+enum Open {
+    Nothing,
+    Providers,
+    Models,
 }
 
 struct Analyze {
@@ -31,8 +46,19 @@ struct Analyze {
     base_url: Entity<EditableTextState>,
     model: Entity<EditableTextState>,
     api_key: Entity<EditableTextState>,
-    provider: String,
+    aws_region: Entity<EditableTextState>,
+    /// Access key ID, secret access key and session token.
+    aws_keys: [Entity<EditableTextState>; 3],
+    custom_name: Entity<EditableTextState>,
+    /// As shown, saved with "Save Settings". The text fields have the newest address,
+    /// model, region and name.
+    ai: AiSettings,
     has_key: bool,
+    open: Open,
+    /// The provider's own list of models, when there is one.
+    models: Option<Vec<models::Model>>,
+    models_busy: bool,
+    models_error: Option<String>,
     result: String,
     busy: bool,
     status: String,
@@ -44,8 +70,12 @@ pub fn open_analyze(file: Option<PathBuf>, cx: &mut App) {
     let res = crate::ui::window::open(cx, opts, |_, cx| {
         cx.new(|cx| {
             let st = AppState::get(cx);
-            let ai = st.config.ai.clone();
-            let has_key = st.secrets.get(SECRET_KEY).is_some();
+            let mut ai = st.config.ai.clone();
+            if ai.is_unused(&st.secrets) {
+                // The first settings are older than the providers' own entries.
+                ai.select(ai_providers::OPENAI);
+            }
+            let has_key = Credentials::saved(&ai, &st.secrets).complete(&ai);
             let mut a = Analyze {
                 png: None,
                 preview: None,
@@ -56,13 +86,21 @@ pub fn open_analyze(file: Option<PathBuf>, cx: &mut App) {
                 base_url: new_text(&ai.base_url, cx),
                 model: new_text(&ai.model, cx),
                 api_key: new_text("", cx),
-                provider: ai.provider.clone(),
+                aws_region: new_text(&ai.aws_region, cx),
+                aws_keys: [new_text("", cx), new_text("", cx), new_text("", cx)],
+                custom_name: new_text("", cx),
+                ai,
                 has_key,
+                open: Open::Nothing,
+                models: None,
+                models_busy: false,
+                models_error: None,
                 result: String::new(),
                 busy: false,
                 status: String::new(),
                 error: false,
             };
+            a.show_settings(cx);
             if let Some(p) = file {
                 a.load_file(p, cx);
             }
@@ -178,35 +216,107 @@ impl Analyze {
         .detach();
     }
 
+    /// The settings as they are in the window.
     fn current_settings(&self, cx: &App) -> AiSettings {
-        let mut s = AppState::config(cx).ai.clone();
-        s.provider = self.provider.clone();
+        let saved = &AppState::config(cx).ai;
+        let mut s = self.ai.clone();
+        s.max_tokens = saved.max_tokens;
+        s.thinking_tokens = saved.thinking_tokens;
         s.base_url = text_of(&self.base_url, cx).trim().to_string();
         s.model = text_of(&self.model, cx).trim().to_string();
+        s.aws_region = text_of(&self.aws_region, cx).trim().to_string();
         s.prompt = text_of(&self.prompt, cx);
+        let name = text_of(&self.custom_name, cx).trim().to_string();
+        if let Some(c) = s.custom.iter_mut().find(|c| c.id == s.provider) {
+            c.name = if name.is_empty() { tr("Custom Provider").to_string() } else { name };
+        }
         s
+    }
+
+    /// Fill the fields for the provider in `self.ai`.
+    fn show_settings(&mut self, cx: &mut Context<Self>) {
+        let ai = self.ai.clone();
+        let name = ai.custom(&ai.provider).map(|c| c.name.clone()).unwrap_or_default();
+        for (field, text) in [(&self.base_url, ai.base_url.as_str()), (&self.model, &ai.model), (&self.aws_region, &ai.aws_region), (&self.custom_name, &name)] {
+            field.update(cx, |t, cx| t.emplace(text, cx));
+        }
+        self.clear_typed_keys(cx);
+        self.has_key = Credentials::saved(&ai, &AppState::get(cx).secrets).complete(&ai);
+        self.show_kept_models(cx);
+    }
+
+    fn clear_typed_keys(&mut self, cx: &mut Context<Self>) {
+        for field in std::iter::once(&self.api_key).chain(&self.aws_keys) {
+            field.update(cx, |t, cx| t.emplace("", cx));
+        }
+    }
+
+    /// What was typed into the key fields, by the name it is saved under.
+    fn typed_keys(&self, cx: &App) -> Vec<(&'static str, String)> {
+        let fields: Vec<(&'static str, &Entity<EditableTextState>)> =
+            if self.by_access_key() { ["access_key", "secret_key", "session_token"].into_iter().zip(&self.aws_keys).collect() } else { vec![("api_key", &self.api_key)] };
+        fields.into_iter().map(|(name, f)| (name, text_of(f, cx).trim().to_string())).filter(|(_, v)| !v.is_empty()).collect()
+    }
+
+    fn by_access_key(&self) -> bool {
+        self.ai.provider == AWS && self.ai.aws_access_key
+    }
+
+    /// The saved keys, with those typed now in their place.
+    fn credentials(&self, settings: &AiSettings, cx: &App) -> Credentials {
+        let mut keys = Credentials::saved(settings, &AppState::get(cx).secrets);
+        let typed = self.typed_keys(cx);
+        // The session token belongs to one access key.
+        if typed.iter().any(|(name, _)| *name == "access_key") {
+            keys.session_token.clear();
+        }
+        for (name, v) in typed {
+            match name {
+                "access_key" => keys.access_key = v,
+                "secret_key" => keys.secret_key = v,
+                "session_token" => keys.session_token = v,
+                _ => keys.api_key = v,
+            }
+        }
+        keys
     }
 
     fn save_settings(&mut self, cx: &mut Context<Self>) {
         let s = self.current_settings(cx);
+        self.ai = s.clone();
+        let id = s.provider.clone();
         AppState::update_config(cx, |c| c.ai = s);
-        let key = text_of(&self.api_key, cx).trim().to_string();
-        if !key.is_empty() {
+        let typed = self.typed_keys(cx);
+        if !typed.is_empty() {
             let st = AppState::get_mut(cx);
-            st.secrets.set(SECRET_KEY, key);
+            if typed.iter().any(|(name, _)| *name == "access_key") {
+                st.secrets.set(ai_providers::secret(&id, "session_token"), "");
+            }
+            for (name, v) in typed {
+                st.secrets.set(ai_providers::secret(&id, name), v);
+            }
             let saved = st.secrets.save();
             crate::app::report_save(&saved, cx);
-            self.has_key = true;
-            self.api_key.update(cx, |t, cx| t.emplace("", cx));
+            self.clear_typed_keys(cx);
         }
+        self.has_key = Credentials::saved(&self.ai, &AppState::get(cx).secrets).complete(&self.ai);
         self.error = false;
         self.status = tr("Settings saved").into();
         cx.notify();
     }
 
     fn clear_key(&mut self, cx: &mut Context<Self>) {
+        let names: &[&str] = if self.by_access_key() { &["access_key", "secret_key", "session_token"] } else { &["api_key"] };
+        let id = self.ai.provider.clone();
         let st = AppState::get_mut(cx);
-        st.secrets.set(SECRET_KEY, "");
+        let has_own = st.secrets.get(&ai_providers::secret(&id, "api_key")).is_some();
+        let old = !self.by_access_key() && !has_own && self.ai.owns_old_key(&id);
+        for name in names {
+            st.secrets.set(ai_providers::secret(&id, name), "");
+        }
+        if old {
+            st.secrets.set(ai_providers::OLD_KEY, "");
+        }
         let saved = st.secrets.save();
         crate::app::report_save(&saved, cx);
         self.has_key = false;
@@ -215,21 +325,116 @@ impl Analyze {
         cx.notify();
     }
 
-    fn set_provider(&mut self, p: String, cx: &mut Context<Self>) {
-        if p == self.provider {
-            return;
-        }
-        let old = std::mem::replace(&mut self.provider, p.clone());
-        // Swap defaults only when the user has not customised them.
-        let base = text_of(&self.base_url, cx);
-        if base.trim().is_empty() || base.trim() == AiSettings::default_base_url(&old) {
-            self.base_url.update(cx, |t, cx| t.emplace(AiSettings::default_base_url(&p), cx));
-        }
-        let model = text_of(&self.model, cx);
-        if model.trim().is_empty() || model.trim() == AiSettings::default_model(&old) {
-            self.model.update(cx, |t, cx| t.emplace(AiSettings::default_model(&p), cx));
+    fn set_provider(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.open = Open::Nothing;
+        if id != self.ai.provider {
+            self.ai = self.current_settings(cx);
+            self.ai.select(id);
+            self.show_settings(cx);
         }
         cx.notify();
+    }
+
+    fn add_custom(&mut self, cx: &mut Context<Self>) {
+        let id = self.ai.next_custom_id(&AppState::get(cx).secrets);
+        self.ai.custom.push(CustomProvider { id: id.clone(), name: String::new(), anthropic: false });
+        self.set_provider(&id, cx);
+    }
+
+    /// Remove the custom provider that is shown, with its key.
+    fn remove_custom(&mut self, cx: &mut Context<Self>) {
+        let id = self.ai.provider.clone();
+        self.ai.forget_custom(&id);
+        if AppState::config(cx).ai.custom(&id).is_some() {
+            AppState::update_config(cx, |c| c.ai.forget_custom(&id));
+        }
+        let st = AppState::get_mut(cx);
+        if st.secrets.has_any_for(&format!("ai.{id}")) {
+            st.secrets.set(ai_providers::secret(&id, "api_key"), "");
+            let saved = st.secrets.save();
+            crate::app::report_save(&saved, cx);
+        }
+        self.show_settings(cx);
+        self.error = false;
+        self.status = tr("Provider removed").into();
+        cx.notify();
+    }
+
+    /// Show the list of models from the last time the provider was asked. Returns whether
+    /// it is still new enough.
+    fn show_kept_models(&mut self, cx: &App) -> bool {
+        let kept = models::cached(&self.current_settings(cx));
+        let fresh = kept.as_ref().is_some_and(|(_, fresh)| *fresh);
+        self.models = kept.map(|(m, _)| m);
+        self.models_error = None;
+        fresh
+    }
+
+    fn toggle_models(&mut self, cx: &mut Context<Self>) {
+        self.open = if self.open == Open::Models { Open::Nothing } else { Open::Models };
+        if self.open == Open::Models && !self.show_kept_models(cx) {
+            self.load_models(cx);
+        }
+        cx.notify();
+    }
+
+    /// Ask the provider for its models, if there is something to ask it with.
+    fn load_models(&mut self, cx: &mut Context<Self>) {
+        let settings = self.current_settings(cx);
+        let keys = self.credentials(&settings, cx);
+        if self.models_busy || !models::can_list(&settings) || !(keys.complete(&settings) || ai::key_is_optional(&settings)) {
+            return;
+        }
+        if settings.base_url.is_empty() && settings.format() != Format::Converse {
+            return;
+        }
+        let http = AppState::config(cx).upload.clone();
+        if http.off() {
+            let how = if captare_core::policy::get().no_uploads { tr("The administrator of this computer turned it off.") } else { tr("Turn it back on in Settings, under Uploads & Privacy.") };
+            self.models_error = Some(format!("{} {how}", tr("Uploads are turned off.")));
+            cx.notify();
+            return;
+        }
+        self.models_busy = true;
+        self.models_error = None;
+        cx.spawn(async move |this, cx| {
+            let asked = settings.clone();
+            let r = cx
+                .background_spawn(async move {
+                    let found = models::list(&settings, &keys, &http)?;
+                    models::keep(&settings, &found);
+                    anyhow::Ok(found)
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                v.models_busy = false;
+                let now = v.current_settings(cx);
+                if (&now.provider, &now.base_url, &now.aws_region, now.format(), now.aws_access_key)
+                    == (&asked.provider, &asked.base_url, &asked.aws_region, asked.format(), asked.aws_access_key)
+                {
+                    match r {
+                        Ok(found) => v.models = Some(found),
+                        Err(e) => {
+                            crate::trail::error("image analysis: cannot load the list of models", &e);
+                            v.models_error = Some(format!("{e:#}"));
+                        }
+                    }
+                } else if v.open == Open::Models {
+                    // Another provider was chosen meanwhile.
+                    v.load_models(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The models to choose from: the provider's own list, else the built-in one.
+    fn shown_models(&self) -> Vec<models::Model> {
+        match &self.models {
+            Some(m) => m.clone(),
+            None => models::built_in(&self.ai.provider).iter().map(|id| models::Model { id: id.to_string(), name: String::new() }).collect(),
+        }
     }
 
     fn analyze(&mut self, cx: &mut Context<Self>) {
@@ -242,18 +447,33 @@ impl Analyze {
             cx.notify();
             return;
         };
-        let typed_key = text_of(&self.api_key, cx).trim().to_string();
-        let key = if typed_key.is_empty() { AppState::get(cx).secrets.get(SECRET_KEY).map(str::to_string) } else { Some(typed_key) };
-        let Some(key) = key else {
+        let settings = self.current_settings(cx);
+        let keys = self.credentials(&settings, cx);
+        let missing = if !keys.complete(&settings) && !ai::key_is_optional(&settings) {
+            Some(tr("Set an API key in the settings below first (nothing has been sent)"))
+        } else if settings.base_url.is_empty() && settings.provider != AWS && AiSettings::default_base_url(&settings.provider).is_empty() {
+            Some(tr("Set the address in the settings below first (nothing has been sent)"))
+        } else if settings.model.is_empty() && AiSettings::default_model(&settings.provider).is_empty() {
+            Some(tr("Choose a model in the settings below first (nothing has been sent)"))
+        } else {
+            None
+        };
+        if let Some(missing) = missing {
             self.error = true;
-            self.status = tr("Set an API key in the settings below first (nothing has been sent)").into();
+            self.status = missing.into();
             cx.notify();
             return;
-        };
-        let settings = self.current_settings(cx);
+        }
         let http = AppState::config(cx).upload.clone();
+        if http.off() {
+            let how = if captare_core::policy::get().no_uploads { tr("The administrator of this computer turned it off.") } else { tr("Turn it back on in Settings, under Uploads & Privacy.") };
+            self.error = true;
+            self.status = format!("{} {how}", tr("Uploads are turned off."));
+            cx.notify();
+            return;
+        }
         let prompt = settings.prompt.clone();
-        let host = host_of(&settings.base_url);
+        let host = destination(&settings);
         self.busy = true;
         self.error = false;
         log::info!("image analysis: sending {} bytes to {host} ({}, model {})", png.len(), settings.provider, settings.model);
@@ -262,7 +482,7 @@ impl Analyze {
         let at = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
             let sent = png.clone();
-            let r = cx.background_spawn(async move { captare_upload::ai::describe_image(&settings, &key, &http, &png, &prompt) }).await;
+            let r = cx.background_spawn(async move { ai::describe_image(&settings, &keys, &http, &png, &prompt) }).await;
             match &r {
                 Ok(text) => log::info!("image analysis: answered with {} characters in {} ms", text.chars().count(), crate::trail::ms(at)),
                 Err(e) => crate::trail::error(&format!("image analysis failed after {} ms", crate::trail::ms(at)), e),
@@ -335,10 +555,14 @@ impl Analyze {
     }
 
     fn side(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let provider_name = if self.provider == AiSettings::ANTHROPIC { "Anthropic" } else { tr("OpenAI-compatible") };
         let model = text_of(&self.model, cx);
-        let base = text_of(&self.base_url, cx);
-        let summary = format!("{provider_name} · {}", if model.trim().is_empty() { tr("default model") } else { model.trim() });
+        let current = self.current_settings(cx);
+        let provider_name = provider_label(&current, &current.provider);
+        let summary = match model.trim() {
+            "" if AiSettings::default_model(&current.provider).is_empty() => provider_name,
+            "" => format!("{provider_name} · {}", tr("default model")),
+            model => format!("{provider_name} · {model}"),
+        };
         let result = self.result.clone();
         let result_copy = result.clone();
         let can_analyze = self.png.is_some() && !self.busy;
@@ -376,38 +600,7 @@ impl Analyze {
             .when(result.is_empty(), |d| d.text_color(t.text_muted).child(tr("The description will appear here.")))
             .when(!result.is_empty(), |d| d.text_color(t.text).child(crate::ui::tools::breakable(&result))));
 
-        let ent = cx.entity();
-        let providers = segmented(
-            "an-provider",
-            &[(AiSettings::OPENAI.to_string(), tr("OpenAI-compatible")), (AiSettings::ANTHROPIC.to_string(), "Anthropic")],
-            &self.provider,
-            move |p, cx| ent.update(cx, |v, cx| v.set_provider(p, cx)),
-            t,
-        );
-        let field = |label: &'static str, el: gpui::AnyElement| div().flex().flex_col().gap_1().child(div().text_xs().text_color(t.text_muted).child(label)).child(el);
-        let key_placeholder = if self.has_key { tr("•••••••• (stored - type to replace)") } else { tr("Paste your API key") };
-        let host = host_of(&base);
-        let settings = card(Some(tr("AI Image Analysis Settings")), t)
-            .flex_none()
-            .gap_3()
-            .child(providers.self_start())
-            .child(field(tr("Base URL"), line_input(&self.base_url, "https://api.openai.com/v1", t).into_any_element()))
-            .child(field(tr("Model"), line_input(&self.model, "gpt-4o-mini", t).into_any_element()))
-            .child(field(tr("API key (stored in secrets.toml, never in the config)"), line_input(&self.api_key, key_placeholder, t).into_any_element()))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(button("an-save", tr("Save Settings"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.save_settings(cx))))
-                    .when(self.has_key, |d| d.child(button("an-clear", tr("Remove Key"), ButtonKind::Ghost, t).on_click(cx.listener(|v, _, _, cx| v.clear_key(cx))))),
-            )
-            .child(div().flex().gap_2().p_2().rounded(px(t.radius)).bg(with_alpha(t.warning, 0.10)).child(icon("info", t.warning, 14.0)).child(
-                div().flex_1().min_w_0().text_xs().text_color(t.text).child(crate::ui::tools::breakable(&if host.is_empty() {
-                    tr("Privacy: when you click Analyze, the image and prompt are sent to the configured provider. Nothing is sent before that, and nothing at all without an API key.").to_string()
-                } else {
-                    trf!("Privacy: when you click Analyze, the image and prompt are sent to {host}. Nothing is sent before that, and nothing at all without an API key.", host)
-                })),
-            ));
+        let settings = self.settings_card(&current, t, cx);
 
         div()
             .id("an-side")
@@ -440,6 +633,263 @@ impl Analyze {
     }
 }
 
+/// The provider's name; the entry from before the others had their own is described.
+fn provider_label(ai: &AiSettings, id: &str) -> String {
+    if id == AiSettings::OPENAI {
+        tr("OpenAI-compatible").to_string()
+    } else {
+        let n = ai.provider_name(id);
+        if n.trim().is_empty() { tr("Custom Provider").to_string() } else { n }
+    }
+}
+
+/// Where the image goes, for display. Empty when that isn't known yet.
+fn destination(ai: &AiSettings) -> String {
+    if ai.provider == AWS && ai.base_url.is_empty() {
+        return format!("bedrock-runtime.{}.amazonaws.com", ai.aws_region);
+    }
+    let raw = if ai.base_url.is_empty() { AiSettings::default_base_url(&ai.provider) } else { &ai.base_url };
+    let h = host_of(raw);
+    if ai.provider == MICROSOFT && ai.model.to_ascii_lowercase().contains("claude")
+        && let Some(p) = h.strip_suffix(".openai.azure.com")
+    {
+        return format!("{p}.services.ai.azure.com");
+    }
+    h
+}
+
+/// Which of `all` fit what is typed. All of them do while that is one of them.
+fn matching<'a>(all: &'a [models::Model], typed: &str) -> Vec<&'a models::Model> {
+    let typed = typed.trim().to_lowercase();
+    if typed.is_empty() || all.iter().any(|m| m.id.to_lowercase() == typed) {
+        return all.iter().collect();
+    }
+    all.iter().filter(|m| m.id.to_lowercase().contains(&typed) || m.name.to_lowercase().contains(&typed)).collect()
+}
+
+impl Analyze {
+    /// A row of an unfolded list.
+    fn choice(id: String, label: String, note: &str, chosen: bool, t: &Theme) -> gpui::Stateful<gpui::Div> {
+        let hover = t.surface_hover;
+        div()
+            .id(ElementId::Name(id.into()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py(px(5.0))
+            .rounded(px(t.radius))
+            .text_sm()
+            .text_color(t.text)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(div().size(px(14.0)).flex_none().when(chosen, |d| d.child(icon("check", t.accent, 14.0))))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(crate::ui::tools::breakable(&label))
+                    .when(!note.is_empty(), |d| d.child(div().text_xs().text_color(t.text_muted).child(crate::ui::tools::breakable(note)))),
+            )
+    }
+
+    fn list_box(id: &'static str, t: &Theme) -> gpui::Stateful<gpui::Div> {
+        div().id(id).flex().flex_col().flex_none().max_h(px(260.0)).p_1().rounded(px(t.radius)).border_1().border_color(t.border).bg(t.surface)
+    }
+
+    fn provider_picker(&self, current: &AiSettings, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let open = self.open == Open::Providers;
+        let hover = t.surface_hover;
+        let shown = div()
+            .id("an-provider")
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py(px(6.0))
+            .rounded(px(t.radius))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .text_sm()
+            .text_color(t.text)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(cx.listener(|v, _, _, cx| {
+                v.open = if v.open == Open::Providers { Open::Nothing } else { Open::Providers };
+                cx.notify();
+            }))
+            .child(div().flex_1().min_w_0().truncate().child(provider_label(current, &current.provider)))
+            .child(icon(if open { "chevron-up" } else { "chevron-down" }, t.text_muted, 12.0));
+        if !open {
+            return div().child(shown);
+        }
+        let head = |label: &'static str| div().flex_none().px_2().pt_2().pb_1().text_xs().text_color(t.text_muted).child(label);
+        let mut list = Self::list_box("an-providers", t);
+        let row = |id: String, label: String, cx: &mut Context<Self>| {
+            let chosen = id == current.provider;
+            Self::choice(format!("an-provider-{id}"), label, "", chosen, t).on_click(cx.listener(move |v, _, _, cx| v.set_provider(&id, cx)))
+        };
+        for p in PROVIDERS.iter().filter(|p| !p.local && p.id != AiSettings::OPENAI) {
+            list = list.child(row(p.id.into(), p.name.into(), cx));
+        }
+        list = list.child(head(tr("On This Computer or in Your Network")));
+        for p in PROVIDERS.iter().filter(|p| p.local) {
+            list = list.child(row(p.id.into(), p.name.into(), cx));
+        }
+        list = list.child(head(tr("Other Providers")));
+        list = list.child(row(AiSettings::OPENAI.into(), provider_label(current, AiSettings::OPENAI), cx));
+        for c in &current.custom {
+            list = list.child(row(c.id.clone(), c.name.clone(), cx));
+        }
+        let add = icon_text_button("an-add", "plus", tr("Add Custom Provider"), ButtonKind::Ghost, t).on_click(cx.listener(|v, _, _, cx| v.add_custom(cx)));
+        div().flex().flex_col().gap_1().child(shown).child(crate::ui::scroll::scrolls("providers-bar", list)).child(div().flex().child(add))
+    }
+
+    fn model_picker(&self, current: &AiSettings, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let open = self.open == Open::Models;
+        let placeholder = if current.provider == MICROSOFT { tr("Name of your deployment") } else { tr("Choose a model or type its name") };
+        let field = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().flex_1().min_w_0().child(line_input(&self.model, placeholder, t)))
+            .child(icon_button(if open { "chevron-up" } else { "chevron-down" }, tr("Show Models"), t).on_click(cx.listener(|v, _, _, cx| v.toggle_models(cx))));
+        if !open {
+            return field;
+        }
+        let all = self.shown_models();
+        let found = matching(&all, &current.model);
+        let ready = self.credentials(current, cx).complete(current) || ai::key_is_optional(current);
+        let can_list = models::can_list(current);
+        let note = if self.models_busy {
+            tr("Loading the models…").to_string()
+        } else if let Some(e) = &self.models_error {
+            trf!("Cannot load the models: {error}", error = e)
+        } else if current.provider == MICROSOFT {
+            tr("Use the name you gave your deployment. These are the usual names of the models that can read pictures.").to_string()
+        } else if can_list && self.models.is_none() && !ready {
+            tr("Built-in list of the models that can read pictures. With an API key, Captare loads the current one.").to_string()
+        } else if all.is_empty() {
+            tr("No model that can read pictures was found. You can still type a name.").to_string()
+        } else if found.is_empty() {
+            tr("Not in the list: the name is used as you typed it.").to_string()
+        } else if current.provider == AiSettings::OPENAI || current.custom(&current.provider).is_some() {
+            tr("If the server says which models can read pictures, only those are listed.").to_string()
+        } else {
+            tr("Only models that can read pictures are listed.").to_string()
+        };
+        let mut list = Self::list_box("an-models", t);
+        for m in &found {
+            let id = m.id.clone();
+            let (label, second) = if m.name.is_empty() { (m.id.clone(), "") } else { (m.name.clone(), m.id.as_str()) };
+            list = list.child(Self::choice(format!("an-model-{id}"), label, second, id == current.model, t).on_click(cx.listener(move |v, _, _, cx| {
+                v.model.update(cx, |t, cx| t.emplace(id.as_str(), cx));
+                v.open = Open::Nothing;
+                cx.notify();
+            })));
+        }
+        let color = if self.models_error.is_some() { t.danger } else { t.text_muted };
+        let refresh = (can_list && ready && !self.models_busy).then(|| icon_button("redo", tr("Load the List Again"), t).on_click(cx.listener(|v, _, _, cx| {
+            v.load_models(cx);
+            cx.notify();
+        })));
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(field)
+            .when(!found.is_empty(), |d| d.child(crate::ui::scroll::scrolls("models-bar", list)))
+            .child(div().flex().items_center().gap_1().child(div().flex_1().min_w_0().text_xs().text_color(color).child(crate::ui::tools::breakable(&note))).children(refresh))
+    }
+
+    fn settings_card(&self, current: &AiSettings, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let field = |label: &'static str, el: gpui::AnyElement| div().flex().flex_col().gap_1().child(div().text_xs().text_color(t.text_muted).child(label)).child(el);
+        let line = |state: &Entity<EditableTextState>, placeholder: &'static str| line_input(state, placeholder, t).into_any_element();
+        let custom = current.custom(&current.provider);
+        let mut card = card(Some(tr("AI Image Analysis Settings")), t).flex_none().gap_3().child(field(tr("Provider"), self.provider_picker(current, t, cx).into_any_element()));
+        if let Some(c) = custom {
+            let ent = cx.entity();
+            let format = segmented(
+                "an-format",
+                &[(false, tr("OpenAI-compatible")), (true, "Anthropic")],
+                &c.anthropic,
+                move |anthropic, cx| {
+                    ent.update(cx, |v, cx| {
+                        let id = v.ai.provider.clone();
+                        if let Some(c) = v.ai.custom.iter_mut().find(|c| c.id == id) {
+                            c.anthropic = anthropic;
+                        }
+                        v.models = None;
+                        v.models_error = None;
+                        cx.notify();
+                    })
+                },
+                t,
+            );
+            card = card.child(field(tr("Name"), line(&self.custom_name, tr("Custom Provider")))).child(field(tr("Format"), format.self_start().into_any_element()));
+        }
+        if current.provider == AWS {
+            let ent = cx.entity();
+            let sign_in = segmented(
+                "an-aws",
+                &[(false, tr("API Key")), (true, tr("Access Key"))],
+                &current.aws_access_key,
+                move |access_key, cx| {
+                    ent.update(cx, |v, cx| {
+                        v.ai.aws_access_key = access_key;
+                        v.api_key.update(cx, |t, cx| t.emplace("", cx));
+                        for k in &v.aws_keys {
+                            k.update(cx, |t, cx| t.emplace("", cx));
+                        }
+                        v.has_key = Credentials::saved(&v.ai, &AppState::get(cx).secrets).complete(&v.ai);
+                        cx.notify();
+                    })
+                },
+                t,
+            );
+            card = card.child(field(tr("AWS Region"), line(&self.aws_region, "us-east-1"))).child(field(tr("Sign In With"), sign_in.self_start().into_any_element()));
+        } else {
+            let example = match current.provider.as_str() {
+                MICROSOFT => "https://your-resource.openai.azure.com",
+                id if current.custom(id).is_some() => "http://192.168.1.20:8080/v1",
+                id => AiSettings::default_base_url(id),
+            };
+            card = card.child(field(tr("Base URL"), line(&self.base_url, example)));
+        }
+        let stored = tr("•••••••• (stored - type to replace)");
+        if self.by_access_key() {
+            let hint = |empty: &'static str| if self.has_key { stored } else { empty };
+            card = card
+                .child(field(tr("Access Key ID"), line(&self.aws_keys[0], hint("AKIA…"))))
+                .child(field(tr("Secret Access Key"), line(&self.aws_keys[1], hint(tr("Paste your secret access key")))))
+                .child(field(tr("Session Token (only for temporary keys)"), line(&self.aws_keys[2], "")));
+        } else {
+            let label = if ai::key_is_optional(current) { tr("API key (only if your server asks for one)") } else { tr("API key (stored in secrets.toml, never in the config)") };
+            card = card.child(field(label, line(&self.api_key, if self.has_key { stored } else { tr("Paste your API key") })));
+        }
+        let host = destination(current);
+        card.child(field(tr("Model"), self.model_picker(current, t, cx).into_any_element()))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(button("an-save", tr("Save Settings"), ButtonKind::Normal, t).on_click(cx.listener(|v, _, _, cx| v.save_settings(cx))))
+                    .when(self.has_key, |d| d.child(button("an-clear", tr("Remove Key"), ButtonKind::Ghost, t).on_click(cx.listener(|v, _, _, cx| v.clear_key(cx)))))
+                    .when(custom.is_some(), |d| d.child(button("an-forget", tr("Remove Provider"), ButtonKind::Ghost, t).on_click(cx.listener(|v, _, _, cx| v.remove_custom(cx))))),
+            )
+            .child(div().flex().gap_2().p_2().rounded(px(t.radius)).bg(with_alpha(t.warning, 0.10)).child(icon("info", t.warning, 14.0)).child(
+                div().flex_1().min_w_0().text_xs().text_color(t.text).child(crate::ui::tools::breakable(&if host.is_empty() {
+                    tr("Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before.").to_string()
+                } else {
+                    trf!("Privacy: your image and prompt are sent to {host} when you click Analyze, never before. Opening the list of models only asks for that list.", host)
+                })),
+            ))
+    }
+}
+
 impl Render for Analyze {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = self.render_root(window, cx);
@@ -463,6 +913,27 @@ impl Analyze {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_narrows_the_models_down() {
+        let all: Vec<models::Model> = ["gpt-6-luna", "gpt-6-sol", "claude"].iter().map(|id| models::Model { id: id.to_string(), name: if *id == "claude" { "Best One".into() } else { String::new() } }).collect();
+        let ids = |typed: &str| matching(&all, typed).iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids("").len(), 3);
+        assert_eq!(ids("GPT-6"), ["gpt-6-luna", "gpt-6-sol"]);
+        assert_eq!(ids("best"), ["claude"]);
+        // The chosen one doesn't hide the others.
+        assert_eq!(ids("gpt-6-sol").len(), 3);
+        assert!(ids("my-deployment").is_empty());
+    }
+
+    #[test]
+    fn the_window_says_where_the_image_goes() {
+        let ai = |provider: &str, base: &str| AiSettings { provider: provider.into(), base_url: base.into(), ..Default::default() };
+        assert_eq!(destination(&ai(AWS, "")), "bedrock-runtime.us-east-1.amazonaws.com");
+        assert_eq!(destination(&ai(ai_providers::GOOGLE, "")), "generativelanguage.googleapis.com");
+        assert_eq!(destination(&ai("custom-1", "http://192.168.1.20:8080/v1")), "192.168.1.20:8080");
+        assert_eq!(destination(&ai(MICROSOFT, "")), "");
+    }
 
     #[test]
     fn answers_belong_to_the_image_that_was_sent() {

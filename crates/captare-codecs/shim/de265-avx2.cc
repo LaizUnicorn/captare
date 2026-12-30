@@ -5,6 +5,7 @@
 #include <immintrin.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "libde265/acceleration.h"
 #include "libde265/fallback-dct.h"
 #include "de265-frames.h"
@@ -43,7 +44,10 @@ inline void store(void *to, __m256i v, int n)
         p += 4;
         n -= 4;
     }
-    if (n >= 2) *(int32_t *)p = _mm_cvtsi128_si32(x);
+    if (n >= 2) {
+        int32_t pair = _mm_cvtsi128_si32(x);
+        memcpy(p, &pair, sizeof(pair));
+    }
 }
 
 // Two filter taps for _mm256_madd_epi16.
@@ -257,12 +261,14 @@ void idct(uint16_t *dst, const int16_t *coeffs, ptrdiff_t stride, int bit_depth)
 
 // --- sample adaptive offset ---
 
-// The first `n` bytes of `v` (at most 32), the rest as it was: the memory reaches that far.
+// The first `n` bytes of `v` (at most 32), leaving bytes beyond `n` untouched.
 inline void put(void *to, __m256i v, int n)
 {
     if (n < 32) {
-        alignas(32) static const int8_t on[64] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
-        v = _mm256_blendv_epi8(_mm256_loadu_si256((const __m256i *)to), v, _mm256_loadu_si256((const __m256i *)(on + 32 - n)));
+        alignas(32) uint8_t buf[32];
+        _mm256_store_si256((__m256i *)buf, v);
+        if (n > 0) memcpy(to, buf, (size_t)n);
+        return;
     }
     _mm256_storeu_si256((__m256i *)to, v);
 }

@@ -24,6 +24,8 @@ use crate::ui::menu::{self, Anchor, MenuItem, MenuState};
 use crate::ui::scroll::{bar, scrolls};
 use crate::ui::widgets::*;
 
+mod links;
+mod picture;
 mod preview;
 mod views;
 
@@ -81,12 +83,23 @@ impl Range {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Dropdown {
     Host,
+    Program,
     Sort,
     Columns,
 }
 
 /// The list's optional columns: config name and header label.
-const COLUMNS: [(&str, &str); 3] = [("host", n_("Host")), ("size", n_("Size")), ("url", n_("URL"))];
+const COLUMNS: [(&str, &str); 5] = [("program", n_("Program")), ("window", n_("Window Title")), ("host", n_("Host")), ("size", n_("Size")), ("url", n_("URL"))];
+
+/// The optional columns shown now: switched on, and there is room for them.
+#[derive(Clone, Copy)]
+struct Shown {
+    program: bool,
+    window: bool,
+    host: bool,
+    size: bool,
+    url: bool,
+}
 
 fn sort_label(s: HistorySort) -> &'static str {
     match s {
@@ -116,6 +129,7 @@ enum Action {
     Reupload,
     ToggleFavorite,
     EditTags,
+    EditLinks,
     Rename,
     Remove,
     DeleteFile,
@@ -133,9 +147,12 @@ enum Bulk {
 }
 
 impl HistoryWindow {
-    /// The exclamation mark beside an entry whose file is gone, damaged or never saved.
+    /// The exclamation mark beside an entry whose file is gone, damaged or never saved, or
+    /// the mark of one whose file is only in an archive or backup.
     pub(super) fn file_alert(&self, id: i64, size: f32, t: &crate::theme::Theme) -> Option<gpui::Stateful<gpui::Div>> {
-        let state = *self.file_states.get(&id)?;
+        let Some(&state) = self.file_states.get(&id) else {
+            return self.stored_marks.get(&id).map(|m| crate::ui::main_window::stored_icon(format!("hw-stored-{id}"), m, size, t));
+        };
         Some(
             div()
                 .id(ElementId::Name(format!("hw-alert-{id}").into()))
@@ -155,6 +172,8 @@ pub struct HistoryWindow {
     grid_images: HashMap<i64, PathBuf>,
     /// Entries whose file is gone, damaged or was never saved (looked up with the images).
     file_states: HashMap<i64, crate::ui::main_window::FileState>,
+    /// Entries whose file is only in an archive or backup.
+    stored_marks: HashMap<i64, crate::history_sources::StoredMark>,
     /// What is on disk for the previewed entry (not looked up on every frame).
     on_disk: OnDisk,
     /// The selection and how many of its entries have their file on disk (looked up when
@@ -171,6 +190,8 @@ pub struct HistoryWindow {
     sort: HistorySort,
     /// Plays the selected entry's file in the side panel.
     player: Option<Entity<crate::ui::player::Player>>,
+    /// Plays an animated thumbnail (GIF, WebP, APNG, PNG, AVIF, JXL) while the pointer hovers it.
+    hover_anim: Option<(i64, Entity<crate::ui::player::Player>, gpui::Subscription)>,
     /// Tells a quick double click (open) from a slow one (side panel).
     clicks: crate::ui::clicks::Clicks,
     /// The side panel was put away with a slow double click.
@@ -183,6 +204,14 @@ pub struct HistoryWindow {
     kind: Option<EntryKind>,
     host: Option<String>,
     hosts: Vec<String>,
+    program: Option<String>,
+    programs: Vec<String>,
+    /// Leave out entries whose file is gone.
+    hide_missing: bool,
+    /// How many entries were read for `entries` (more than are listed with `hide_missing`).
+    read: u32,
+    /// The search as it is remembered: a moment after the last key.
+    kept_search: String,
     range: Range,
     favorites_only: bool,
     view: View,
@@ -202,6 +231,8 @@ pub struct HistoryWindow {
     editing_tags: bool,
     /// The tags field is renaming the selected entry's file instead.
     renaming: bool,
+    /// The links of the selected entry are being edited.
+    links: Option<links::LinksForm>,
     from_date: Entity<EditableTextState>,
     to_date: Entity<EditableTextState>,
     /// What the date fields hold (kept for the saved view options).
@@ -215,8 +246,42 @@ pub struct HistoryWindow {
     archive_stats: Option<ArchiveStats>,
     /// The view options last written to the config (saved again only when they change).
     saved_prefs: captare_core::config::HistoryViewPrefs,
+    /// Metadata for entries backed by an archive or backup (loaded when selected).
+    source_info: HashMap<i64, crate::history_sources::StoredSource>,
+    /// Extracted/decrypted local paths ready to use for archived/backup entries.
+    resolved_paths: HashMap<i64, PathBuf>,
+    /// Thumbnails generated/found for archived/backup entries.
+    source_thumbs: HashMap<i64, PathBuf>,
+    /// Entries currently being looked up or extracted.
+    source_loading: std::collections::HashSet<i64>,
+    /// Per-entry error when loading from an archive or backup failed.
+    source_errors: HashMap<i64, String>,
+    /// Session passwords typed for locked archives/backups.
+    passwords: HashMap<PathBuf, captare_tools::archive::SecretString>,
+    /// Session private key files chosen for locked archives/backups (doesn't overwrite Settings).
+    key_files: HashMap<PathBuf, PathBuf>,
+    /// Actions queued while an entry's archive/backup copy is still extracting.
+    pending_actions: HashMap<i64, Action>,
+    /// Locked archive/backup waiting for a password or key: (container, lock, entry id, pending action).
+    asking_unlock: Option<(PathBuf, captare_tools::archive::Locked, i64, Option<Action>)>,
+    /// Password input for the inline unlock banner.
+    unlock_password: Entity<EditableTextState>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
+}
+
+/// Entries read for the list, with what the disk says about them.
+#[derive(Default)]
+struct Page {
+    entries: Vec<HistoryEntry>,
+    /// Entries looked at, listed or not.
+    read: u32,
+    more: bool,
+    hosts: Vec<String>,
+    programs: Vec<String>,
+    images: Vec<(i64, PathBuf)>,
+    states: Vec<(i64, crate::ui::main_window::FileState)>,
+    stored: Vec<(i64, crate::history_sources::StoredMark)>,
 }
 
 struct HistoryHandle(Option<WindowHandle<HistoryWindow>>);
@@ -277,8 +342,12 @@ fn open_view(stats: bool, cx: &mut App) {
             let tags = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
             let from_date = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
             let to_date = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
+            let unlock_password = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
             let subs = vec![
-                cx.subscribe(&search, |hw: &mut HistoryWindow, _, _: &TextChanged, cx| hw.reload(cx)),
+                cx.subscribe(&search, |hw: &mut HistoryWindow, _, _: &TextChanged, cx| {
+                    hw.reload(cx);
+                    hw.keep_search(cx);
+                }),
                 cx.subscribe(&from_date, |hw: &mut HistoryWindow, _, _: &TextChanged, cx| hw.dates_changed(cx)),
                 cx.subscribe(&to_date, |hw: &mut HistoryWindow, _, _: &TextChanged, cx| hw.dates_changed(cx)),
                 cx.observe_window_activation(window, |hw: &mut HistoryWindow, window, cx| {
@@ -294,6 +363,7 @@ fn open_view(stats: bool, cx: &mut App) {
                 entries: vec![],
                 grid_images: HashMap::new(),
                 file_states: HashMap::new(),
+                stored_marks: HashMap::new(),
                 on_disk: OnDisk::default(),
                 marked_files: Default::default(),
                 images: crate::ui::bounded_images::BoundedImageCache::new(crate::ui::bounded_images::WINDOW_BUDGET, cx),
@@ -302,6 +372,7 @@ fn open_view(stats: bool, cx: &mut App) {
                 error: None,
                 notice: None,
                 player: None,
+                hover_anim: None,
                 clicks: Default::default(),
                 panel_hidden: false,
                 sort: HistorySort::Newest,
@@ -311,6 +382,11 @@ fn open_view(stats: bool, cx: &mut App) {
                 kind: None,
                 host: None,
                 hosts: vec![],
+                program: None,
+                programs: vec![],
+                hide_missing: false,
+                read: 0,
+                kept_search: String::new(),
                 range: Range::Any,
                 favorites_only: false,
                 view: default_view,
@@ -324,6 +400,7 @@ fn open_view(stats: bool, cx: &mut App) {
                 delete_pressed: None,
                 editing_tags: false,
                 renaming: false,
+                links: None,
                 from_date,
                 to_date,
                 custom_dates: Default::default(),
@@ -333,6 +410,16 @@ fn open_view(stats: bool, cx: &mut App) {
                 stats: None,
                 archive_stats: None,
                 saved_prefs: Default::default(),
+                source_info: HashMap::new(),
+                resolved_paths: HashMap::new(),
+                source_thumbs: HashMap::new(),
+                source_loading: std::collections::HashSet::new(),
+                source_errors: HashMap::new(),
+                passwords: HashMap::new(),
+                key_files: HashMap::new(),
+                pending_actions: HashMap::new(),
+                asking_unlock: None,
+                unlock_password,
                 focus,
                 _subs: subs,
             };
@@ -340,6 +427,8 @@ fn open_view(stats: bool, cx: &mut App) {
             let (from, to) = hw.custom_dates.clone();
             hw.from_date.update(cx, |s, cx| s.emplace(&from, cx));
             hw.to_date.update(cx, |s, cx| s.emplace(&to, cx));
+            let last = hw.kept_search.clone();
+            hw.search.update(cx, |s, cx| s.emplace(&last, cx));
             hw.reload(cx);
             hw
         })
@@ -356,6 +445,7 @@ impl HistoryWindow {
             search: (!s.is_empty()).then_some(s),
             kind: self.kind,
             host: self.host.clone(),
+            program: self.program.clone(),
             favorites_only: self.favorites_only,
             since: if self.range == Range::Custom { custom_bounds(&self.custom_dates.0, &self.custom_dates.1).0 } else { self.range.since() },
             until: if self.range == Range::Custom { custom_bounds(&self.custom_dates.0, &self.custom_dates.1).1 } else { None },
@@ -384,7 +474,7 @@ impl HistoryWindow {
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.list_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
         self.grid_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        self.fetch(0, PAGE, cx);
+        self.fetch(0, PAGE, PAGE / 2, cx);
         if self.view == View::Stats {
             self.load_stats(cx);
         }
@@ -392,38 +482,76 @@ impl HistoryWindow {
 
     /// Reload the same filters in place (the data changed), keeping what was loaded.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let n = (self.entries.len() as u32).div_ceil(PAGE).max(1) * PAGE;
-        self.fetch(0, n, cx);
+        let n = self.read.div_ceil(PAGE).max(1) * PAGE;
+        self.fetch(0, n, 0, cx);
         if self.view == View::Stats {
             self.load_stats(cx);
         }
     }
 
-    fn fetch(&mut self, offset: u32, limit: u32, cx: &mut Context<Self>) {
+    /// Read `limit` entries from `offset`; while entries are left out ([`Self::hide_missing`]),
+    /// more of them until `goal` can be listed.
+    fn fetch(&mut self, offset: u32, limit: u32, goal: u32, cx: &mut Context<Self>) {
+        /// Pages looked through for `goal`: then the user decides whether to go on.
+        const PAGES: u32 = 25;
         self.generation += 1;
         let generation = self.generation;
         self.loading = true;
-        let q = self.query(cx, offset, limit);
+        let mut q = self.query(cx, offset, limit);
+        let hide = self.hide_missing;
         let hist = AppState::get(cx).history.clone();
         let keep = AppState::config(cx).history.keep_thumbnails;
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
-                    let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
-                    let entries = h.query(&q)?;
-                    let hosts = h.hosts()?;
-                    // Recorded hashes, for the marks (one quick lookup each, while it's open).
-                    let records: std::collections::HashMap<i64, captare_core::integrity::Record> =
-                        entries.iter().filter_map(|e| Some((e.id, h.hash_record(e.file_path.as_deref()?).ok().flatten()?))).collect();
-                    drop(h);
-                    let images: Vec<(i64, PathBuf)> = entries.iter().filter_map(|e| grid_image(e, keep).map(|p| (e.id, p))).collect();
-                    let states: Vec<(i64, crate::ui::main_window::FileState)> = entries
-                        .iter()
-                        .filter_map(|e| {
-                            crate::ui::main_window::FileState::of(e.kind, e.file_path.as_deref(), e.best_url().is_some(), records.get(&e.id)).map(|s| (e.id, s))
-                        })
-                        .collect();
-                    anyhow::Ok((entries, hosts, (images, states)))
+                    let mut page = Page::default();
+                    for _ in 0..PAGES {
+                        let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+                        let mut entries = h.query(&q)?;
+                        // Recorded hashes, for the marks (one quick lookup each, while it's open).
+                        let records: std::collections::HashMap<i64, captare_core::integrity::Record> =
+                            entries.iter().filter_map(|e| Some((e.id, h.hash_record(e.file_path.as_deref()?).ok().flatten()?))).collect();
+                        if page.read == 0 {
+                            page.hosts = h.hosts()?;
+                            page.programs = h.programs()?;
+                        }
+                        drop(h);
+                        let got = entries.len() as u32;
+                        page.read += got;
+                        page.more = got == q.limit;
+                        q.offset += got;
+                        let mut states: HashMap<i64, crate::ui::main_window::FileState> = entries
+                            .iter()
+                            .filter_map(|e| {
+                                crate::ui::main_window::FileState::of(e.kind, e.file_path.as_deref(), e.best_url().is_some(), records.get(&e.id)).map(|s| (e.id, s))
+                            })
+                            .collect();
+                        let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+                        // Files kept in an archive or backup are not missing.
+                        let archived_ids = h.all_archived_history_ids().unwrap_or_default();
+                        let backup_ids = h.all_backup_history_ids().unwrap_or_default();
+                        let stored = |id: &i64| archived_ids.contains(id) || backup_ids.contains(id);
+                        drop(h);
+                        states.retain(|id, st| {
+                            if !matches!(st, crate::ui::main_window::FileState::Missing | crate::ui::main_window::FileState::NotSaved) || !stored(id) {
+                                return true;
+                            }
+                            page.stored.extend(crate::history_sources::lookup_blocking(&hist, *id).map(|s| (*id, crate::history_sources::StoredMark::of(&s))));
+                            false
+                        });
+                        if hide {
+                            let gone = |id: &i64| states.get(id) == Some(&crate::ui::main_window::FileState::Missing);
+                            entries.retain(|e| !gone(&e.id) || stored(&e.id));
+                            states.retain(|id, _| entries.iter().any(|e| e.id == *id));
+                        }
+                        page.images.extend(entries.iter().filter_map(|e| grid_image(e, keep).map(|p| (e.id, p))));
+                        page.states.extend(states);
+                        page.entries.extend(entries);
+                        if !hide || !page.more || page.entries.len() as u32 >= goal {
+                            break;
+                        }
+                    }
+                    anyhow::Ok(page)
                 })
                 .await;
             let _ = this.update(cx, |hw, cx| {
@@ -431,30 +559,35 @@ impl HistoryWindow {
                     return;
                 }
                 hw.loading = false;
-                let (entries, hosts, (images, states)) = match res {
-                    Ok(r) => {
+                let page = match res {
+                    Ok(p) => {
                         hw.error = None;
-                        r
+                        p
                     }
                     Err(e) => {
                         log::error!("history: {e:#}");
                         hw.error = Some(format!("{e:#}"));
-                        (vec![], hw.hosts.clone(), (vec![], vec![]))
+                        Page { hosts: hw.hosts.clone(), programs: hw.programs.clone(), ..Default::default() }
                     }
                 };
-                hw.has_more = entries.len() as u32 == limit;
+                hw.has_more = page.more;
                 if offset == 0 {
-                    hw.entries = entries;
+                    hw.entries = page.entries;
+                    hw.read = page.read;
                     hw.grid_images.clear();
                     hw.file_states.clear();
+                    hw.stored_marks.clear();
                     hw.on_disk.forget();
                     hw.marked_files.take();
+                    hw.hosts = page.hosts;
+                    hw.programs = page.programs;
                 } else {
-                    hw.entries.extend(entries);
+                    hw.entries.extend(page.entries);
+                    hw.read += page.read;
                 }
-                hw.grid_images.extend(images);
-                hw.file_states.extend(states);
-                hw.hosts = hosts;
+                hw.grid_images.extend(page.images);
+                hw.file_states.extend(page.states);
+                hw.stored_marks.extend(page.stored);
                 hw.drop_missing();
                 #[cfg(debug_assertions)]
                 hw.apply_test_hook(cx);
@@ -503,13 +636,276 @@ impl HistoryWindow {
     fn select(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.selected != Some(id) || self.marked.len() > 1 {
             self.confirm_delete = false;
-            self.editing_tags = false;
-            self.renaming = false;
+            self.stop_editing();
+            self.unlock_password.update(cx, |s, cx| s.emplace("", cx));
         }
         self.selected = Some(id);
         self.anchor = Some(id);
         self.marked = vec![id];
+        self.ensure_source(id, false, None, cx);
         cx.notify();
+    }
+
+    /// Best local file path for an entry: its live file on disk, or an already-extracted
+    /// archived/backup copy.
+    pub(super) fn effective_file(&self, e: &HistoryEntry) -> Option<PathBuf> {
+        e.file_path
+            .clone()
+            .filter(|p| p.exists())
+            .or_else(|| self.resolved_paths.get(&e.id).cloned().filter(|p| p.exists()))
+    }
+
+    /// Look up and (for local, unlocked sources) extract an entry's archive/backup copy in the
+    /// background. Remote sources only load when `allow_remote` is true.
+    fn ensure_source(&mut self, id: i64, allow_remote: bool, then: Option<Action>, cx: &mut Context<Self>) {
+        let Some(e) = self.entries.iter().find(|e| e.id == id).cloned() else { return };
+        if e.file_path.as_ref().is_some_and(|p| p.exists()) {
+            return;
+        }
+        if let Some(p) = self.resolved_paths.get(&id).filter(|p| p.exists()).cloned() {
+            if let Some(action) = then {
+                self.run_with_path(id, p, action, cx);
+            }
+            return;
+        }
+        if self.source_loading.contains(&id) {
+            if let Some(action) = then {
+                self.pending_actions.insert(id, action);
+            }
+            return;
+        }
+        let known_src = self.source_info.get(&id).cloned();
+        if !allow_remote
+            && then.is_none()
+            && known_src.as_ref().is_some_and(|s| s.is_remote())
+        {
+            return;
+        }
+        let hist = AppState::get(cx).history.clone();
+        let st = AppState::get(cx);
+        let env = crate::archiving_remote::Env { registry: st.registry.clone(), config: st.config.clone(), secrets: st.secrets.clone() };
+        let pw_map = self.passwords.clone();
+        let key_map = self.key_files.clone();
+        let cfg_key = AppState::config(cx).archive.key_file.clone();
+        let saved_pw = AppState::get(cx).secrets.get(crate::archiving::PASSWORD_KEY).filter(|p| !p.is_empty()).map(|p| captare_tools::archive::SecretString::from(p.to_string()));
+        if let Some(action) = then {
+            self.pending_actions.insert(id, action);
+        }
+        self.source_loading.insert(id);
+        self.source_errors.remove(&id);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let candidates = crate::history_sources::candidates_blocking(&hist, id);
+                    if candidates.is_empty() {
+                        return Ok(None);
+                    }
+                    let mut first_locked = None;
+                    let mut last_err = None;
+                    for src in candidates {
+                        if !src.reachable() {
+                            if last_err.is_none() {
+                                last_err = Some((Some(src.clone()), anyhow::anyhow!("{} is missing or unreachable", src.label())));
+                            }
+                            continue;
+                        }
+                        if src.is_remote() {
+                            if first_locked.is_some() {
+                                continue;
+                            }
+                            if !allow_remote {
+                                let thumb = crate::history_sources::cached_thumb(&src);
+                                return Ok(Some((src, None, thumb)));
+                            }
+                        }
+                        let pw = pw_map.get(src.container_path()).cloned().or_else(|| saved_pw.clone());
+                        let key_file = key_map.get(src.container_path()).cloned().or_else(|| cfg_key.clone());
+                        let unlock = captare_tools::archive::Unlock { password: pw, key_file };
+                        match crate::history_sources::extract_blocking(&src, &env, &unlock) {
+                            Ok(path) => {
+                                let thumb = crate::history_sources::cached_thumb(&src).or_else(|| crate::history_sources::make_thumb_blocking(&src, &path));
+                                return Ok(Some((src, Some(path), thumb)));
+                            }
+                            Err(err) => {
+                                if captare_tools::archive::locked_out(&err).is_some() {
+                                    if first_locked.is_none() {
+                                        first_locked = Some((Some(src), err));
+                                    }
+                                    continue;
+                                }
+                                last_err = Some((Some(src), err));
+                            }
+                        }
+                    }
+                    match first_locked.or(last_err) {
+                        Some(e) => Err(e),
+                        None => Ok(None),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |hw, cx| {
+                hw.source_loading.remove(&id);
+                let queued = hw.pending_actions.remove(&id);
+                match result {
+                    Ok(None) => {}
+                    Ok(Some((src, maybe_path, maybe_thumb))) => {
+                        hw.source_info.insert(id, src);
+                        if let Some(t) = maybe_thumb {
+                            hw.source_thumbs.insert(id, t.clone());
+                            hw.grid_images.entry(id).or_insert(t);
+                        }
+                        if let Some(p) = maybe_path {
+                            hw.resolved_paths.insert(id, p.clone());
+                            hw.source_errors.remove(&id);
+                            if hw.asking_unlock.as_ref().is_some_and(|(_, _, aid, _)| *aid == id) {
+                                hw.asking_unlock = None;
+                            }
+                            if let Some(action) = queued {
+                                hw.run_with_path(id, p, action, cx);
+                            }
+                        } else if let Some(action) = queued
+                            && !allow_remote
+                        {
+                            hw.ensure_source(id, true, Some(action), cx);
+                        }
+                    }
+                    Err((maybe_src, err)) => {
+                        let msg = format!("{err:#}");
+                        if let Some(src) = maybe_src {
+                            let container = src.container_path().to_path_buf();
+                            hw.source_info.insert(id, src);
+                            if let Some(locked) = captare_tools::archive::locked_out(&err) {
+                                hw.passwords.remove(&container);
+                                hw.asking_unlock = Some((container, locked, id, queued));
+                                hw.source_errors.insert(id, msg);
+                                cx.notify();
+                                return;
+                            }
+                        }
+                        hw.source_errors.insert(id, msg);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Execute an action directly on a stored file copy (never mutating a backup or saving
+    /// edits into Captare's temporary scratch directory).
+    fn run_with_path(&mut self, id: i64, p: PathBuf, action: Action, cx: &mut Context<Self>) {
+        let commands = AppState::get(cx).commands.clone();
+        let src = self.source_info.get(&id).cloned();
+        match action {
+            Action::OpenFile => {
+                if !crate::history_sources::is_safe_to_open(&p) {
+                    self.notice = Some(tr("This file type cannot be opened directly from an archive or backup.").to_string());
+                    return;
+                }
+                if let Some(s) = src
+                    && let Some(direct) = s.direct_local_path()
+                {
+                    cx.spawn(async move |this, cx| {
+                        let r = cx.background_spawn(async move { crate::history_sources::copy_for_open_blocking(&s, &direct) }).await;
+                        let _ = this.update(cx, |hw, cx| match r {
+                            Ok(copy) => AppState::get(cx).commands.send(Command::OpenPath { path: copy }),
+                            Err(e) => {
+                                log::warn!("cannot copy stored file for opening: {e:#}");
+                                hw.notice = Some(trf!("Cannot open file: {error}", error = format!("{e:#}")));
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                    return;
+                }
+                commands.send(Command::OpenPath { path: p });
+            }
+            Action::Edit => crate::ui::editor::open_copy(p, cx),
+            Action::Pin => crate::ui::pin::open_copy(p, cx),
+            Action::Reupload => crate::pipeline::upload_files_as_copy(vec![p], None, cx),
+            Action::Reveal => {
+                if let Some(s) = src.filter(|s| !s.is_remote() && s.container_path().exists()) {
+                    commands.send(Command::RevealPath { path: s.container_path().to_path_buf() });
+                } else {
+                    commands.send(Command::RevealPath { path: p });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn submit_unlock_password(&mut self, cx: &mut Context<Self>) {
+        let pw = self.unlock_password.read(cx).as_str().to_string();
+        if pw.is_empty() {
+            return;
+        }
+        self.unlock_password.update(cx, |s, cx| s.emplace("", cx));
+        if let Some((container, _, id, then)) = self.asking_unlock.take() {
+            self.passwords.insert(container, captare_tools::archive::SecretString::from(pw));
+            self.source_errors.remove(&id);
+            self.ensure_source(id, true, then, cx);
+        }
+    }
+
+    pub(super) fn choose_unlock_key(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { crate::ui::dialogs::open_file_dialog(tr("Choose Your Private Key File"), false, false, &[]) }).await;
+            let _ = this.update(cx, |hw, cx| {
+                if let Ok(Some(file)) = r.map(|f| f.into_iter().next())
+                    && let Some((container, _, id, then)) = hw.asking_unlock.take()
+                {
+                    hw.key_files.insert(container, file);
+                    hw.source_errors.remove(&id);
+                    hw.ensure_source(id, true, then, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn scan_all_sources(&mut self, cx: &mut Context<Self>) {
+        if crate::history_sources::is_scanning() {
+            return;
+        }
+        self.notice = Some(tr("Scanning Captare folders, archives, and backups…").to_string());
+        cx.notify();
+        let ent = cx.entity();
+        crate::history_sources::scan_all(cx, move |report, cx| {
+            ent.update(cx, |hw, cx| {
+                hw.notice = Some(report.summary_line());
+                hw.reload(cx);
+                cx.notify();
+            });
+        });
+    }
+
+    /// Put the fields of the side panel away.
+    fn stop_editing(&mut self) {
+        self.editing_tags = false;
+        self.renaming = false;
+        self.links = None;
+    }
+
+    /// Remember the search once typing paused.
+    fn keep_search(&mut self, cx: &mut Context<Self>) {
+        if !AppState::config(cx).history.remember_search {
+            return;
+        }
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            let _ = this.update(cx, |hw, cx| {
+                let now = hw.search.read(cx).as_str().trim().to_string();
+                if hw.generation == generation && now != hw.kept_search {
+                    hw.kept_search = now;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn is_marked(&self, id: i64) -> bool {
@@ -521,8 +917,7 @@ impl HistoryWindow {
         self.anchor = None;
         self.marked.clear();
         self.confirm_delete = false;
-        self.editing_tags = false;
-        self.renaming = false;
+        self.stop_editing();
         cx.notify();
     }
 
@@ -538,8 +933,7 @@ impl HistoryWindow {
         }
         if self.marked.is_empty() {
             self.confirm_delete = false;
-            self.editing_tags = false;
-            self.renaming = false;
+            self.stop_editing();
         }
     }
 
@@ -562,8 +956,7 @@ impl HistoryWindow {
             }
             self.anchor = self.selected;
             self.confirm_delete = false;
-            self.editing_tags = false;
-            self.renaming = false;
+            self.stop_editing();
         } else if self.marked == [id] {
             self.clear_selection(cx);
             return;
@@ -591,8 +984,7 @@ impl HistoryWindow {
         self.anchor = Some(anchor);
         self.selected = Some(to);
         self.confirm_delete = false;
-        self.editing_tags = false;
-        self.renaming = false;
+        self.stop_editing();
     }
 
     fn open_menu(&mut self, id: i64, at: Point<Pixels>) {
@@ -607,6 +999,19 @@ impl HistoryWindow {
     }
 
     /// The selected entries, in list order.
+    /// Let an entry's file, or those of the whole selection, be dragged into another program.
+    fn draggable(&self, el: gpui::Stateful<gpui::Div>, id: i64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let view = cx.weak_entity();
+        crate::ui::drag_out::drag_out(el, move |cx| {
+            view.update(cx, |hw, _| {
+                let all = hw.is_marked(id);
+                let entries: Vec<HistoryEntry> = hw.entries.iter().filter(|e| e.id == id || (all && hw.is_marked(e.id))).cloned().collect();
+                crate::ui::entry_menu::files(&entries)
+            })
+            .unwrap_or_default()
+        })
+    }
+
     fn marked_entries(&self) -> Vec<HistoryEntry> {
         self.entries.iter().filter(|e| self.marked.contains(&e.id)).cloned().collect()
     }
@@ -749,15 +1154,18 @@ impl HistoryWindow {
         }
     }
 
-    /// Open the entry's file, else its link (double click, Enter).
+    /// Open the entry's file, else its archive/backup copy, else its link (double click, Enter).
     fn open_entry(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let has_file = self.entries.iter().find(|e| e.id == id).and_then(|e| e.file_path.as_ref()).is_some_and(|p| p.exists());
-        // The file was packed into an archive: take it out there.
-        if !has_file && crate::ui::archive_window::is_archived(id, cx) {
-            crate::ui::archive_window::open_history_entry(id, cx);
+        let has_live = self.entries.iter().find(|e| e.id == id).and_then(|e| e.file_path.as_ref()).is_some_and(|p| p.exists());
+        if has_live || self.resolved_paths.get(&id).is_some_and(|p| p.exists()) {
+            self.run(id, Action::OpenFile, window, cx);
             return;
         }
-        self.run(id, if has_file { Action::OpenFile } else { Action::OpenUrl }, window, cx);
+        if crate::history_sources::stored_kind(id, cx).is_some() {
+            self.ensure_source(id, true, Some(Action::OpenFile), cx);
+            return;
+        }
+        self.run(id, Action::OpenUrl, window, cx);
     }
 
     fn run(&mut self, id: i64, action: Action, window: &mut Window, cx: &mut Context<Self>) {
@@ -766,14 +1174,18 @@ impl HistoryWindow {
             return;
         };
         let commands = AppState::get(cx).commands.clone();
-        let file = e.file_path.clone().filter(|p| p.exists());
+        let file = self.effective_file(&e);
         let url = e.best_url().map(str::to_string);
+        let stored_src = self.source_info.get(&id).cloned();
+        let has_stored = stored_src.is_some() || crate::history_sources::stored_kind(id, cx).is_some();
         match action {
             Action::OpenFile => {
-                if let Some(p) = file {
+                if let Some(p) = live_file_opt(&e) {
                     commands.send(Command::OpenPath { path: p });
-                } else if crate::ui::archive_window::is_archived(id, cx) {
-                    crate::ui::archive_window::open_history_entry(id, cx);
+                } else if let Some(p) = file {
+                    self.run_with_path(id, p, Action::OpenFile, cx);
+                } else if has_stored {
+                    self.ensure_source(id, true, Some(Action::OpenFile), cx);
                 }
             }
             Action::OpenUrl => {
@@ -793,23 +1205,39 @@ impl HistoryWindow {
                 }
             }
             Action::Reveal => {
-                if let Some(p) = file {
+                if let Some(p) = e.file_path.clone().filter(|p| p.exists()) {
+                    commands.send(Command::RevealPath { path: p });
+                } else if let Some(src) = stored_src.filter(|s| !s.is_remote() && s.container_path().exists()) {
+                    commands.send(Command::RevealPath { path: src.container_path().to_path_buf() });
+                } else if let Some(p) = file {
                     commands.send(Command::RevealPath { path: p });
                 }
             }
             Action::Edit => {
-                if let Some(p) = file {
+                if let Some(p) = live_file_opt(&e) {
                     commands.send(Command::EditImage { path: p });
+                } else if let Some(p) = file {
+                    crate::ui::editor::open_copy(p, cx);
+                } else if has_stored {
+                    self.ensure_source(id, true, Some(Action::Edit), cx);
                 }
             }
             Action::Pin => {
-                if let Some(p) = file {
+                if let Some(p) = live_file_opt(&e) {
                     commands.send(Command::PinImage { path: p });
+                } else if let Some(p) = file {
+                    crate::ui::pin::open_copy(p, cx);
+                } else if has_stored {
+                    self.ensure_source(id, true, Some(Action::Pin), cx);
                 }
             }
             Action::Reupload => {
-                if let Some(p) = file {
+                if let Some(p) = live_file_opt(&e) {
                     crate::pipeline::upload_files(vec![p], None, cx);
+                } else if let Some(p) = file {
+                    crate::pipeline::upload_files_as_copy(vec![p], None, cx);
+                } else if has_stored {
+                    self.ensure_source(id, true, Some(Action::Reupload), cx);
                 }
             }
             Action::ToggleFavorite => {
@@ -825,7 +1253,7 @@ impl HistoryWindow {
             }
             Action::Rename => {
                 self.select(id, cx);
-                self.editing_tags = false;
+                self.stop_editing();
                 self.renaming = true;
                 self.panel_hidden = false;
                 let name = e.file_path.as_deref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| e.file_name.clone());
@@ -833,9 +1261,17 @@ impl HistoryWindow {
                 let fh = self.tags.read(cx).focus_handle(cx);
                 fh.focus(window, cx);
             }
+            Action::EditLinks => {
+                self.select(id, cx);
+                self.stop_editing();
+                self.panel_hidden = false;
+                let form = links::LinksForm::new(&e, cx);
+                form.focus(window, cx);
+                self.links = Some(form);
+            }
             Action::EditTags => {
                 self.select(id, cx);
-                self.renaming = false;
+                self.stop_editing();
                 self.editing_tags = true;
                 self.panel_hidden = false;
                 let t = e.tags.clone().unwrap_or_default();
@@ -880,26 +1316,34 @@ impl HistoryWindow {
             return;
         };
         self.close_player(cx);
-        match rename(&old, &name) {
-            Ok(new) => {
-                log::info!("history: renamed {} to {}", old.display(), new.display());
-                let p = new.clone();
-                self.with_history(cx, move |h| h.set_file_path(id, &p).map_err(Into::into));
-                if let Some(x) = self.entries.iter_mut().find(|x| x.id == id) {
-                    x.file_name = name;
-                    x.file_path = Some(new.clone());
+        let old2 = old.clone();
+        let name2 = name.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { rename(&old2, &name2) }).await;
+            let _ = this.update(cx, |hw, cx| {
+                match res {
+                    Ok(new) => {
+                        log::info!("history: renamed {} to {}", old.display(), new.display());
+                        let p = new.clone();
+                        hw.with_history(cx, move |h| h.set_file_path(id, &p).map_err(Into::into));
+                        if let Some(x) = hw.entries.iter_mut().find(|x| x.id == id) {
+                            x.file_name = name;
+                            x.file_path = Some(new.clone());
+                        }
+                        // A grid card showing the file itself (no thumbnail) follows the new name.
+                        if let Some(img) = hw.grid_images.get_mut(&id).filter(|p| **p == old) {
+                            *img = new;
+                        }
+                    }
+                    Err(e) => {
+                        crate::pipeline::error(tr("Cannot rename the file"), &e, cx);
+                        hw.notice = Some(trf!("Cannot rename the file: {error}", error = e));
+                    }
                 }
-                // A grid card showing the file itself (no thumbnail) follows the new name.
-                if let Some(img) = self.grid_images.get_mut(&id).filter(|p| **p == old) {
-                    *img = new;
-                }
-            }
-            Err(e) => {
-                crate::pipeline::error(tr("Cannot rename the file"), &e, cx);
-                self.notice = Some(trf!("Cannot rename the file: {error}", error = e));
-            }
-        }
-        cx.notify();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn save_tags(&mut self, cx: &mut Context<Self>) {
@@ -911,8 +1355,7 @@ impl HistoryWindow {
         if let Some(x) = self.entries.iter_mut().find(|x| x.id == id) {
             x.tags = tags;
         }
-        self.editing_tags = false;
-        self.renaming = false;
+        self.stop_editing();
         cx.notify();
     }
 
@@ -952,9 +1395,8 @@ impl HistoryWindow {
         }
         if k == "escape" {
             let closed = self.close_menus();
-            if self.editing_tags || self.renaming {
-                self.editing_tags = false;
-                self.renaming = false;
+            if self.editing_tags || self.renaming || self.links.is_some() {
+                self.stop_editing();
                 self.focus.focus(window, cx);
             } else if self.confirm_delete {
                 self.confirm_delete = false;
@@ -977,6 +1419,13 @@ impl HistoryWindow {
             }
             return;
         }
+        if self.links.as_ref().is_some_and(|l| l.is_focused(window, cx)) {
+            if k == "enter" {
+                self.save_links(cx);
+                self.focus.focus(window, cx);
+            }
+            return;
+        }
         // Keys typed into the From and To dates are not commands.
         if [&self.from_date, &self.to_date].into_iter().any(|d| d.read(cx).focus_handle(cx).is_focused(window)) {
             return;
@@ -994,8 +1443,7 @@ impl HistoryWindow {
                 self.selected = self.marked.first().copied();
             }
             self.confirm_delete = false;
-            self.editing_tags = false;
-            self.renaming = false;
+            self.stop_editing();
             cx.notify();
             return;
         }
@@ -1241,6 +1689,10 @@ impl HistoryWindow {
     }
 }
 
+pub(crate) fn live_file_opt(e: &HistoryEntry) -> Option<PathBuf> {
+    e.file_path.clone().filter(|p| p.exists())
+}
+
 pub(crate) fn kind_icon(k: EntryKind) -> &'static str {
     match k {
         EntryKind::Image => "image",
@@ -1248,6 +1700,44 @@ pub(crate) fn kind_icon(k: EntryKind) -> &'static str {
         EntryKind::Text => "text",
         EntryKind::Url => "link",
         EntryKind::File => "file",
+    }
+}
+
+/// A tab in text that is shown, not edited: the fonts have no picture for one.
+pub(crate) const TAB: &str = "    ";
+
+/// The thumbnail of saved text or of a link: the beginning of what it says. None for other
+/// entries, and where there is no room to read it.
+pub(crate) fn text_thumb(e: &HistoryEntry, height: f32, t: &Theme) -> Option<gpui::AnyElement> {
+    if height < 56.0 {
+        return None;
+    }
+    let (font, line) = if height < 110.0 { (9.0, 12.0) } else { (11.0, 15.0) };
+    let page = div().size_full().overflow_hidden().text_size(px(font)).line_height(px(line)).text_color(t.text_muted);
+    match e.kind {
+        EntryKind::Text => {
+            // No more than fits: long text costs time to lay out at every draw.
+            let start: String = e.text.as_deref()?.trim_start().chars().take(600).collect::<String>().replace('\t', TAB);
+            let lines = ((height - 12.0) / line).max(1.0) as usize;
+            let lines: Vec<&str> = start.lines().take(lines).collect();
+            Some(page.px_2().py(px(6.0)).text_left().children(lines.into_iter().map(|l| div().min_h(px(line)).child(soft_wrap(l)))).into_any_element())
+        }
+        EntryKind::Url => {
+            let url: String = e.best_url()?.chars().take(120).collect();
+            let shown = url.trim_start_matches("https://").trim_start_matches("http://").to_string();
+            Some(
+                page.flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .px_2()
+                    .child(icon("link", t.text_muted, if height < 110.0 { 18.0 } else { 26.0 }))
+                    .child(div().max_w_full().max_h(px(line * 2.0)).overflow_hidden().text_center().child(soft_wrap(&shown)))
+                    .into_any_element(),
+            )
+        }
+        _ => None,
     }
 }
 
@@ -1329,6 +1819,9 @@ impl HistoryWindow {
             favorites_only: self.favorites_only,
             thumb: self.thumb,
             hidden_columns: self.hidden_columns.clone(),
+            program: self.program.clone(),
+            hide_missing: self.hide_missing,
+            search: self.kept_search.clone(),
         }
     }
 
@@ -1365,6 +1858,11 @@ impl HistoryWindow {
         };
         self.favorites_only = p.favorites_only;
         self.hidden_columns = p.hidden_columns.clone();
+        self.program = p.program.clone();
+        self.hide_missing = p.hide_missing;
+        if h.remember_search {
+            self.kept_search = p.search.clone();
+        }
         if p.thumb > 0 {
             self.thumb = p.thumb;
         }

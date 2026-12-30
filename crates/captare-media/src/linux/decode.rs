@@ -1186,7 +1186,7 @@ impl StreamDec {
                 let s = self.secs(ts);
                 // GStreamer times cannot be negative: everything is moved later by a fixed
                 // offset and moved back when it comes out.
-                (s + OFFSET >= 0.0).then(|| ((s + OFFSET) * 1e9).round() as u64)
+                (s + OFFSET >= 0.0).then_some(((s + OFFSET) * 1e9).round() as u64)
             };
             let dur = (pkt.duration > 0).then(|| (self.secs(pkt.duration) * 1e9).round() as u64);
             let data = match &self.stream {
