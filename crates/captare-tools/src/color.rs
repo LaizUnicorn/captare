@@ -34,11 +34,6 @@ impl Color {
         }
     }
 
-    pub fn hsl_string(&self) -> String {
-        let (h, s, l) = self.hsl();
-        format!("hsl({}, {}%, {}%)", h.round(), (s * 100.0).round(), (l * 100.0).round())
-    }
-
     fn unit(&self) -> (f32, f32, f32) {
         (self.r as f32 / 255.0, self.g as f32 / 255.0, self.b as f32 / 255.0)
     }
@@ -252,29 +247,6 @@ impl Color {
         out
     }
 
-    /// WCAG relative luminance.
-    pub fn luminance(&self) -> f32 {
-        let lin = |c: u8| {
-            let c = c as f32 / 255.0;
-            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-        };
-        0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
-    }
-
-    /// WCAG contrast ratio, 1-21.
-    pub fn contrast_ratio(&self, other: &Color) -> f32 {
-        let (a, b) = (self.luminance(), other.luminance());
-        let (hi, lo) = if a > b { (a, b) } else { (b, a) };
-        (hi + 0.05) / (lo + 0.05)
-    }
-
-    /// Black or white, whichever reads better on this color.
-    pub fn readable_text(&self) -> Color {
-        let black = Color::rgb(0, 0, 0);
-        let white = Color::rgb(255, 255, 255);
-        if self.contrast_ratio(&black) >= self.contrast_ratio(&white) { black } else { white }
-    }
-
     /// Nearest CSS named color (by weighted RGB distance).
     pub fn name(&self) -> &'static str {
         let mut best = ("black", u32::MAX);
@@ -437,8 +409,5 @@ mod tests {
         assert_eq!(c.format("#$hex / $HEX / $r,$g,$b / $h° $s% $v% / $decimal / $$"), "#ff0000 / FF0000 / 255,0,0 / 0° 100% 100% / 16711680 / $$");
         assert_eq!(c.name(), "red");
         assert_eq!(Color::rgb(250, 128, 115).name(), "salmon");
-        let r = Color::rgb(0, 0, 0).contrast_ratio(&Color::rgb(255, 255, 255));
-        assert!((r - 21.0).abs() < 0.01);
-        assert_eq!(Color::rgb(250, 250, 250).readable_text(), Color::rgb(0, 0, 0));
     }
 }

@@ -82,11 +82,6 @@ impl Desktop {
             Desktop::Other => "unknown desktop",
         }
     }
-
-    /// wlroots-family compositors: wlr-screencopy, layer-shell and foreign-toplevel.
-    pub fn is_wlroots_like(self) -> bool {
-        matches!(self, Desktop::Hyprland | Desktop::Sway | Desktop::Wayfire | Desktop::Labwc | Desktop::Qtile | Desktop::River | Desktop::Wlroots)
-    }
 }
 
 /// Wayland globals that matter for capture, from the compositor's registry.
@@ -344,14 +339,6 @@ pub enum WindowSource {
     Ewmh,
     /// Nothing (GNOME on Wayland).
     None,
-}
-
-impl WindowSource {
-    /// Whether the source reports window rectangles (needed for snapping and for
-    /// cropping the active window out of a screen grab).
-    pub fn has_geometry(self) -> bool {
-        matches!(self, WindowSource::KwinScript | WindowSource::Hyprland | WindowSource::Sway | WindowSource::Niri | WindowSource::Wayfire | WindowSource::CosmicToplevel | WindowSource::Ewmh)
-    }
 }
 
 pub fn window_source(session: SessionKind, desktop: Desktop, var: &dyn Fn(&str) -> Option<String>, g: &WaylandGlobals) -> WindowSource {

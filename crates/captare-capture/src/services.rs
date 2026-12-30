@@ -28,13 +28,6 @@ pub fn wayland() -> bool {
     crate::session_kind() == crate::SessionKind::Wayland
 }
 
-/// Full desktop environments whose session manager runs `~/.config/autostart`
-/// entries. Bare compositors and window managers don't (unless the user starts `dex`
-/// or a systemd session that runs the XDG autostart generator).
-pub fn runs_xdg_autostart(d: Desktop) -> bool {
-    matches!(d, Desktop::Kde | Desktop::Gnome | Desktop::Cosmic | Desktop::Budgie | Desktop::Cinnamon | Desktop::Mate | Desktop::Xfce | Desktop::Lxqt | Desktop::Lxde)
-}
-
 /// Map an X11 window manager's `_NET_WM_NAME` to the desktop.
 pub fn desktop_from_wm_name(wm: &str) -> Desktop {
     let w = wm.to_ascii_lowercase();
@@ -403,17 +396,6 @@ mod tests {
         assert_eq!(desktop_from_wm_name("KWin"), Desktop::Kde);
         assert_eq!(desktop_from_wm_name("i3"), Desktop::I3);
         assert_eq!(desktop_from_wm_name("dwm"), Desktop::Other);
-    }
-
-    #[test]
-    fn xdg_autostart_support() {
-        for d in [Desktop::Kde, Desktop::Gnome, Desktop::Cosmic, Desktop::Xfce, Desktop::Cinnamon, Desktop::Mate, Desktop::Budgie, Desktop::Lxqt, Desktop::Lxde] {
-            assert!(runs_xdg_autostart(d), "{d:?}");
-        }
-        for d in [Desktop::I3, Desktop::Sway, Desktop::Hyprland, Desktop::Niri, Desktop::Bspwm, Desktop::Openbox, Desktop::Qtile, Desktop::Wayfire, Desktop::Labwc, Desktop::River]
-        {
-            assert!(!runs_xdg_autostart(d), "{d:?}");
-        }
     }
 
     #[test]

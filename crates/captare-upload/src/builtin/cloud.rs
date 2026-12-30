@@ -7,7 +7,7 @@ use ureq::http::Method;
 
 use super::{failed, json_str, storage::object_key};
 use crate::http::{pct, snippet, Body, Monitor, Request};
-use crate::oauth::{self, Flow, Provider};
+use crate::oauth::{self, Flow};
 use crate::FieldKind::*;
 use crate::remote::{handle, ok_or_gone, Done, Remote, RemoteAction};
 use crate::transfer::{check_hash, pause};
@@ -804,20 +804,6 @@ impl Uploader for BoxCom {
         };
         ok_or_gone("Box", &ctx.send(req.header("Authorization", format!("Bearer {token}")))?, true)?;
         Ok(Done::Done)
-    }
-}
-
-/// Shared by provider-agnostic helpers in tests.
-#[allow(dead_code)]
-pub(crate) fn provider_for(id: &str) -> Option<&'static Provider> {
-    match id {
-        "dropbox" => Some(&oauth::DROPBOX),
-        "onedrive" => Some(&oauth::MICROSOFT),
-        "google_drive" => Some(&oauth::GOOGLE_DRIVE),
-        "youtube" => Some(&oauth::GOOGLE_YOUTUBE),
-        "gcs" => Some(&oauth::GOOGLE_STORAGE),
-        "box" => Some(&oauth::BOX),
-        _ => None,
     }
 }
 

@@ -1,4 +1,4 @@
-//! Desktop services: color picking, opening URIs, revealing files and file dialogs.
+//! Desktop services: opening URIs, revealing files and file dialogs.
 //!
 //! Linux uses xdg-desktop-portal (works in and out of sandboxes, native dialogs on KDE
 //! and GNOME). Where a portal interface has no backend (common on bare window
@@ -58,22 +58,6 @@ pub fn request_autostart(on: bool) -> Result<bool> {
     .map_err(|e| anyhow::anyhow!("background portal: {e}"))?;
     log::debug!("background portal: autostart asked {on}, answered {}", r.auto_start());
     Ok(r.auto_start())
-}
-
-/// Pick a color from the screen with the desktop's picker. Returns sRGB bytes.
-/// Not available on Windows/macOS (callers fall back to their own overlay picker).
-pub fn pick_color() -> Result<[u8; 3]> {
-    #[cfg(target_os = "linux")]
-    {
-        use ashpd::desktop::Color;
-        let c = smol::block_on(async { Color::pick().send().await?.response() }).map_err(|e| anyhow::anyhow!("color picker portal: {e}"))?;
-        let to8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        Ok([to8(c.red()), to8(c.green()), to8(c.blue())])
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        bail!("no system color picker on this platform")
-    }
 }
 
 /// Open a web/mail URI in the default handler (browser for http/https).
