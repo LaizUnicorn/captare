@@ -1,9 +1,9 @@
 //! Tests for soundmux.rs: the reference ffmpeg runs wasapi.rs's command (with
 //! `-fflags +bitexact`) on inputs it makes at test time, and the outputs are compared: the
 //! copied video packet by packet (framemd5), the sound packets' timing, the container
-//! durations, the sound decoded by ffmpeg (sample counts exact, SNR / largest difference
-//! printed: the AAC encoder port is not bit-exact), and the converters the format
-//! negotiation inserts (ffmpeg's verbose log).
+//! durations, the sound decoded by ffmpeg (sample counts exact, SNR above 20 dB: the AAC
+//! encoder port is not bit-exact), and the converters the format negotiation inserts
+//! (ffmpeg's verbose log).
 
 use super::*;
 use crate::demux::mp4::tests::{ffmpeg, p, run as ff_run};
@@ -170,7 +170,7 @@ struct Case<'a> {
     identical_sound: bool,
 }
 
-/// Runs one case both ways and compares; prints the table row.
+/// Runs one case both ways and compares.
 fn check(ff: &Path, dir: &Path, c: &Case) {
     // Opus comes from captare-codecs, only in the program's build (`--features worker`).
     if cfg!(not(feature = "worker")) && c.sound == Sound::Opus128k {
@@ -184,7 +184,6 @@ fn check(ff: &Path, dir: &Path, c: &Case) {
     let theirs = dir.join(format!("{}_ref.{}", c.name, c.out_ext));
     let log = reference(ff, &v, &tracks, &theirs, c.sound, c.faststart);
     mux_sound_with(&v, &tracks, &ours, c.sound, c.faststart, &no_cancel(), &bitexact()).unwrap_or_else(|e| panic!("{}: {e:#}", c.name));
-    keep(c.name, &ours, &theirs);
 
     // the converters the negotiation inserts
     let fmts: Vec<(i32, u32, usize)> = tracks.iter().map(|t| (t.format.decoded(), t.rate, t.channels as usize)).collect();
@@ -200,7 +199,7 @@ fn check(ff: &Path, dir: &Path, c: &Case) {
     assert_eq!(timing(&ao), timing(&ar), "{}: sound packet timing differs", c.name);
     let same_bytes = ao == ar;
     // libopus multistream (more than 2 channels) differs between the libopus we build and
-    // the reference's (see codec-audio-webp.md): byte equality only up to stereo
+    // the reference's: byte equality only up to stereo
     if c.identical_sound && plan.encoder.channels <= 2 {
         assert!(same_bytes, "{}: sound packets differ", c.name);
     }
@@ -227,84 +226,25 @@ fn check(ff: &Path, dir: &Path, c: &Case) {
         }
     }
     assert_eq!(dout.len(), dref.len(), "{}: decoded sample counts differ", c.name);
-    let (mut sig, mut noise, mut maxd) = (0f64, 0f64, 0f32);
+    let (mut sig, mut noise) = (0f64, 0f64);
     for (a, b) in dout.iter().zip(&dref) {
         sig += (*b as f64).powi(2);
         noise += ((*a - *b) as f64).powi(2);
-        maxd = maxd.max((a - b).abs());
     }
     let snr = if noise == 0.0 { f64::INFINITY } else { 10.0 * (sig / noise).log10() };
-    // one f32 track: both decodes against the track itself (the encoders' quality), overall
-    // and per channel (FFmpeg's misplaced Opus 5.0 / 6.1 channels already moved back above;
-    // AAC 6.1 left out: its PCE layout decodes in another order in both files)
-    if let [t] = tracks.as_slice()
-        && t.format == SampleFormat::F32
-        && t.rate == plan.encoder.rate
-        && !(c.sound == Sound::Aac160k && t.channels == 7)
-    {
-        let src: Vec<f32> = std::fs::read(&t.path).unwrap().as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
-        let n = t.channels as usize;
-        let vs = |d: &[f32], k: Option<usize>| {
-            let (mut sg, mut ns) = (0f64, 0f64);
-            for (i, (a, b)) in d.iter().zip(&src).enumerate() {
-                if k.is_some_and(|k| i % n != k) {
-                    continue;
-                }
-                sg += (*b as f64).powi(2);
-                ns += ((*a - *b) as f64).powi(2);
-            }
-            10.0 * (sg / ns.max(1e-30)).log10()
-        };
-        eprintln!("ROW | {} | SNR vs the track: ours {:.2} dB, ffmpeg {:.2} dB |", c.name, vs(&dout, None), vs(&dref, None));
-        if n > 2 {
-            let per = |d: &[f32]| (0..n).map(|k| format!("{:.1}", vs(d, Some(k)))).collect::<Vec<_>>().join(" ");
-            eprintln!("ROW | {} | per-channel SNR vs the track: ours {} / ffmpeg {} |", c.name, per(&dout), per(&dref));
-        }
-    }
-    let channels = summary(ff, &theirs).1.iter().find(|l| l.contains("Audio:")).map(|l| l.to_string()).unwrap_or_default();
-    let nch = ["mono", "stereo", "2.1", "4.0", "5.0", "5.1", "6.1", "7.1"].iter().position(|n| channels.contains(&format!(" Hz, {n},"))).map(|i| i + 1).unwrap_or(1);
-    if nch > 2 {
-        let per: Vec<String> = (0..nch)
-            .map(|k| {
-                let (mut sg, mut ns) = (0f64, 0f64);
-                for (a, b) in dout.iter().skip(k).step_by(nch).zip(dref.iter().skip(k).step_by(nch)) {
-                    sg += (*b as f64).powi(2);
-                    ns += ((*a - *b) as f64).powi(2);
-                }
-                format!("{:.1}", 10.0 * (sg / ns.max(1e-30)).log10())
-            })
-            .collect();
-        eprintln!("ROW | {} | per-channel SNR dB: {} |", c.name, per.join(" "));
-    }
     // the start of picture and sound
     let first = |v: &[Line]| v.iter().map(|x| x.1).min();
     assert_eq!((first(&vo), first(&ao)), (first(&vr), first(&ar)), "{}: start times differ", c.name);
-    eprintln!(
-        "ROW | {} | {} | {} v / {} a | first a pts {:?}, last {} | {} | {} | SNR {:.1} dB, max diff {:.5} | sound bytes {} |",
-        c.name,
-        plan_converters(&plan).join(" "),
-        vo.len(),
-        ao.len(),
-        first(&ao),
-        ao.last().map(|x| x.1).unwrap_or(0),
-        so.0,
-        dout.len(),
-        snr,
-        maxd,
-        if same_bytes { "identical" } else { "differ" }
-    );
     assert!(snr > 20.0, "{}: decoded sound too far from ffmpeg's: SNR {snr:.1} dB", c.name);
     // with the same sound packets the whole file is expected to be ffmpeg's, byte for byte
     let same_file = std::fs::read(&ours).unwrap() == std::fs::read(&theirs).unwrap();
-    eprintln!("ROW | {} | whole file identical: {same_file} |", c.name);
     if c.out_ext == "mp4" && !same_file {
         let diffs = crate::demux::mp4::tests::box_diff(&std::fs::read(&ours).unwrap(), &std::fs::read(&theirs).unwrap());
         // the AAC payloads differ in size: only the boxes that hold sizes, offsets and the
         // bit rates may differ
         let names: Vec<&str> = diffs.iter().map(|d| d.split(':').next().unwrap_or("")).collect();
-        eprintln!("ROW | {} | differing boxes: {} |", c.name, names.join(" "));
         // 2.1 and 6.1 carry a PCE in the ASC whose comment is "Lavc" here and FFmpeg's
-        // LIBAVCODEC_IDENT without -flags +bitexact (port-aac.md): mp4a's size follows esds
+        // LIBAVCODEC_IDENT without -flags +bitexact: mp4a's size follows esds
         let pce = matches!(plan.encoder.channels, 3 | 7);
         for (n, d) in names.iter().zip(&diffs) {
             assert!(["/mdat", "stco", "co64", "stsz", "/esds", "/btrt"].iter().any(|k| n.ends_with(k)) || (pce && n.ends_with("/mp4a")), "{}: box {n} differs: {d}", c.name);
@@ -312,18 +252,6 @@ fn check(ff: &Path, dir: &Path, c: &Case) {
     }
     if same_bytes {
         assert!(same_file, "{}: same packets but the files differ", c.name);
-    }
-}
-
-/// `CAPTARE_SOUNDMUX_KEEP=<dir>`: a copy of each pair, for inspection.
-fn keep(name: &str, ours: &Path, theirs: &Path) {
-    if let Some(d) = std::env::var_os("CAPTARE_SOUNDMUX_KEEP") {
-        let d = PathBuf::from(d);
-        let _ = std::fs::create_dir_all(&d);
-        for f in [ours, theirs] {
-            let _ = std::fs::copy(f, d.join(f.file_name().unwrap()));
-        }
-        let _ = name;
     }
 }
 
@@ -488,7 +416,6 @@ fn opus_channels_in_place() {
                     (s.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count() as i64 + 1) / 2
                 })
                 .collect();
-            eprintln!("ROW | opus {ch} ch, decoder {} | tones per slot {got:?} (want {want:?}) |", dec.unwrap_or("native"));
             for (g, w) in got.iter().zip(&want) {
                 assert!((g - w).abs() <= 3, "{ch} ch ({dec:?}): tones {got:?}, want {want:?}");
             }
@@ -576,8 +503,6 @@ fn cancel_and_bad_tracks() {
     let (ours, theirs) = (d.join("empty_ours.mp4"), d.join("empty_ref.mp4"));
     reference(&ff, &v, std::slice::from_ref(&empty), &theirs, Sound::Aac160k, true);
     mux_sound_with(&v, std::slice::from_ref(&empty), &ours, Sound::Aac160k, true, &no_cancel(), &bitexact()).unwrap();
-    let (a, b) = (std::fs::read(&ours).unwrap(), std::fs::read(&theirs).unwrap());
-    eprintln!("ROW | empty track | ours {} bytes, ffmpeg {} bytes, identical {} |", a.len(), b.len(), a == b);
     assert_eq!(summary(&ff, &ours), summary(&ff, &theirs));
     assert!(summary(&ff, &ours).1.is_empty(), "no streams expected");
     // an empty track beside a real one: mixed as silence (amix ends it at once)
