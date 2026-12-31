@@ -950,7 +950,7 @@ mod tests {
 
     #[test]
     fn a_missing_report_left_from_before_does_not_switch_a_source_off() {
-        let mut rec = Recorder::from_parts(Vec::new(), RecordingOptions::default(), None, None, StopMode::Quit);
+        let mut rec = Recorder::from_parts(Vec::new(), RecordingOptions::default(), None, None);
         rec.audio = Some(AudioMux { video: PathBuf::new(), runs: Arc::default(), on: Arc::default(), used: [false; 2] });
         rec.late_missing.lock().unwrap().push(SoundSource::Microphone);
         rec.set_sound(SoundSource::Microphone, true);
