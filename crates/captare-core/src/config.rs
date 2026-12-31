@@ -2243,6 +2243,10 @@ pub struct AiSettings {
     pub max_tokens: u32,
     /// What a model that thinks before it answers may use for that, on top of `max_tokens`.
     pub thinking_tokens: u32,
+    /// Amazon Bedrock's region.
+    pub aws_region: String,
+    /// Sign in to Amazon Bedrock with an access key instead of a Bedrock API key.
+    pub aws_access_key: bool,
     /// The provider the key `"ai.api_key"` of an earlier version belongs to (empty: the
     /// one in use).
     pub old_key_provider: String,
@@ -2277,6 +2281,8 @@ impl Default for AiSettings {
             prompt: Self::DEFAULT_PROMPT.into(),
             max_tokens: 800,
             thinking_tokens: 8000,
+            aws_region: "us-east-1".into(),
+            aws_access_key: false,
             old_key_provider: String::new(),
             custom: Vec::new(),
             saved: BTreeMap::new(),
@@ -2693,6 +2699,7 @@ impl Config {
             let addresses = |a: &AiSettings| -> BTreeMap<String, String> { a.saved.iter().map(|(id, c)| (id.clone(), c.base_url.clone())).collect() };
             if new.base_url != cur.base_url
                 || new.provider != cur.provider
+                || new.aws_region != cur.aws_region
                 || new.old_key_provider != cur.old_key_provider
                 || new.custom != cur.custom
                 || addresses(new) != addresses(cur)

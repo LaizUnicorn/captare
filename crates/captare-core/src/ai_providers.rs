@@ -16,6 +16,8 @@ pub enum Format {
     Messages,
     /// Google's `generateContent`.
     Gemini,
+    /// Amazon Bedrock's Converse API.
+    Converse,
 }
 
 pub struct Provider {
@@ -35,6 +37,7 @@ pub const GOOGLE: &str = "google";
 pub const MICROSOFT: &str = "microsoft";
 pub const NVIDIA: &str = "nvidia";
 pub const META: &str = "meta";
+pub const AWS: &str = "aws";
 pub const XAI: &str = "xai";
 pub const MISTRAL: &str = "mistral";
 pub const DEEPSEEK: &str = "deepseek";
@@ -42,8 +45,6 @@ pub const OPENROUTER: &str = "openrouter";
 pub const OPENAI: &str = "openai";
 pub const OLLAMA: &str = "ollama";
 pub const LM_STUDIO: &str = "lmstudio";
-/// Amazon Bedrock, which was removed. Settings saved before can still name it.
-pub const REMOVED_AWS: &str = "aws";
 
 const fn cloud(id: &'static str, name: &'static str, base_url: &'static str, model: &'static str, format: Format) -> Provider {
     Provider { id, name, base_url, model, format, local: false }
@@ -57,6 +58,7 @@ pub const PROVIDERS: &[Provider] = &[
     cloud(MICROSOFT, "Microsoft", "", "gpt-6-luna", Format::Chat),
     cloud(NVIDIA, "NVIDIA", "https://integrate.api.nvidia.com/v1", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", Format::Chat),
     cloud(META, "Meta", "https://api.meta.ai/v1", "muse-spark-1.3", Format::Chat),
+    cloud(AWS, "Amazon Web Services", "", "global.amazon.nova-2-lite-v1:0", Format::Converse),
     cloud(XAI, "xAI", "https://api.grok.com/v1", "grok-4.7", Format::Responses),
     cloud(MISTRAL, "Mistral AI", "https://api.mistral.ai/v1", "mistral-small-2603", Format::Chat),
     cloud(DEEPSEEK, "DeepSeek", "https://api.deepseek.com", "deepseek-flash", Format::Chat),
@@ -95,7 +97,7 @@ pub struct AiChoice {
 /// The one key there was before every provider had its own.
 pub const OLD_KEY: &str = "ai.api_key";
 
-/// Name of a provider's secret `field` (`api_key`).
+/// Name of a provider's secret `field` (`api_key`, `access_key`, …).
 pub fn secret(id: &str, field: &str) -> String {
     format!("ai.{id}.{field}")
 }
@@ -122,16 +124,7 @@ impl AiSettings {
     }
 
     pub fn provider_name(&self, id: &str) -> String {
-        if id == REMOVED_AWS {
-            return "Amazon Bedrock".into();
-        }
         find(id).map(|p| p.name.to_string()).or_else(|| self.custom(id).map(|c| c.name.clone())).unwrap_or_else(|| id.to_string())
-    }
-
-    /// The provider in use is one Captare no longer has: nothing can be asked until the
-    /// user chooses another.
-    pub fn provider_removed(&self) -> bool {
-        self.provider == REMOVED_AWS
     }
 
     /// The address and model in use, or last used, with provider `id`.
@@ -253,19 +246,6 @@ mod tests {
         assert!(!s.is_unused(&keys) && s.is_unused(&Secrets::default()));
         s.select(OPENAI);
         assert_eq!((s.api_key(&keys, OPENAI), s.model.as_str()), (Some("sk"), "gpt-6-luna"));
-    }
-
-    #[test]
-    fn settings_that_name_bedrock_still_load() {
-        // As written by 0.1.48.
-        let saved = "provider = \"aws\"\nbase_url = \"\"\nmodel = \"global.amazon.nova-2-lite-v1:0\"\nprompt = \"What is it?\"\naws_region = \"eu-west-1\"\naws_access_key = true\n\n[saved.anthropic]\nbase_url = \"https://api.anthropic.com\"\nmodel = \"claude-x\"\n";
-        let mut s: AiSettings = toml::from_str(saved).unwrap();
-        assert!(s.provider_removed() && find(&s.provider).is_none());
-        assert_eq!((s.provider_name(&s.provider), s.prompt.as_str()), ("Amazon Bedrock".to_string(), "What is it?"));
-        // Choosing another one ends that, with what was saved for it.
-        s.select(AiSettings::ANTHROPIC);
-        assert!(!s.provider_removed());
-        assert_eq!(s.model, "claude-x");
     }
 
     #[test]

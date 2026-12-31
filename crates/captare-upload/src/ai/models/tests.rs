@@ -8,7 +8,7 @@ fn settings(provider: &str, base: &str) -> AiSettings {
 }
 
 fn key() -> Credentials {
-    Credentials { api_key: "k-1".into() }
+    Credentials { api_key: "k-1".into(), ..Default::default() }
 }
 
 /// The ids `provider` lists when its server answers with `answer(path)`, and the requests.
@@ -72,6 +72,28 @@ fn google_meta_mistral_deepseek_and_nvidia() {
     assert_eq!((ids, r[0].path.as_str()), (vec!["deepseek-flash".to_string()], "/models"));
     let (ids, _) = listed(NVIDIA, "/v1", 1, |_| Some(r#"{"data":[{"id":"nvidia/new-vl-9b"},{"id":"moonshotai/kimi-k3.1-pro"},{"id":"nvidia/nemotron-3.5-decision-8b"},{"id":"nvidia/embed-vl-1b"}]}"#));
     assert_eq!(ids, ["nvidia/new-vl-9b", "moonshotai/kimi-k3.1-pro"]);
+}
+
+#[test]
+fn amazon_lists_models_by_the_id_they_are_reached_with() {
+    let (ids, r) = listed(AWS, "", 2, |r| {
+        Some(if r.path.starts_with("/foundation-models") {
+            r#"{"modelSummaries":[
+                {"modelId":"amazon.nova-pro-v1:0","providerName":"Amazon","modelName":"Nova Pro","inputModalities":["TEXT","IMAGE"],"outputModalities":["TEXT"],"inferenceTypesSupported":["ON_DEMAND"]},
+                {"modelId":"anthropic.claude-x","providerName":"Anthropic","modelName":"Claude X","inputModalities":["TEXT","IMAGE"],"outputModalities":["TEXT"],"inferenceTypesSupported":["INFERENCE_PROFILE"]},
+                {"modelId":"meta.llama-y","inputModalities":["TEXT","IMAGE"],"outputModalities":["TEXT"],"inferenceTypesSupported":["INFERENCE_PROFILE"]},
+                {"modelId":"z.provisioned","inputModalities":["TEXT","IMAGE"],"outputModalities":["TEXT"],"inferenceTypesSupported":["PROVISIONED"]},
+                {"modelId":"amazon.nova-micro-v1:0","inputModalities":["TEXT"],"outputModalities":["TEXT"],"inferenceTypesSupported":["ON_DEMAND"]}]}"#
+        } else {
+            r#"{"inferenceProfileSummaries":[
+                {"inferenceProfileId":"us.anthropic.claude-x","models":[{"modelArn":"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-x"},{"modelArn":"arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-x"}]},
+                {"inferenceProfileId":"global.anthropic.claude-x","models":[{"modelArn":"arn:aws:bedrock:::foundation-model/anthropic.claude-x"}]},
+                {"inferenceProfileId":"us.meta.llama-y","models":[{"modelArn":"arn:aws:bedrock:us-east-1::foundation-model/meta.llama-y"}]}]}"#
+        })
+    });
+    assert_eq!(ids, ["amazon.nova-pro-v1:0", "global.anthropic.claude-x", "us.meta.llama-y"]);
+    assert_eq!(r[0].path, "/foundation-models?byOutputModality=TEXT");
+    assert_eq!(r[1].path, "/inference-profiles?maxResults=1000");
 }
 
 #[test]

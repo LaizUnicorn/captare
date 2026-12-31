@@ -7855,9 +7855,6 @@
 "AI image analysis is not configured: set an API key in Tools → Analyze Image…" = "Yapay zekâ görüntü analizi yapılandırılmamış: Araçlar → Görüntüyü analiz et… bölümünde bir API anahtarı ayarlayın"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
-"Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image, then click Save Settings." = "Amazon Bedrock kaldırıldı. Araçlar → Görüntüyü analiz et altındaki “Sağlayıcı” listesinden başka bir sağlayıcı seçin. Ardından “Ayarları kaydet” düğmesine tıklayın."
-
-# crates/captare/src/ui/tools_remote/analyze.rs
 "Loading image…" = "Görüntü yükleniyor…"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10893,6 +10890,11 @@
 # Analyze Image: AI providers
 "API key (only if your server asks for one)" = "API anahtarı (yalnızca sunucunuz isterse)"
 
+"AWS Region" = "AWS Bölgesi"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Access Key" = "Erişim Anahtarı"
+
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Add Custom Provider" = "Özel Sağlayıcı Ekle"
 
@@ -10939,6 +10941,9 @@
 "Other Providers" = "Diğer Sağlayıcılar"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Paste your secret access key" = "Gizli erişim anahtarınızı yapıştırın"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before." = "Gizlilik: Resminiz ve isteminiz, Analiz Et'e tıkladığınızda ayarlı sağlayıcıya gönderilir, asla daha önce değil."
 
 # crates/captare/src/ui/tools_remote/analyze.rs
@@ -10954,10 +10959,16 @@
 "Remove Provider" = "Sağlayıcıyı Kaldır"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
+"Session Token (only for temporary keys)" = "Oturum Belirteci (yalnızca geçici anahtarlar için)"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
 "Set the address in the settings below first (nothing has been sent)" = "Önce aşağıdaki ayarlarda adresi belirleyin (hiçbir şey gönderilmedi)"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Show Models" = "Modelleri Göster"
+
+# crates/captare/src/ui/tools_remote/analyze.rs
+"Sign In With" = "Oturum Açma Yöntemi"
 
 # crates/captare/src/ui/tools_remote/analyze.rs
 "Use the name you gave your deployment. These are the usual names of the models that can read pictures." = "Dağıtımınıza verdiğiniz adı kullanın. Bunlar, resimleri okuyabilen modellerin olağan adlarıdır."

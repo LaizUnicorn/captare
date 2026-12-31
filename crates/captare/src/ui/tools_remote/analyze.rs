@@ -1,7 +1,7 @@
 //! Analyze image (ShareX "Analyze image"): opt-in description of an image by a
 //! user-configured AI provider.
 
-use captare_core::ai_providers::{CustomProvider, MICROSOFT, PROVIDERS};
+use captare_core::ai_providers::{AWS, CustomProvider, Format, MICROSOFT, PROVIDERS};
 use captare_upload::ai::{self, Credentials, models};
 
 use super::*;
@@ -16,38 +16,11 @@ pub async fn analyze_image(png: Vec<u8>, cx: &mut gpui::AsyncApp) -> anyhow::Res
         let how = if captare_core::policy::get().no_uploads { tr("The administrator of this computer turned it off.") } else { tr("Turn it back on in Settings, under Uploads & Privacy.") };
         anyhow::bail!("{} {how}", tr("Uploads are turned off."));
     }
-    if let Some(why) = not_ready(&settings, &keys) {
-        anyhow::bail!("{why}");
+    if !keys.complete(&settings) && !ai::key_is_optional(&settings) {
+        anyhow::bail!("{}", tr("AI image analysis is not configured: set an API key in Tools → Analyze Image…"));
     }
     let prompt = settings.prompt.clone();
     cx.background_spawn(async move { ai::describe_image(&settings, &keys, &http, &png, &prompt) }).await
-}
-
-fn provider_removed_notice() -> &'static str {
-    tr("Amazon Bedrock was removed. Choose another provider under Provider in Tools → Analyze Image, then click Save Settings.")
-}
-
-/// Why an image can't be sent with the saved settings.
-fn not_ready(settings: &AiSettings, keys: &Credentials) -> Option<&'static str> {
-    if settings.provider_removed() {
-        return Some(provider_removed_notice());
-    }
-    (!keys.complete() && !ai::key_is_optional(settings)).then(|| tr("AI image analysis is not configured: set an API key in Tools → Analyze Image…"))
-}
-
-/// What the window still needs before it can send an image.
-fn missing(settings: &AiSettings, keys: &Credentials) -> Option<&'static str> {
-    if settings.provider_removed() {
-        Some(provider_removed_notice())
-    } else if !keys.complete() && !ai::key_is_optional(settings) {
-        Some(tr("Set an API key in the settings below first (nothing has been sent)"))
-    } else if settings.base_url.is_empty() && AiSettings::default_base_url(&settings.provider).is_empty() {
-        Some(tr("Set the address in the settings below first (nothing has been sent)"))
-    } else if settings.model.is_empty() && AiSettings::default_model(&settings.provider).is_empty() {
-        Some(tr("Choose a model in the settings below first (nothing has been sent)"))
-    } else {
-        None
-    }
 }
 
 /// Whether `sent` is still the image in the window: an answer about another is not shown.
@@ -73,9 +46,12 @@ struct Analyze {
     base_url: Entity<EditableTextState>,
     model: Entity<EditableTextState>,
     api_key: Entity<EditableTextState>,
+    aws_region: Entity<EditableTextState>,
+    /// Access key ID, secret access key and session token.
+    aws_keys: [Entity<EditableTextState>; 3],
     custom_name: Entity<EditableTextState>,
     /// As shown, saved with "Save Settings". The text fields have the newest address,
-    /// model and name.
+    /// model, region and name.
     ai: AiSettings,
     has_key: bool,
     open: Open,
@@ -99,7 +75,7 @@ pub fn open_analyze(file: Option<PathBuf>, cx: &mut App) {
                 // The first settings are older than the providers' own entries.
                 ai.select(ai_providers::OPENAI);
             }
-            let has_key = Credentials::saved(&ai, &st.secrets).complete();
+            let has_key = Credentials::saved(&ai, &st.secrets).complete(&ai);
             let mut a = Analyze {
                 png: None,
                 preview: None,
@@ -110,6 +86,8 @@ pub fn open_analyze(file: Option<PathBuf>, cx: &mut App) {
                 base_url: new_text(&ai.base_url, cx),
                 model: new_text(&ai.model, cx),
                 api_key: new_text("", cx),
+                aws_region: new_text(&ai.aws_region, cx),
+                aws_keys: [new_text("", cx), new_text("", cx), new_text("", cx)],
                 custom_name: new_text("", cx),
                 ai,
                 has_key,
@@ -246,6 +224,7 @@ impl Analyze {
         s.thinking_tokens = saved.thinking_tokens;
         s.base_url = text_of(&self.base_url, cx).trim().to_string();
         s.model = text_of(&self.model, cx).trim().to_string();
+        s.aws_region = text_of(&self.aws_region, cx).trim().to_string();
         s.prompt = text_of(&self.prompt, cx);
         let name = text_of(&self.custom_name, cx).trim().to_string();
         if let Some(c) = s.custom.iter_mut().find(|c| c.id == s.provider) {
@@ -258,28 +237,46 @@ impl Analyze {
     fn show_settings(&mut self, cx: &mut Context<Self>) {
         let ai = self.ai.clone();
         let name = ai.custom(&ai.provider).map(|c| c.name.clone()).unwrap_or_default();
-        for (field, text) in [(&self.base_url, ai.base_url.as_str()), (&self.model, &ai.model), (&self.custom_name, &name)] {
+        for (field, text) in [(&self.base_url, ai.base_url.as_str()), (&self.model, &ai.model), (&self.aws_region, &ai.aws_region), (&self.custom_name, &name)] {
             field.update(cx, |t, cx| t.emplace(text, cx));
         }
-        self.clear_typed_key(cx);
-        self.has_key = Credentials::saved(&ai, &AppState::get(cx).secrets).complete();
+        self.clear_typed_keys(cx);
+        self.has_key = Credentials::saved(&ai, &AppState::get(cx).secrets).complete(&ai);
         self.show_kept_models(cx);
     }
 
-    fn clear_typed_key(&mut self, cx: &mut Context<Self>) {
-        self.api_key.update(cx, |t, cx| t.emplace("", cx));
+    fn clear_typed_keys(&mut self, cx: &mut Context<Self>) {
+        for field in std::iter::once(&self.api_key).chain(&self.aws_keys) {
+            field.update(cx, |t, cx| t.emplace("", cx));
+        }
     }
 
-    fn typed_key(&self, cx: &App) -> String {
-        text_of(&self.api_key, cx).trim().to_string()
+    /// What was typed into the key fields, by the name it is saved under.
+    fn typed_keys(&self, cx: &App) -> Vec<(&'static str, String)> {
+        let fields: Vec<(&'static str, &Entity<EditableTextState>)> =
+            if self.by_access_key() { ["access_key", "secret_key", "session_token"].into_iter().zip(&self.aws_keys).collect() } else { vec![("api_key", &self.api_key)] };
+        fields.into_iter().map(|(name, f)| (name, text_of(f, cx).trim().to_string())).filter(|(_, v)| !v.is_empty()).collect()
     }
 
-    /// The saved key, or the one typed now in its place.
+    fn by_access_key(&self) -> bool {
+        self.ai.provider == AWS && self.ai.aws_access_key
+    }
+
+    /// The saved keys, with those typed now in their place.
     fn credentials(&self, settings: &AiSettings, cx: &App) -> Credentials {
         let mut keys = Credentials::saved(settings, &AppState::get(cx).secrets);
-        let typed = self.typed_key(cx);
-        if !typed.is_empty() {
-            keys.api_key = typed;
+        let typed = self.typed_keys(cx);
+        // The session token belongs to one access key.
+        if typed.iter().any(|(name, _)| *name == "access_key") {
+            keys.session_token.clear();
+        }
+        for (name, v) in typed {
+            match name {
+                "access_key" => keys.access_key = v,
+                "secret_key" => keys.secret_key = v,
+                "session_token" => keys.session_token = v,
+                _ => keys.api_key = v,
+            }
         }
         keys
     }
@@ -289,26 +286,34 @@ impl Analyze {
         self.ai = s.clone();
         let id = s.provider.clone();
         AppState::update_config(cx, |c| c.ai = s);
-        let typed = self.typed_key(cx);
+        let typed = self.typed_keys(cx);
         if !typed.is_empty() {
             let st = AppState::get_mut(cx);
-            st.secrets.set(ai_providers::secret(&id, "api_key"), typed);
+            if typed.iter().any(|(name, _)| *name == "access_key") {
+                st.secrets.set(ai_providers::secret(&id, "session_token"), "");
+            }
+            for (name, v) in typed {
+                st.secrets.set(ai_providers::secret(&id, name), v);
+            }
             let saved = st.secrets.save();
             crate::app::report_save(&saved, cx);
-            self.clear_typed_key(cx);
+            self.clear_typed_keys(cx);
         }
-        self.has_key = Credentials::saved(&self.ai, &AppState::get(cx).secrets).complete();
+        self.has_key = Credentials::saved(&self.ai, &AppState::get(cx).secrets).complete(&self.ai);
         self.error = false;
         self.status = tr("Settings saved").into();
         cx.notify();
     }
 
     fn clear_key(&mut self, cx: &mut Context<Self>) {
+        let names: &[&str] = if self.by_access_key() { &["access_key", "secret_key", "session_token"] } else { &["api_key"] };
         let id = self.ai.provider.clone();
         let st = AppState::get_mut(cx);
         let has_own = st.secrets.get(&ai_providers::secret(&id, "api_key")).is_some();
-        let old = !has_own && self.ai.owns_old_key(&id);
-        st.secrets.set(ai_providers::secret(&id, "api_key"), "");
+        let old = !self.by_access_key() && !has_own && self.ai.owns_old_key(&id);
+        for name in names {
+            st.secrets.set(ai_providers::secret(&id, name), "");
+        }
         if old {
             st.secrets.set(ai_providers::OLD_KEY, "");
         }
@@ -323,11 +328,6 @@ impl Analyze {
     fn set_provider(&mut self, id: &str, cx: &mut Context<Self>) {
         self.open = Open::Nothing;
         if id != self.ai.provider {
-            // Don't go on saying that the provider is gone once another one is chosen.
-            if self.ai.provider_removed() {
-                self.error = false;
-                self.status = Default::default();
-            }
             self.ai = self.current_settings(cx);
             self.ai.select(id);
             self.show_settings(cx);
@@ -382,10 +382,10 @@ impl Analyze {
     fn load_models(&mut self, cx: &mut Context<Self>) {
         let settings = self.current_settings(cx);
         let keys = self.credentials(&settings, cx);
-        if self.models_busy || !models::can_list(&settings) || !(keys.complete() || ai::key_is_optional(&settings)) {
+        if self.models_busy || !models::can_list(&settings) || !(keys.complete(&settings) || ai::key_is_optional(&settings)) {
             return;
         }
-        if settings.base_url.is_empty() {
+        if settings.base_url.is_empty() && settings.format() != Format::Converse {
             return;
         }
         let http = AppState::config(cx).upload.clone();
@@ -409,7 +409,9 @@ impl Analyze {
             let _ = this.update(cx, |v, cx| {
                 v.models_busy = false;
                 let now = v.current_settings(cx);
-                if (&now.provider, &now.base_url, now.format()) == (&asked.provider, &asked.base_url, asked.format()) {
+                if (&now.provider, &now.base_url, &now.aws_region, now.format(), now.aws_access_key)
+                    == (&asked.provider, &asked.base_url, &asked.aws_region, asked.format(), asked.aws_access_key)
+                {
                     match r {
                         Ok(found) => v.models = Some(found),
                         Err(e) => {
@@ -447,7 +449,16 @@ impl Analyze {
         };
         let settings = self.current_settings(cx);
         let keys = self.credentials(&settings, cx);
-        if let Some(missing) = missing(&settings, &keys) {
+        let missing = if !keys.complete(&settings) && !ai::key_is_optional(&settings) {
+            Some(tr("Set an API key in the settings below first (nothing has been sent)"))
+        } else if settings.base_url.is_empty() && settings.provider != AWS && AiSettings::default_base_url(&settings.provider).is_empty() {
+            Some(tr("Set the address in the settings below first (nothing has been sent)"))
+        } else if settings.model.is_empty() && AiSettings::default_model(&settings.provider).is_empty() {
+            Some(tr("Choose a model in the settings below first (nothing has been sent)"))
+        } else {
+            None
+        };
+        if let Some(missing) = missing {
             self.error = true;
             self.status = missing.into();
             cx.notify();
@@ -634,6 +645,9 @@ fn provider_label(ai: &AiSettings, id: &str) -> String {
 
 /// Where the image goes, for display. Empty when that isn't known yet.
 fn destination(ai: &AiSettings) -> String {
+    if ai.provider == AWS && ai.base_url.is_empty() {
+        return format!("bedrock-runtime.{}.amazonaws.com", ai.aws_region);
+    }
     let raw = if ai.base_url.is_empty() { AiSettings::default_base_url(&ai.provider) } else { &ai.base_url };
     let h = host_of(raw);
     if ai.provider == MICROSOFT && ai.model.to_ascii_lowercase().contains("claude")
@@ -747,7 +761,7 @@ impl Analyze {
         }
         let all = self.shown_models();
         let found = matching(&all, &current.model);
-        let ready = self.credentials(current, cx).complete() || ai::key_is_optional(current);
+        let ready = self.credentials(current, cx).complete(current) || ai::key_is_optional(current);
         let can_list = models::can_list(current);
         let note = if self.models_busy {
             tr("Loading the models…").to_string()
@@ -795,13 +809,6 @@ impl Analyze {
         let line = |state: &Entity<EditableTextState>, placeholder: &'static str| line_input(state, placeholder, t).into_any_element();
         let custom = current.custom(&current.provider);
         let mut card = card(Some(tr("AI Image Analysis Settings")), t).flex_none().gap_3().child(field(tr("Provider"), self.provider_picker(current, t, cx).into_any_element()));
-        let note = |text: &str| div().flex().gap_2().p_2().rounded(px(t.radius)).bg(with_alpha(t.warning, 0.10)).child(icon("info", t.warning, 14.0)).child(
-            div().flex_1().min_w_0().text_xs().text_color(t.text).child(crate::ui::tools::breakable(text)),
-        );
-        // Nothing else to set up: the next provider brings its own fields.
-        if current.provider_removed() {
-            return card.child(note(provider_removed_notice()));
-        }
         if let Some(c) = custom {
             let ent = cx.entity();
             let format = segmented(
@@ -823,15 +830,45 @@ impl Analyze {
             );
             card = card.child(field(tr("Name"), line(&self.custom_name, tr("Custom Provider")))).child(field(tr("Format"), format.self_start().into_any_element()));
         }
-        let example = match current.provider.as_str() {
-            MICROSOFT => "https://your-resource.openai.azure.com",
-            id if current.custom(id).is_some() => "http://192.168.1.20:8080/v1",
-            id => AiSettings::default_base_url(id),
-        };
-        card = card.child(field(tr("Base URL"), line(&self.base_url, example)));
+        if current.provider == AWS {
+            let ent = cx.entity();
+            let sign_in = segmented(
+                "an-aws",
+                &[(false, tr("API Key")), (true, tr("Access Key"))],
+                &current.aws_access_key,
+                move |access_key, cx| {
+                    ent.update(cx, |v, cx| {
+                        v.ai.aws_access_key = access_key;
+                        v.api_key.update(cx, |t, cx| t.emplace("", cx));
+                        for k in &v.aws_keys {
+                            k.update(cx, |t, cx| t.emplace("", cx));
+                        }
+                        v.has_key = Credentials::saved(&v.ai, &AppState::get(cx).secrets).complete(&v.ai);
+                        cx.notify();
+                    })
+                },
+                t,
+            );
+            card = card.child(field(tr("AWS Region"), line(&self.aws_region, "us-east-1"))).child(field(tr("Sign In With"), sign_in.self_start().into_any_element()));
+        } else {
+            let example = match current.provider.as_str() {
+                MICROSOFT => "https://your-resource.openai.azure.com",
+                id if current.custom(id).is_some() => "http://192.168.1.20:8080/v1",
+                id => AiSettings::default_base_url(id),
+            };
+            card = card.child(field(tr("Base URL"), line(&self.base_url, example)));
+        }
         let stored = tr("•••••••• (stored - type to replace)");
-        let label = if ai::key_is_optional(current) { tr("API key (only if your server asks for one)") } else { tr("API key (stored in secrets.toml, never in the config)") };
-        card = card.child(field(label, line(&self.api_key, if self.has_key { stored } else { tr("Paste your API key") })));
+        if self.by_access_key() {
+            let hint = |empty: &'static str| if self.has_key { stored } else { empty };
+            card = card
+                .child(field(tr("Access Key ID"), line(&self.aws_keys[0], hint("AKIA…"))))
+                .child(field(tr("Secret Access Key"), line(&self.aws_keys[1], hint(tr("Paste your secret access key")))))
+                .child(field(tr("Session Token (only for temporary keys)"), line(&self.aws_keys[2], "")));
+        } else {
+            let label = if ai::key_is_optional(current) { tr("API key (only if your server asks for one)") } else { tr("API key (stored in secrets.toml, never in the config)") };
+            card = card.child(field(label, line(&self.api_key, if self.has_key { stored } else { tr("Paste your API key") })));
+        }
         let host = destination(current);
         card.child(field(tr("Model"), self.model_picker(current, t, cx).into_any_element()))
             .child(
@@ -843,11 +880,13 @@ impl Analyze {
                     .when(self.has_key, |d| d.child(button("an-clear", tr("Remove Key"), ButtonKind::Ghost, t).on_click(cx.listener(|v, _, _, cx| v.clear_key(cx)))))
                     .when(custom.is_some(), |d| d.child(button("an-forget", tr("Remove Provider"), ButtonKind::Ghost, t).on_click(cx.listener(|v, _, _, cx| v.remove_custom(cx))))),
             )
-            .child(note(&if host.is_empty() {
-                tr("Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before.").to_string()
-            } else {
-                trf!("Privacy: your image and prompt are sent to {host} when you click Analyze, never before. Opening the list of models only asks for that list.", host)
-            }))
+            .child(div().flex().gap_2().p_2().rounded(px(t.radius)).bg(with_alpha(t.warning, 0.10)).child(icon("info", t.warning, 14.0)).child(
+                div().flex_1().min_w_0().text_xs().text_color(t.text).child(crate::ui::tools::breakable(&if host.is_empty() {
+                    tr("Privacy: your image and prompt are sent to the configured provider when you click Analyze, never before.").to_string()
+                } else {
+                    trf!("Privacy: your image and prompt are sent to {host} when you click Analyze, never before. Opening the list of models only asks for that list.", host)
+                })),
+            ))
     }
 }
 
@@ -890,22 +929,10 @@ mod tests {
     #[test]
     fn the_window_says_where_the_image_goes() {
         let ai = |provider: &str, base: &str| AiSettings { provider: provider.into(), base_url: base.into(), ..Default::default() };
+        assert_eq!(destination(&ai(AWS, "")), "bedrock-runtime.us-east-1.amazonaws.com");
         assert_eq!(destination(&ai(ai_providers::GOOGLE, "")), "generativelanguage.googleapis.com");
         assert_eq!(destination(&ai("custom-1", "http://192.168.1.20:8080/v1")), "192.168.1.20:8080");
         assert_eq!(destination(&ai(MICROSOFT, "")), "");
-    }
-
-    #[test]
-    fn bedrock_settings_say_where_to_choose_another_provider() {
-        let saved = AiSettings { provider: ai_providers::REMOVED_AWS.into(), base_url: String::new(), ..Default::default() };
-        // With its old key still there, too.
-        let why = not_ready(&saved, &Credentials { api_key: "k".into() }).unwrap();
-        assert_eq!(why, not_ready(&saved, &Credentials::default()).unwrap());
-        // The window's Analyze button says the same, not that an address or model is missing.
-        assert_eq!(missing(&saved, &Credentials::default()), Some(why));
-        assert!(why.contains("Amazon Bedrock was removed") && why.contains("Tools → Analyze Image"), "{why}");
-        assert_eq!(provider_label(&saved, &saved.provider), "Amazon Bedrock");
-        assert_eq!(not_ready(&AiSettings::default(), &Credentials { api_key: "k".into() }), None);
     }
 
     #[test]

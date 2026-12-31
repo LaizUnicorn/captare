@@ -305,7 +305,7 @@ Captare doesn't collect anything, and has nothing to collect it with.
 - **Network Access Only When You Ask for It:** uploading or shortening to a destination
   you chose, browsing your remote storage, fetching a URL you gave it, or describing an
   image with an AI model you configured yourself: OpenAI, Anthropic, Google DeepMind,
-  Microsoft, NVIDIA, Meta, xAI, Mistral AI or DeepSeek with your own
+  Microsoft, NVIDIA, Meta, Amazon Web Services, xAI, Mistral AI or DeepSeek with your own
   key, or a model on your computer or in your network (Ollama, LM Studio or any
   OpenAI-compatible server).
 - **Your Data Stays on Your Computer:** settings in `~/.config/captare/config.toml` (under
