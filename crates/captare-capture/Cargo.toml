@@ -79,7 +79,6 @@ core-foundation = "0.10"
 
 [dev-dependencies]
 captare-core = { workspace = true, features = ["test-home"] }
-image = { workspace = true }
 
 # `examples/x11probe.rs` injects input with XTEST for the nested X11 overlay tests;
 # `examples/wlinput.rs` injects keys / pointer drags into nested Wayland compositors
