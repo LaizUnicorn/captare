@@ -266,7 +266,7 @@ fn compare(ff: &RefFfmpeg, c: &Case, input: &str, idx: usize) {
         run_ff(ff, &args);
     }
     let label = format!("#{idx} {} {} q{} fps {:?} width {:?} start {:?} end {:?}", c.input, c.o.preset.name(), c.o.quality, c.o.fps, c.o.width, c.o.start, c.o.end);
-    let (dw, dg) = (duration_line(ff, &want), duration_line(ff, &got));
+    let (dw, dg) = (duration_line(&want), duration_line(&got));
     let (wb, gb) = (std::fs::read(&want).unwrap(), std::fs::read(&got).unwrap());
     let has_video = c.o.preset.video() && c.input != "tone.wav";
     if has_video {
