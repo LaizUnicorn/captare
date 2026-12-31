@@ -1,19 +1,15 @@
 //! Explorer integration switches (Windows): see `captare_capture::shell`.
 
-use std::path::PathBuf;
-
 use captare_capture::shell::{self, Integration, Labels, Places};
 use gpui::{App, AppContext};
 
 use crate::i18n::tr;
 
-/// Where the integration goes. A debug build with a test home writes to a scratch key
+/// Where the integration goes. A test copy (see `paths::test_home`) writes to a scratch key
 /// and folder instead, so development copies never touch the real Explorer menus.
 pub fn places() -> Places {
-    if cfg!(debug_assertions)
-        && let Some(home) = std::env::var_os("CAPTARE_TEST_HOME").filter(|d| !d.is_empty())
-    {
-        return Places { classes: "Software\\CaptareTest\\Classes".into(), send_to: PathBuf::from(home).join("SendTo") };
+    if let Some(home) = captare_core::paths::test_home() {
+        return Places { classes: "Software\\CaptareTest\\Classes".into(), send_to: home.join("SendTo") };
     }
     Places::default()
 }

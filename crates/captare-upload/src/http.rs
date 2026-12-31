@@ -115,7 +115,7 @@ pub fn is_loopback_host(host: &str) -> bool {
     h == "localhost" || h.ends_with(".localhost") || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.to_canonical().is_loopback())
 }
 
-/// Test copies (debug build + `CAPTARE_TEST_HOME`) connect only to this machine; anything
+/// Test copies (`captare_core::paths::test_home`) connect only to this machine; anything
 /// else is refused unless `CAPTARE_TEST_ALLOW_NET=1` says the test means it.
 pub fn guard_test_host(host: &str) -> Result<()> {
     if captare_core::paths::is_test_copy() && !is_loopback_host(host) && std::env::var("CAPTARE_TEST_ALLOW_NET").as_deref() != Ok("1") {

@@ -38,6 +38,7 @@ brotli = "9"
 chrono.workspace = true
 
 [dev-dependencies]
+captare-core = { workspace = true, features = ["test-home"] }
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]

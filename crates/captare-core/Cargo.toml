@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Lets release-mode tests read CAPTARE_TEST_HOME (see src/paths.rs). Turn it on in
+# [dev-dependencies] only, never for a program that ships.
+test-home = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

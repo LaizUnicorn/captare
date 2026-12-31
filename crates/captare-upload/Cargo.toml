@@ -48,4 +48,5 @@ test-util = []
 fuzzing = []
 
 [dev-dependencies]
+captare-core = { workspace = true, features = ["test-home"] }
 tempfile.workspace = true

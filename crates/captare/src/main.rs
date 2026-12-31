@@ -6,6 +6,12 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// Cargo turns on test features for the programs it builds along with tests (`--all-targets`,
+// or an integration test of this crate). Such a release build would let CAPTARE_TEST_HOME
+// redirect an installed Captare, and could be packaged from target/release.
+#[cfg(not(test))]
+const _: () = assert!(!captare_core::paths::TEST_HOME_IN_RELEASE, "captare-core has its test-home feature in a release build of the program");
+
 #[macro_use]
 mod i18n;
 #[macro_use]

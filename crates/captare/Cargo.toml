@@ -52,6 +52,7 @@ clap_mangen = "0.3"
 embed-resource = "3"
 
 [dev-dependencies]
+captare-core = { workspace = true, features = ["test-home"] }
 tempfile.workspace = true
 rusqlite.workspace = true
 captare-upload = { workspace = true, features = ["test-util"] }

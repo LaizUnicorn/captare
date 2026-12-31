@@ -5,6 +5,12 @@ About page and, when there is an update, in the update window.
 
 ## Unreleased
 
+### Fixed
+
+- Building the Arch or RPM package yourself, or testing with `cargo test --release`, no
+  longer changes or deletes files of the Captare you use: those tests now keep to a test
+  folder, as other test runs do
+
 ### Removed
 
 - The SendSpace, Lambda and Slexy destinations: none of the three services can be used any
