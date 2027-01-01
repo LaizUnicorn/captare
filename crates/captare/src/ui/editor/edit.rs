@@ -191,6 +191,10 @@ impl Editor {
         if self.crop_box.take().is_some() {
             return cx.notify();
         }
+        // Cancel any stuck drag before popping history, so a late end_drag can't double-pop.
+        if self.drag.is_some() {
+            self.cancel_drag();
+        }
         // Text being typed holds its shape's position in the list, which may change here.
         self.finish_text(cx);
         if let Some(prev) = self.history.pop() {
@@ -205,6 +209,9 @@ impl Editor {
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
         self.crop_box = None;
+        if self.drag.is_some() {
+            self.cancel_drag();
+        }
         self.finish_text(cx);
         if let Some(next) = self.future.pop() {
             self.history.push(std::mem::replace(&mut self.doc, next));
@@ -362,6 +369,7 @@ impl Editor {
     /// Insert an image as a movable, resizable shape centred on `at` (top-left at `at`
     /// when `corner`).
     pub(super) fn insert_image(&mut self, img: Insert, at: Option<IPoint>, corner: bool, cx: &mut Context<Self>) {
+        self.finish_text(cx);
         let Insert { png, w, h } = img;
         let (w, h) = (w as f32, h as f32);
         // Sized for, and by default centred on, the visible (cropped) part.
@@ -439,6 +447,7 @@ impl Editor {
     }
 
     fn insert_text(&mut self, t: String, cx: &mut Context<Self>) {
+        self.finish_text(cx);
         // In the visible (cropped) part.
         let region = self.doc.region();
         let at = IPoint { x: region.x as f32 + region.w as f32 / 3.0, y: region.y as f32 + region.h as f32 / 3.0 };
@@ -476,18 +485,32 @@ impl Editor {
         );
     }
 
+    pub(super) fn op_busy(&self) -> bool {
+        self.op_busy.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn take_op_guard(&self, cx: &mut Context<Self>) -> Option<OpGuard> {
+        if self.op_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            crate::pipeline::notify_text(tr("Please wait"), tr("Another image operation is still running."), cx);
+            return None;
+        }
+        Some(OpGuard(self.op_busy.clone()))
+    }
+
     /// Run a whole-image operation in the background (big images stall the UI otherwise)
     /// and hand its result, if any, to `apply` unless the image changed meanwhile.
     fn run_base_op<T: Send + 'static>(&mut self, work: impl FnOnce() -> Option<T> + Send + 'static, apply: impl FnOnce(&mut Editor, T, &mut Context<Editor>) + 'static, cx: &mut Context<Self>) {
         // One whole-image operation at a time: a second one started meanwhile would
         // work from the same old image and replace the first one's result.
-        if self.op_busy {
-            return;
-        }
-        self.op_busy = true;
+        let Some(guard) = self.take_op_guard(cx) else { return };
         let revision = self.revision;
         cx.spawn(async move |this, cx| {
-            let out = cx.background_spawn(async move { work() }).await;
+            let out = cx
+                .background_spawn(async move {
+                    let _guard = guard;
+                    work()
+                })
+                .await;
             let _ = this.update(cx, |e, cx| {
                 if e.base_op_done(revision, cx)
                     && let Some(out) = out
@@ -504,7 +527,7 @@ impl Editor {
     /// nor in the middle of a drag or text edit, which hold on to the shapes as they are:
     /// that work is kept rather than replaced with a result made from the older image.
     pub(super) fn base_op_done(&mut self, revision: u64, cx: &mut Context<Self>) -> bool {
-        self.op_busy = false;
+        self.op_busy.store(false, std::sync::atomic::Ordering::SeqCst);
         log::debug!("editor: the image operation is done");
         if self.revision == revision && !self.editing_now() {
             return true;
@@ -515,7 +538,7 @@ impl Editor {
     }
 
     /// A drag that changes the document, or a text edit, is under way.
-    fn editing_now(&self) -> bool {
+    pub(super) fn editing_now(&self) -> bool {
         self.text_edit.is_some() || self.drag.as_ref().is_some_and(drag_edits)
     }
 
@@ -622,10 +645,7 @@ impl Editor {
         }
         // One whole-image operation at a time: a second one started meanwhile would
         // work from the same old image and replace the first one's result.
-        if self.op_busy {
-            return;
-        }
-        self.op_busy = true;
+        let Some(op_guard) = self.take_op_guard(cx) else { return };
         let revision = self.revision;
         // Rotations, flips and color effects change the image under the shapes, which
         // stay editable; the framing effects reshape the canvas and flatten them.
@@ -680,6 +700,7 @@ impl Editor {
         cx.spawn(async move |this, cx| {
             let out = cx
                 .background_spawn(async move {
+                    let _guard = op_guard;
                     use captare_image::ops;
                     let flat = doc.render();
                     let fx = captare_image::effects::apply_one;
@@ -733,6 +754,15 @@ impl Editor {
             });
         })
         .detach();
+    }
+}
+
+/// Clears `op_busy` when dropped, so a cancelled or panicking image operation never locks the editor.
+struct OpGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for OpGuard {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 

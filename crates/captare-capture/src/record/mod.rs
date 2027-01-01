@@ -637,7 +637,15 @@ impl Recorder {
             }
             #[cfg(any(windows, target_os = "linux"))]
             if let Some(a) = self.audio.take() {
-                a.discard();
+                if self.opts.audio_only {
+                    // Blank video failed, but valid audio may still have been recorded.
+                    let separate_sound = a.finish(&self.opts.output, self.opts.format, true)?;
+                    if std::fs::metadata(&self.opts.output).is_ok_and(|m| m.len() > 0) || !separate_sound.is_empty() {
+                        return Ok(Finished { file: self.opts.output.clone(), separate_sound });
+                    }
+                } else {
+                    a.discard();
+                }
             }
             return Err(anyhow!("recording failed{}", self.failed.take().map(|s| format!(" ({s})")).unwrap_or_default()));
         }

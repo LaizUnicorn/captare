@@ -34,7 +34,9 @@ struct Helper(Arc<HelperState>);
 #[derive(Default)]
 struct HelperState {
     stopped: AtomicBool,
+    cancelled: AtomicBool,
     child: Mutex<Option<Child>>,
+    error: Mutex<Option<String>>,
 }
 
 impl Helper {
@@ -42,11 +44,47 @@ impl Helper {
         self.0.stopped.load(Ordering::SeqCst)
     }
 
+    fn cancelled(&self) -> bool {
+        self.0.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn set_error(&self, msg: String) {
+        if let Ok(mut e) = self.0.error.lock()
+            && e.is_none()
+        {
+            *e = Some(msg);
+        }
+    }
+
+    fn error(&self) -> Option<String> {
+        self.0.error.lock().ok().and_then(|e| e.clone())
+    }
+
+    /// Cancel and stop the helper (suppresses stderr warnings expected on caller drop).
     fn stop(&self) {
+        self.0.cancelled.store(true, Ordering::SeqCst);
+        self.reap(true);
+    }
+
+    /// Collect the helper after stdout reached EOF, keeping any non-zero exit error.
+    fn finish(&self) {
+        self.reap(false);
+    }
+
+    fn reap(&self, kill: bool) {
         self.0.stopped.store(true, Ordering::SeqCst);
         if let Some(mut c) = self.0.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = c.kill();
-            let _ = c.wait();
+            if kill {
+                let _ = c.kill();
+            }
+            if let Ok(status) = c.wait()
+                && !kill
+                && !status.success()
+                && !self.cancelled()
+            {
+                let msg = self.error().unwrap_or_else(|| format!("the media helper failed ({status})"));
+                self.set_error(msg);
+            }
         }
     }
 
@@ -69,8 +107,12 @@ impl Helper {
                 // Read on, or the helper would wait for room in the pipe.
                 let _ = std::io::copy(&mut err, &mut std::io::sink());
                 let text = String::from_utf8_lossy(&text);
-                if !text.trim().is_empty() && !helper.stopped() {
-                    log::warn!("{what}: {}", text.trim());
+                let trimmed = text.trim();
+                if !trimmed.is_empty() && !helper.cancelled() {
+                    if let Some(last) = trimmed.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
+                        helper.set_error(last.to_string());
+                    }
+                    log::warn!("{what}: {trimmed}");
                 }
             });
         }
@@ -104,6 +146,11 @@ pub struct Pictures {
 }
 
 impl Pictures {
+    /// Non-zero exit or stderr error from the helper, if it failed instead of finishing normally.
+    pub fn error(&self) -> Option<String> {
+        self.helper.error()
+    }
+
     /// The pictures of video `input` from second `from` on, scaled to `size`, `fps` a second.
     pub fn video(helper: &Path, input: &Path, from: f64, size: (u32, u32), fps: f64) -> Result<Pictures> {
         let mut cmd = proc::tool_command(helper);
@@ -129,8 +176,12 @@ impl Pictures {
                     break;
                 }
             }
-            // At the end of the file the helper has ended too: this only collects it.
-            h.stop();
+            // At the end of the file the helper has ended too: collect it without hiding errors.
+            if h.stopped() {
+                h.stop();
+            } else {
+                h.finish();
+            }
         })?;
         Ok(Pictures { helper, rx })
     }
@@ -602,5 +653,16 @@ mod tests {
         let helper = v.helper.clone();
         drop(v);
         assert!(helper.stopped() && helper.0.child.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn helper_error_survives_finish_and_stop_sets_cancelled() {
+        let h = Helper::default();
+        h.set_error("decoder failed".into());
+        h.finish();
+        assert!(h.stopped() && !h.cancelled());
+        assert_eq!(h.error().as_deref(), Some("decoder failed"));
+        h.stop();
+        assert!(h.cancelled());
     }
 }

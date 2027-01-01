@@ -257,6 +257,7 @@ impl Editor {
         let Some(json) = text.strip_prefix(CLIP_PREFIX) else {
             return false;
         };
+        self.finish_text(cx);
         // Our own copy: pasted back into the same image, cloned areas stay clones.
         let own = SHAPE_CLIPBOARD.lock().ok().and_then(|c| c.as_ref().filter(|c| c.json == json).map(|c| c.shapes_for(&self.doc.base)));
         let shapes = match own {
@@ -278,6 +279,7 @@ impl Editor {
         if shapes.is_empty() {
             return false;
         }
+        self.finish_text(cx);
         self.insert_copies(shapes, 16.0, 16.0, cx);
         true
     }

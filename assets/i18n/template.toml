@@ -1669,6 +1669,12 @@
 "Cannot insert image" = "Cannot insert image"
 
 # crates/captare/src/ui/editor/edit.rs
+"Please wait" = "Please wait"
+
+# crates/captare/src/ui/editor/edit.rs
+"Another image operation is still running." = "Another image operation is still running."
+
+# crates/captare/src/ui/editor/edit.rs
 "Image operation not applied" = "Image operation not applied"
 
 # crates/captare/src/ui/editor/edit.rs
@@ -2029,6 +2035,12 @@
 "Up Arrow" = "Up Arrow"
 
 # crates/captare/src/ui/editor/output.rs
+"Not finished" = "Not finished"
+
+# crates/captare/src/ui/editor/output.rs
+"The image was edited while rendering. Click Done again." = "The image was edited while rendering. Click Done again."
+
+# crates/captare/src/ui/editor/output.rs
 "Image saved" = "Image saved"
 
 # crates/captare/src/ui/editor/output.rs, crates/captare/src/ui/pin.rs, crates/captare/src/ui/tools/body.rs
@@ -2039,6 +2051,12 @@
 
 # crates/captare/src/ui/editor/output.rs
 "Image copied to clipboard" = "Image copied to clipboard"
+
+# crates/captare/src/ui/editor/output.rs
+"Upload not started" = "Upload not started"
+
+# crates/captare/src/ui/editor/output.rs
+"The image was edited while rendering. Click Upload again." = "The image was edited while rendering. Click Upload again."
 
 # crates/captare/src/ui/editor/output.rs
 "Sent to the printer" = "Sent to the printer"

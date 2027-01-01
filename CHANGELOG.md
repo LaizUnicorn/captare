@@ -13,25 +13,7 @@ About page and, when there is an update, in the update window.
 - **Multiple Regions** with **Capture on Mouse Release**, in **Region (Transparent)** or with
   both toolbars off: a Ctrl-drag no longer captures when you let go, so you can add more areas
   and capture them together with Enter
-
-### Removed
-
-- The "Remove Private Metadata" switch in the task settings, which did nothing: it changed
-  no saved or uploaded picture
-- The SendSpace, Lambda and Slexy destinations: none of the three services can be used any
-  more. If your settings still name one, choose another destination. Keys you saved for them
-  stay in `secrets.toml` until you delete their lines there
-- AI models that their providers have retired, or are about to, are no longer in the built-in
-  model lists
-- Captare no longer shows JPEG 2000 pictures (.jp2, .j2k, .j2c), which version 0.1.20 added.
-  The History preview and the Video Player now treat them like any other format Captare can't
-  read. To view one in Captare, convert it to PNG or JPEG in another program
-
-### Fixed
 - The Video Player now says when it can't read a file, instead of showing a black picture
-
-### Fixed
-
 - A pinned image no longer shrinks, or with Ctrl gets more transparent, when you scroll
   sideways, turn the mouse wheel with Shift held or finish a touchpad scroll
 - The pixel art editor no longer zooms out on those scrolls with Ctrl held
@@ -52,10 +34,39 @@ About page and, when there is an update, in the update window.
 
 ### Removed
 
+- The "Remove Private Metadata" switch in the task settings, which did nothing: it changed
+  no saved or uploaded picture
+- The SendSpace, Lambda and Slexy destinations: none of the three services can be used any
+  more. If your settings still name one, choose another destination. Keys you saved for them
+  stay in `secrets.toml` until you delete their lines there
+- AI models that their providers have retired, or are about to, are no longer in the built-in
+  model lists
+- Captare no longer shows JPEG 2000 pictures (.jp2, .j2k, .j2c), which version 0.1.20 added.
+  The History preview and the Video Player now treat them like any other format Captare can't
+  read. To view one in Captare, convert it to PNG or JPEG in another program
 - Windows: Captare no longer guesses the kind of audio device to time the shutter sound. The
   sound now starts with 0.12 s of silence on every device, unless another of Captare's sounds
   has just ended. With wired speakers, and while other audio plays, it can come a little later
   than before
+
+## 0.1.49 - 2026-12-30
+
+### Fixed
+
+- Pausing, stopping, and starting another recording can no longer replace or stop the wrong
+  recorder, and a cancel during startup is now honored
+- Discarding a recording no longer deletes another program's file that shares the output name
+- Restarting saves any running recording before starting the new process, and a later Quit
+  replaces a pending Restart
+- Renewed sign-in tokens are saved while uploads are still running and only applied to the
+  sign-in they came from, so older tokens can no longer overwrite newer ones or undo a sign-out
+- Integrity checks now tie each hash to the exact version of the file checked, stop when results
+  cannot be saved, and keep missed or rescheduled runs
+- Shortcut registrations now run one at a time so only the newest counts, and an unresponsive
+  desktop shortcut portal times out after 2 minutes
+- **Stop All Uploads** now also stops uploads that have not started yet or sit between retries
+- Accepting an update now waits for a scheduled check that is already running instead of
+  skipping the download
 
 ## 0.1.48 - 2026-12-29
 

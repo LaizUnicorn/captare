@@ -369,8 +369,10 @@ pub struct Editor {
     /// Bumped on every document change, so a whole-image operation running in the
     /// background can tell the image changed under it.
     revision: u64,
+    /// Sequence number for saves, so an older background save never overwrites a newer one.
+    save_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// A whole-image operation (rotate, flip, effect) is running in the background.
-    op_busy: bool,
+    op_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The "discard changes?" prompt is open.
     asking_discard: bool,
     /// Pointer position in image coordinates (status bar).
@@ -441,7 +443,8 @@ impl Editor {
             next_id: 1,
             dirty: false,
             revision: 0,
-            op_busy: false,
+            save_gen: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            op_busy: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             asking_discard: false,
             hover: None,
             frames: Default::default(),

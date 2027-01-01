@@ -94,6 +94,7 @@ pub struct Player {
     old: VecDeque<Arc<RenderImage>>,
     playing: bool,
     ended: bool,
+    closed: bool,
     /// The second the decoding started at, and how far after it the shown picture is.
     from: f64,
     at: f64,
@@ -126,6 +127,9 @@ impl Player {
                 let p = file.clone();
                 let read = cx.background_spawn(async move { read(&p) }).await;
                 let _ = this.update(cx, |v: &mut Player, cx| {
+                    if v.closed {
+                        return;
+                    }
                     match read {
                         Ok((media, size)) => {
                             v.size = size;
@@ -149,6 +153,7 @@ impl Player {
                 old: VecDeque::new(),
                 playing: true,
                 ended: false,
+                closed: false,
                 from: 0.0,
                 at: 0.0,
                 clock: Instant::now(),
@@ -204,6 +209,9 @@ impl Player {
 
     /// Something to play and pause.
     pub fn has_controls(&self) -> bool {
+        if self.closed {
+            return false;
+        }
         match &self.media {
             Media::Animation => true,
             Media::Video { .. } => self.duration() > 0.0,
@@ -217,9 +225,15 @@ impl Player {
 
     /// Let go of the file at once (dropping the player does so only a little later).
     pub fn close(&mut self) {
+        self.closed = true;
         self.playing = false;
         self.pictures = None;
         self.sound = None;
+        self.next = None;
+        self.hold = None;
+        self.scrub = None;
+        self.seeks += 1;
+        self.runs += 1;
     }
 
     fn fail(&mut self, e: &anyhow::Error) {
@@ -245,6 +259,9 @@ impl Player {
 
     /// Decode from second `t` on (an animation: from its start).
     pub fn seek(&mut self, t: f64, cx: &mut Context<Self>) {
+        if self.closed {
+            return;
+        }
         if let Media::Decoded(pixels) = &mut self.media {
             if let Some(pixels) = pixels.take() {
                 self.show(pixels, cx);
@@ -380,13 +397,13 @@ impl Player {
     /// There are no pictures from `from` on: show the one before.
     fn show_last_picture(&self, cx: &mut Context<Self>) {
         let Media::Video { helper, info } = &self.media else { return };
-        let (helper, path, from, fps) = (helper.clone(), self.path.clone(), self.from, self.fps());
+        let (helper, path, from, fps, run) = (helper.clone(), self.path.clone(), self.from, self.fps(), self.runs);
         let size = decode_size(info.width, info.height, fps);
         cx.spawn(async move |this, cx| {
             let last = cx.background_spawn(async move { last_picture(&helper, &path, from, size, fps) }).await;
             let _ = this.update(cx, |p, cx| match last {
-                // Unless it was moved elsewhere meanwhile.
-                Ok(Some(pixels)) if p.from == from => p.show(pixels, cx),
+                // Unless it was moved elsewhere or closed meanwhile.
+                Ok(Some(pixels)) if p.runs == run && !p.closed => p.show(pixels, cx),
                 Ok(_) => {}
                 Err(e) => log::warn!("no last picture of {}: {e:#}", p.path.display()),
             });
@@ -408,8 +425,13 @@ impl Player {
     /// nothing to wait for.
     fn tick(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
         let first = self.at < 0.0;
-        if !first && !self.playing {
+        if self.closed || (!first && !self.playing) {
             return None;
+        }
+        // Keep active audio in sync with global mute toggled from another player.
+        if self.sound.is_some() && MUTED.load(Ordering::Relaxed) {
+            self.sound = None;
+            self.hold = None;
         }
         if !first {
             self.sync_clock();
@@ -443,6 +465,10 @@ impl Player {
         }
         if over {
             cx.notify();
+            if let Some(err) = self.pictures.as_ref().and_then(|p| p.error()) {
+                self.fail(&anyhow::anyhow!("{err}"));
+                return None;
+            }
             if self.at < 0.0 && self.from > 0.0 {
                 // Moved to behind the last picture.
                 self.at = 0.0;
@@ -574,11 +600,7 @@ fn decode_still(helper: &Path, path: &Path) -> anyhow::Result<image::RgbaImage> 
         out.read_exact(&mut head)?;
         let (w, h) = (u32::from_le_bytes([head[0], head[1], head[2], head[3]]), u32::from_le_bytes([head[4], head[5], head[6], head[7]]));
         let limits = captare_image::encode::limits();
-        let len = w as u64 * h as u64 * 4;
-        if w == 0 || h == 0 || limits.max_image_width.is_some_and(|m| w > m) || limits.max_image_height.is_some_and(|m| h > m) || limits.max_alloc.is_some_and(|m| len > m) {
-            anyhow::bail!("the picture is too large: {w}x{h}");
-        }
-        let len = usize::try_from(len)?;
+        let len = still_byte_len(w, h, &limits)?;
         let mut px = Vec::new();
         px.try_reserve_exact(len).map_err(|_| anyhow::anyhow!("not enough memory for a {w}x{h} picture"))?;
         px.resize(len, 0);
@@ -586,8 +608,8 @@ fn decode_still(helper: &Path, path: &Path) -> anyhow::Result<image::RgbaImage> 
         image::RgbaImage::from_raw(w, h, px).context("the picture's size doesn't match its pixels")
     })();
     drop(out);
-    let _ = done.send(());
     let status = child.lock().map_err(|_| anyhow::anyhow!("the media helper was lost"))?.wait()?;
+    let _ = done.send(());
     let messages = messages.join().unwrap_or_default();
     if !status.success() {
         // Its own words say best what is wrong with the file.
@@ -658,6 +680,14 @@ impl Render for Player {
     }
 }
 
+fn still_byte_len(w: u32, h: u32, limits: &image::Limits) -> anyhow::Result<usize> {
+    let len = (w as u64).checked_mul(h as u64).and_then(|n| n.checked_mul(4)).ok_or_else(|| anyhow::anyhow!("the picture is too large: {w}x{h}"))?;
+    if w == 0 || h == 0 || limits.max_image_width.is_some_and(|m| w > m) || limits.max_image_height.is_some_and(|m| h > m) || limits.max_alloc.is_some_and(|m| len > m) {
+        anyhow::bail!("the picture is too large: {w}x{h}");
+    }
+    Ok(usize::try_from(len)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -685,5 +715,13 @@ mod tests {
     fn what_goes_through_the_player() {
         assert!(plays(Path::new("a.GIF")) && plays(Path::new("a.png")) && plays(Path::new("a.avif")));
         assert!(!plays(Path::new("a.jpg")) && !plays(Path::new("a.txt")) && !plays(Path::new("gif")));
+    }
+
+    #[test]
+    fn still_dimensions_reject_overflow() {
+        let limits = captare_image::encode::limits();
+        assert!(still_byte_len(u32::MAX, u32::MAX, &limits).is_err());
+        assert!(still_byte_len(0, 10, &limits).is_err());
+        assert_eq!(still_byte_len(10, 20, &limits).unwrap(), 800);
     }
 }

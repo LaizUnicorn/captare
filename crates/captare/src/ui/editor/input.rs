@@ -151,10 +151,15 @@ impl Editor {
         let (shift, ctrl) = (ev.modifiers.shift, ev.modifiers.control || ev.modifiers.platform);
         let hover_changed = self.prefs.show_fps || self.hover.is_none_or(|h| (h.x as i32, h.y as i32) != (raw.x as i32, raw.y as i32));
         self.hover = Some(raw);
-        if matches!(self.drag, Some(Drag::Move { moved: false, .. })) {
+        if let Some(Drag::Move { last, moved: false }) = &self.drag
+            && (raw.x != last.x || raw.y != last.y)
+        {
             self.push_drag_undo();
             let sel = self.sel.clone();
             self.begin_live(sel, window, cx);
+            if let Some(Drag::Move { moved, .. }) = &mut self.drag {
+                *moved = true;
+            }
         }
         // A handle only clicked changes nothing: the undo step starts once it moves.
         if let Some(Drag::Handle { index, grab, moved: false, .. }) = &self.drag
@@ -219,7 +224,7 @@ impl Editor {
                 }
                 shapes_changed = true;
             }
-            Some(Drag::Move { last, moved }) => {
+            Some(Drag::Move { last, moved: true }) => {
                 let (dx, dy) = (raw.x - last.x, raw.y - last.y);
                 for &i in &self.sel {
                     if let Some(s) = self.doc.shapes.get_mut(i) {
@@ -227,9 +232,9 @@ impl Editor {
                     }
                 }
                 *last = raw;
-                *moved = true;
                 shapes_changed = true;
             }
+            Some(Drag::Move { moved: false, .. }) => {}
             Some(Drag::Handle { index, handle, from, moved: true, .. }) => {
                 // Still the same shape.
                 if let Some(s) = self.doc.shapes.get_mut(*index).filter(|s| s.id == from.id) {
@@ -481,6 +486,9 @@ impl Editor {
     }
 
     pub(super) fn set_tool(&mut self, t: Tool, cx: &mut Context<Self>) {
+        if self.drag.is_some() {
+            self.cancel_drag();
+        }
         self.finish_text(cx);
         self.menu = None;
         did!("editor: tool {t:?}");

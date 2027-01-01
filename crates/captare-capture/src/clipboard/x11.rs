@@ -182,6 +182,7 @@ fn serve(
                         transfers.remove(&(e.window, e.atom));
                     } else {
                         t.offset = end;
+                        t.started = Instant::now();
                     }
                 }
             }
