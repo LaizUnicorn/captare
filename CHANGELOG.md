@@ -3,10 +3,28 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
-## Unreleased
+## 0.1.50 - 2027-01-01
 
 ### Fixed
 
+- Annotation editor: overlapping saves can no longer overwrite newer saves, Done/Upload/auto-close
+  check for edits made during render, Copy reports success only after the clipboard write succeeds,
+  undo/redo/tool switches cancel stuck drags, text editing ends before inserting/pasting shapes,
+  zero-pixel moves no longer add phantom undo steps, and image ops use a drop guard with busy notices
+- Video player: closing cancels in-flight loads, scrub timers, and last-picture fetches, disables
+  controls, surfaces helper errors instead of silent EOF, syncs active audio with global Mute, and
+  checks image dimensions for overflow before allocating
+- Shortcut backends: macOS uses one shared listener thread and releases hotkeys on drop; KDE
+  `kglobalaccel` serializes registrations and re-checks stop after each D-Bus message
+- Recording & clipboard: each sound source of a recording can be muted on its own, Linux preserves
+  an intact first sound part if appending fails, audio-only recordings save sound even if the blank
+  video fails, X11 `INCR` transfers refresh their timeout on progress, and the CLI clipboard helper
+  reports errors cleanly on broken pipes and reaps timed-out helpers
+- Uploading HEIC, AVIF, and TIFF photos now removes location and other private metadata when
+  requested
+- Windows recording keeps going when the screen can't be captured (PC lock, Ctrl+Alt+Del, UAC)
+- Screen content outside freehand and ellipse captures is cleared instead of left in transparent pixels
+- Pressing Back during capture now captures the window under the pointer instead of a stale one
 - Building the Arch or RPM package yourself, or testing with `cargo test --release`, no
   longer changes or deletes files of the Captare you use: those tests now keep to a test
   folder, as other test runs do
@@ -31,6 +49,8 @@ About page and, when there is an update, in the update window.
 - **Multiple Regions**: where only one area is used, such as for a recording, a scrolling capture
   or text recognition, Ctrl-drag now draws a new area. Before, the earlier one stayed on screen
   and was then left out
+- macOS: fixes for Delete key, Trash, Active Window bounds, Screen Recording permission prompt,
+  app bundle/Dock/menu/reopen/Open With, key symbols, Apple Vision OCR default, and print dialog
 
 ### Removed
 

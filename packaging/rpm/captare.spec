@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.49
+Version:        0.1.50
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -90,6 +90,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Fri Jan 01 2027 Captare contributors - 0.1.50-1
+- State machine fixes, independent audio muting, photo metadata removal, multi-region/scroll fixes, macOS fixes, and cleanup
+
 * Wed Dec 30 2026 Captare contributors - 0.1.49-1
 - Fixed state machine races in recording, restart/quit, OAuth tokens, integrity checks, hotkeys, uploads, and updates
 
