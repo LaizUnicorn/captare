@@ -9,6 +9,7 @@ pub mod types;
 
 pub mod audio;
 pub mod avc;
+pub mod cfr;
 pub mod colour;
 pub mod hevc;
 pub mod demux;
@@ -19,7 +20,6 @@ pub mod gif;
 pub mod mux;
 pub mod remux;
 pub mod soundmux;
-pub mod jpeg2000;
 
 #[cfg(feature = "platform")]
 pub mod lossless;

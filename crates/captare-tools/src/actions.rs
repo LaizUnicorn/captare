@@ -208,7 +208,6 @@ mod tests {
             output_extension: None,
             extensions: vec![],
             enabled: true,
-            hidden_window: true,
         }
     }
 
@@ -224,21 +223,23 @@ mod tests {
     #[test]
     fn hostile_file_name_stays_one_argument() {
         let d = tempfile::tempdir().unwrap();
-        let input = d.path().join("; rm -rf ~ $(id) `id`.png");
+        // Only harmless commands in the name: code that hands it to a shell would run them.
+        let name = "; true $(id) `id`.png";
+        let input = d.path().join(name);
         std::fs::write(&input, b"x").unwrap();
         let marker = d.path().join("argv.txt");
-        // A tiny script that records its argument count and arguments.
-        let script = d.path().join("rec.sh");
-        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}'\n", marker.display())).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let a = action(script.to_str().unwrap(), &["--file=$input", "$name"]);
+        // A tiny script that records its argument count and arguments. `sh` reads it, so the
+        // file just written is never executed: a child forked by another test can still hold
+        // its write handle, and running it would then fail with "Text file busy".
+        std::fs::write(d.path().join("rec.sh"), "printf '%s\\n' \"$#\" \"$@\" > argv.txt\n").unwrap();
+        // Relative names work because `run` starts the program in the input's folder.
+        let a = action("/bin/sh", &["rec.sh", "--file=$input", "$name"]);
         run(&a, &input, None, Duration::from_secs(10)).unwrap();
         let rec = std::fs::read_to_string(&marker).unwrap();
         let lines: Vec<&str> = rec.lines().collect();
         assert_eq!(lines[0], "2");
         assert_eq!(lines[1], format!("--file={}", input.display()));
-        assert_eq!(lines[2], "; rm -rf ~ $(id) `id`.png");
+        assert_eq!(lines[2], name);
     }
 
     #[cfg(unix)]

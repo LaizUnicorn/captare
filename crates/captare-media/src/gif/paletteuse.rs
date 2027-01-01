@@ -1,5 +1,5 @@
 //! Maps RGB32 frames to a palette: FFmpeg's paletteuse filter (k-d tree in OkLab, colour
-//! cache, ordered and error-diffusion dithering, rectangle diff mode).
+//! cache) with the options Captare uses, `dither=bayer:bayer_scale=5:diff_mode=rectangle`.
 //!
 //! Follows FFmpeg's libavfilter/vf_paletteuse.c, libavfilter/palette.c and the AV_QSORT
 //! macro of libavutil/qsort.h.
@@ -11,39 +11,14 @@ use super::palette::{ColorTable, Lab, srgb_u8_to_oklab_int};
 use super::palettegen::rgb32_pixels;
 use crate::types::VideoFrame;
 
-/// paletteuse's `dither`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dither {
-    None,
-    /// Ordered 8x8 Bayer dithering; its strength is `bayer_scale` (0..=5).
-    Bayer,
-    Heckbert,
-    FloydSteinberg,
-    Sierra2,
-    /// FFmpeg's default.
-    Sierra2_4a,
-    Sierra3,
-    Burkes,
-    Atkinson,
-}
-
-/// paletteuse's `diff_mode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiffMode {
-    None,
-    /// Only the smallest rectangle that differs from the previous input frame is mapped; the
-    /// rest is copied from the previous output.
-    Rectangle,
-}
-
 /// A PAL8 picture: one palette index per pixel, `width` bytes per row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IndexedFrame {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
-    /// The rectangle (x, y, w, h) paletteuse actually mapped (the whole frame unless
-    /// [`DiffMode::Rectangle`] found a smaller one).
+    /// The rectangle (x, y, w, h) paletteuse actually mapped (the whole frame unless less of
+    /// it changed).
     pub changed: (u32, u32, u32, u32),
     /// The input's pts, carried over.
     pub pts: i64,
@@ -274,9 +249,7 @@ pub struct PaletteUse {
     transparency_index: i32,
     map: Vec<ColorNode>,
     cache: ColorTable,
-    dither: Dither,
     ordered_dither: [i32; 64],
-    diff_mode: DiffMode,
     last_in: Option<Vec<u32>>,
     last_out: Option<Vec<u8>>,
 }
@@ -291,24 +264,13 @@ fn clip_u8(v: i32) -> u32 {
     v.clamp(0, 255) as u32
 }
 
-#[inline]
-fn dither_color(px: u32, er: i32, eg: i32, eb: i32, scale: i32, shift: i32) -> u32 {
-    (px & 0xff00_0000)
-        | clip_u8((px >> 16 & 0xff) as i32 + (er * scale) / (1 << shift)) << 16
-        | clip_u8((px >> 8 & 0xff) as i32 + (eg * scale) / (1 << shift)) << 8
-        | clip_u8((px & 0xff) as i32 + (eb * scale) / (1 << shift))
-}
-
 impl PaletteUse {
     /// `palette`: 256 RGB32 entries as [`super::PaletteGen::palette`] gives them.
-    pub fn new(palette: [u32; 256], dither: Dither, bayer_scale: u32, diff_mode: DiffMode) -> PaletteUse {
-        let bayer_scale = bayer_scale.min(5) as i32;
+    pub fn new(palette: [u32; 256]) -> PaletteUse {
+        // Ordered 8x8 Bayer dithering at `bayer_scale=5`.
         let mut ordered_dither = [0i32; 64];
-        if dither == Dither::Bayer {
-            let delta = 1 << (5 - bayer_scale);
-            for (i, d) in ordered_dither.iter_mut().enumerate() {
-                *d = (dither_value(i as i32) >> bayer_scale) - delta;
-            }
+        for (i, d) in ordered_dither.iter_mut().enumerate() {
+            *d = (dither_value(i as i32) >> 5) - 1;
         }
         // load_palette
         let mut pal = palette;
@@ -348,9 +310,7 @@ impl PaletteUse {
             transparency_index,
             map,
             cache: ColorTable::new(),
-            dither,
             ordered_dither,
-            diff_mode,
             last_in: None,
             last_out: None,
         }
@@ -380,30 +340,15 @@ impl PaletteUse {
         e
     }
 
-    #[inline]
-    fn get_dst_color_err(&mut self, c: u32) -> (u8, i32, i32, i32) {
-        let dstx = self.color_get(c);
-        if dstx as i32 == self.transparency_index {
-            return (dstx, 0, 0, 0);
-        }
-        let dstc = self.palette[dstx as usize];
-        (
-            dstx,
-            (c >> 16 & 0xff) as i32 - (dstc >> 16 & 0xff) as i32,
-            (c >> 8 & 0xff) as i32 - (dstc >> 8 & 0xff) as i32,
-            (c & 0xff) as i32 - (dstc & 0xff) as i32,
-        )
-    }
-
     /// `apply_palette`: maps one BGRA frame.
     pub fn map(&mut self, frame: &VideoFrame) -> IndexedFrame {
         let (w, h) = (frame.width as usize, frame.height as usize);
-        let mut src = rgb32_pixels(frame);
+        let src = rgb32_pixels(frame);
         let mut out = vec![0u8; w * h];
 
         // set_processing_window
         let (mut x_start, mut y_start, mut width, mut height) = (0usize, 0usize, w, h);
-        if let (Some(prv_src), Some(prv_dst), DiffMode::Rectangle) = (&self.last_in, &self.last_out, self.diff_mode)
+        if let (Some(prv_src), Some(prv_dst)) = (&self.last_in, &self.last_out)
             && prv_src.len() == src.len()
             && w > 0
             && h > 0
@@ -431,16 +376,11 @@ impl PaletteUse {
                 out[y * w + x_end + 1..(y + 1) * w].copy_from_slice(&prv_dst[y * w + x_end + 1..(y + 1) * w]);
             }
         }
-        // last_in keeps the input as it was before error diffusion touched it.
-        let diffuses = !matches!(self.dither, Dither::None | Dither::Bayer);
-        let keep_in = if self.diff_mode == DiffMode::Rectangle && diffuses { Some(src.clone()) } else { None };
 
-        self.set_frame(&mut out, &mut src, w, x_start, y_start, width, height);
+        self.set_frame(&mut out, &src, w, x_start, y_start, width, height);
 
-        if self.diff_mode == DiffMode::Rectangle {
-            self.last_in = Some(keep_in.unwrap_or(src));
-            self.last_out = Some(out.clone());
-        }
+        self.last_in = Some(src);
+        self.last_out = Some(out.clone());
         IndexedFrame {
             width: frame.width,
             height: frame.height,
@@ -451,190 +391,31 @@ impl PaletteUse {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn set_frame(&mut self, dst: &mut [u8], src: &mut [u32], ls: usize, x_start: usize, y_start: usize, w: usize, h: usize) {
+    fn set_frame(&mut self, dst: &mut [u8], src: &[u32], ls: usize, x_start: usize, y_start: usize, w: usize, h: usize) {
         let w = w + x_start;
         let h = h + y_start;
-        let dither = self.dither;
         for y in y_start..h {
             let row = y * ls;
-            if dither == Dither::Bayer {
-                let od = &self.ordered_dither[(y & 7) << 3..((y & 7) << 3) + 8];
-                let od: [i32; 8] = od.try_into().unwrap();
-                // The last source pixel and answer per column of the 8x8 matrix: flat areas
-                // repeat every 8 pixels. Same answers as color_get, without the table.
-                let mut memo = [(u64::MAX, 0u8); 8];
-                for x in x_start..w {
-                    let px = src[row + x];
-                    let m = &mut memo[x & 7];
-                    if m.0 == px as u64 {
-                        dst[row + x] = m.1;
-                        continue;
-                    }
-                    let d = od[x & 7];
-                    let color_new = (px & 0xff00_0000)
-                        | clip_u8((px >> 16 & 0xff) as i32 + d) << 16
-                        | clip_u8((px >> 8 & 0xff) as i32 + d) << 8
-                        | clip_u8((px & 0xff) as i32 + d);
-                    let idx = self.color_get(color_new);
-                    memo[x & 7] = (px as u64, idx);
-                    dst[row + x] = idx;
-                }
-                continue;
-            }
+            let od = &self.ordered_dither[(y & 7) << 3..((y & 7) << 3) + 8];
+            let od: [i32; 8] = od.try_into().unwrap();
+            // The last source pixel and answer per column of the 8x8 matrix: flat areas
+            // repeat every 8 pixels. Same answers as color_get, without the table.
+            let mut memo = [(u64::MAX, 0u8); 8];
             for x in x_start..w {
-                let right = x + 1 < w;
-                let right2 = x + 2 < w;
-                let down = y + 1 < h;
-                let down2 = y + 2 < h;
-                let left = x > x_start;
-                let left2 = x > x_start + 1;
-                if dither == Dither::None {
-                    dst[row + x] = self.color_get(src[row + x]);
+                let px = src[row + x];
+                let m = &mut memo[x & 7];
+                if m.0 == px as u64 {
+                    dst[row + x] = m.1;
                     continue;
                 }
-                let (color, er, eg, eb) = self.get_dst_color_err(src[row + x]);
-                dst[row + x] = color;
-                let mut put = |i: usize, scale: i32, shift: i32| src[i] = dither_color(src[i], er, eg, eb, scale, shift);
-                let r = row + x;
-                let d1 = r + ls;
-                match dither {
-                    Dither::Heckbert => {
-                        if right {
-                            put(r + 1, 3, 3);
-                        }
-                        if down {
-                            put(d1, 3, 3);
-                        }
-                        if right && down {
-                            put(d1 + 1, 2, 3);
-                        }
-                    }
-                    Dither::FloydSteinberg => {
-                        if right {
-                            put(r + 1, 7, 4);
-                        }
-                        if left && down {
-                            put(d1 - 1, 3, 4);
-                        }
-                        if down {
-                            put(d1, 5, 4);
-                        }
-                        if right && down {
-                            put(d1 + 1, 1, 4);
-                        }
-                    }
-                    Dither::Sierra2 => {
-                        if right {
-                            put(r + 1, 4, 4);
-                        }
-                        if right2 {
-                            put(r + 2, 3, 4);
-                        }
-                        if down {
-                            if left2 {
-                                put(d1 - 2, 1, 4);
-                            }
-                            if left {
-                                put(d1 - 1, 2, 4);
-                            }
-                            put(d1, 3, 4);
-                            if right {
-                                put(d1 + 1, 2, 4);
-                            }
-                            if right2 {
-                                put(d1 + 2, 1, 4);
-                            }
-                        }
-                    }
-                    Dither::Sierra2_4a => {
-                        if right {
-                            put(r + 1, 2, 2);
-                        }
-                        if left && down {
-                            put(d1 - 1, 1, 2);
-                        }
-                        if down {
-                            put(d1, 1, 2);
-                        }
-                    }
-                    Dither::Sierra3 => {
-                        if right {
-                            put(r + 1, 5, 5);
-                        }
-                        if right2 {
-                            put(r + 2, 3, 5);
-                        }
-                        if down {
-                            if left2 {
-                                put(d1 - 2, 2, 5);
-                            }
-                            if left {
-                                put(d1 - 1, 4, 5);
-                            }
-                            put(d1, 5, 5);
-                            if right {
-                                put(d1 + 1, 4, 5);
-                            }
-                            if right2 {
-                                put(d1 + 2, 2, 5);
-                            }
-                            if down2 {
-                                let d2 = d1 + ls;
-                                if left {
-                                    put(d2 - 1, 2, 5);
-                                }
-                                put(d2, 3, 5);
-                                if right {
-                                    put(d2 + 1, 2, 5);
-                                }
-                            }
-                        }
-                    }
-                    Dither::Burkes => {
-                        if right {
-                            put(r + 1, 8, 5);
-                        }
-                        if right2 {
-                            put(r + 2, 4, 5);
-                        }
-                        if down {
-                            if left2 {
-                                put(d1 - 2, 2, 5);
-                            }
-                            if left {
-                                put(d1 - 1, 4, 5);
-                            }
-                            put(d1, 8, 5);
-                            if right {
-                                put(d1 + 1, 4, 5);
-                            }
-                            if right2 {
-                                put(d1 + 2, 2, 5);
-                            }
-                        }
-                    }
-                    Dither::Atkinson => {
-                        if right {
-                            put(r + 1, 1, 3);
-                        }
-                        if right2 {
-                            put(r + 2, 1, 3);
-                        }
-                        if down {
-                            if left {
-                                put(d1 - 1, 1, 3);
-                            }
-                            put(d1, 1, 3);
-                            if right {
-                                put(d1 + 1, 1, 3);
-                            }
-                            if down2 {
-                                put(d1 + ls, 1, 3);
-                            }
-                        }
-                    }
-                    Dither::None | Dither::Bayer => unreachable!(),
-                }
+                let d = od[x & 7];
+                let color_new = (px & 0xff00_0000)
+                    | clip_u8((px >> 16 & 0xff) as i32 + d) << 16
+                    | clip_u8((px >> 8 & 0xff) as i32 + d) << 8
+                    | clip_u8((px & 0xff) as i32 + d);
+                let idx = self.color_get(color_new);
+                memo[x & 7] = (px as u64, idx);
+                dst[row + x] = idx;
             }
         }
     }

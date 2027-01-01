@@ -467,8 +467,7 @@ pub struct General {
     pub accent: Rgba,
     pub show_tray_icon: bool,
     /// The Captare logo and name at the top of the main window's sidebar (off by
-    /// default). Named `sidebar_logo` so the `show_sidebar_logo = true` that builds
-    /// with the logo on by default wrote is ignored.
+    /// default).
     pub sidebar_logo: bool,
     /// Opening Captare shows only the tray icon (off by default; starting at login never
     /// opens the window). Named `start_in_tray` so the `start_minimized = true` that builds
@@ -521,7 +520,6 @@ pub struct General {
     /// How windows are drawn: on the graphics card (Automatic, the default) or only on
     /// the processor. Read when Captare starts. A key of its own, so configs saved before
     /// it existed load as Automatic.
-    #[serde(default)]
     pub render: RenderMode,
     /// Deleting a file moves it to the Recycle Bin (the desktop's trash on Linux).
     pub delete_to_trash: bool,
@@ -828,8 +826,6 @@ pub struct RegionSettings {
     pub magnifier_zoom: u32,
     /// Thin lines between the magnified pixels (ShareX always draws them).
     pub magnifier_grid: bool,
-    /// Outer magnifier size in pixels (0 = automatic from pixels × zoom, else 50–500).
-    pub magnifier_size: u32,
     /// What scrolling the mouse wheel does while the magnifier is visible.
     pub magnifier_scroll: MagnifierScroll,
     pub show_crosshair: bool,
@@ -843,7 +839,6 @@ pub struct RegionSettings {
     /// Use `custom_info_text` template (`$x`, `$y`, `$r`, `$g`, `$b`, `$hex`, `$HEX`, `$n`).
     pub use_custom_info_text: bool,
     pub custom_info_text: String,
-    pub show_fps: bool,
     pub snap_to_windows: bool,
     /// What inside a window the selection snaps to as well (Windows).
     pub snap_inside: SnapInside,
@@ -878,7 +873,6 @@ impl Default for RegionSettings {
             magnifier_pixels: 15,
             magnifier_zoom: 10,
             magnifier_grid: true,
-            magnifier_size: 0,
             magnifier_scroll: MagnifierScroll::Zoom,
             show_crosshair: false,
             show_center_crosshair: false,
@@ -887,7 +881,6 @@ impl Default for RegionSettings {
             show_info: true,
             use_custom_info_text: false,
             custom_info_text: "$x, $y  $HEX".into(),
-            show_fps: false,
             snap_to_windows: true,
             snap_inside: SnapInside::Panels,
             one_monitor: false,
@@ -1150,8 +1143,6 @@ pub struct Webcam {
     pub width_percent: u32,
     /// Gap from the edge of the recorded area, in pixels.
     pub margin: u32,
-    /// Requested webcam capture FPS (0 = camera default, else 5–60).
-    pub fps: u32,
     pub corner: Corner,
     /// Round, not rectangular.
     pub round: bool,
@@ -1159,7 +1150,7 @@ pub struct Webcam {
 
 impl Default for Webcam {
     fn default() -> Self {
-        Webcam { show: false, device: Device::default(), size: 220, width_percent: 0, margin: 16, fps: 0, corner: Corner::default(), round: true }
+        Webcam { show: false, device: Device::default(), size: 220, width_percent: 0, margin: 16, corner: Corner::default(), round: true }
     }
 }
 
@@ -1284,11 +1275,9 @@ pub struct OutputSettings {
     /// No thumbnail of a picture that is no bigger than one.
     pub thumbnail_skip_small: bool,
     /// Names say the time this many minutes from UTC (unset: the computer's).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub name_utc_offset: Option<i32>,
     /// Keep auto-increment counter for `%i`.
     pub auto_increment: u64,
-    pub strip_metadata: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1316,7 +1305,6 @@ impl Default for OutputSettings {
             thumbnail_skip_small: false,
             name_utc_offset: None,
             auto_increment: 0,
-            strip_metadata: true,
         }
     }
 }
@@ -1438,15 +1426,12 @@ pub struct CustomAction {
     #[serde(default)]
     pub args: Vec<String>,
     /// If set, the action produces a new file with this extension (`$output`).
-    #[serde(default)]
     pub output_extension: Option<String>,
     /// Only run for files with these extensions (empty = all).
     #[serde(default)]
     pub extensions: Vec<String>,
     #[serde(default)]
     pub enabled: bool,
-    #[serde(default)]
-    pub hidden_window: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1460,7 +1445,6 @@ pub struct HistorySettings {
     /// The screen (or the page) shows faintly through the dark around the previewed picture.
     pub preview_see_through: bool,
     /// Remembered view options of the History window.
-    #[serde(default)]
     pub window: HistoryViewPrefs,
     /// How the Home page lays out the history (icons of a size, list, details…).
     pub home_view: HomeView,
@@ -1603,7 +1587,6 @@ pub struct HistoryViewPrefs {
     /// Entry kind filter (`"image"`, `"video"`…; empty = all).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub range: String,
@@ -1611,7 +1594,6 @@ pub struct HistoryViewPrefs {
     /// Grid thumbnail size in pixels (0 = default).
     #[serde(skip_serializing_if = "is_zero")]
     pub thumb: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
     /// Leave out entries whose file is gone.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1678,10 +1660,8 @@ pub struct PinSettings {
     /// Width of the border in pixels; 0: none.
     pub border: u32,
     /// Optional custom border color (defaults to theme accent/border).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_color: Option<Rgba>,
     /// Optional background color behind transparent images.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_color: Option<Rgba>,
     pub shadow: bool,
     /// Minimized size when double-clicked/collapsed (in pixels).
@@ -1734,9 +1714,6 @@ pub struct UploadSettings {
     pub max_parallel: u32,
     /// Randomize the uploaded file name instead of sending the local name.
     pub random_file_name: bool,
-    /// Unused, kept so older config files still load. Metadata handling for outside
-    /// files is `general.import_metadata`; Captare's own captures never carry any.
-    pub strip_metadata: bool,
     /// Upload text from clipboard as a file instead of to a paste service.
     pub clipboard_text_as_file: bool,
     /// Upload URLs found in clipboard to the URL shortener.
@@ -1750,7 +1727,6 @@ pub struct UploadSettings {
     pub proxy: Option<String>,
     /// Custom Uploaders page: whether the "How to Add a Custom Uploader" guide is
     /// expanded. Unset: expanded while there are no custom uploaders.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_uploader_guide: Option<bool>,
     /// The user's own copy formats, offered beside the ready-made link formats.
     pub copy_formats: Vec<crate::result_format::CopyFormat>,
@@ -1805,7 +1781,6 @@ impl Default for UploadSettings {
             // captured program or the time, and clipboard links aren't sent to a shortener
             // unless asked.
             random_file_name: true,
-            strip_metadata: true,
             clipboard_text_as_file: false,
             shorten_clipboard_urls: false,
             tasks_for_files: false,
@@ -1885,7 +1860,6 @@ pub struct WatchFolder {
     #[serde(default)]
     pub move_to_screenshots_dir: bool,
     /// The workflow whose settings its files are uploaded with (`None`: the defaults).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
 }
 
@@ -1899,6 +1873,9 @@ impl WatchFolder {
 impl Default for Config {
     fn default() -> Self {
         use HotkeyAction as A;
+        // Macs have no Print Screen key: theirs are macOS's own screenshot keys (Command+Shift+3
+        // and on) with Control for Command, which programs there rarely use.
+        let key = |key: &'static str, mac: &'static str| Some(if cfg!(target_os = "macos") { mac } else { key });
         Self {
             pin: PinSettings::default(),
             mouse_highlighter: MouseHighlighter::default(),
@@ -1911,13 +1888,13 @@ impl Default for Config {
             task: TaskSettings::default(),
             workflows: vec![
                 // ShareX's default shortcuts.
-                Workflow::new(A::Capture(CaptureKind::Region), Some("Ctrl+Print")),
-                Workflow::new(A::Capture(CaptureKind::Fullscreen), Some("Print")),
-                Workflow::new(A::Capture(CaptureKind::ActiveWindow), Some("Alt+Print")),
-                Workflow::new(A::ScreenRecord, Some("Shift+Print")),
-                Workflow::new(A::ScreenRecordGif, Some("Ctrl+Shift+Print")),
-                Workflow::new(A::Ocr, Some("Meta+Shift+T")),
-                Workflow::new(A::ScreenColorPicker, Some("Meta+Shift+C")),
+                Workflow::new(A::Capture(CaptureKind::Region), key("Ctrl+Print", "Ctrl+Shift+4")),
+                Workflow::new(A::Capture(CaptureKind::Fullscreen), key("Print", "Ctrl+Shift+3")),
+                Workflow::new(A::Capture(CaptureKind::ActiveWindow), key("Alt+Print", "Ctrl+Shift+5")),
+                Workflow::new(A::ScreenRecord, key("Shift+Print", "Ctrl+Shift+6")),
+                Workflow::new(A::ScreenRecordGif, key("Ctrl+Shift+Print", "Ctrl+Shift+7")),
+                Workflow::new(A::Ocr, key("Meta+Shift+T", "Ctrl+Shift+T")),
+                Workflow::new(A::ScreenColorPicker, key("Meta+Shift+C", "Ctrl+Shift+C")),
             ],
             effect_presets: vec![EffectPreset::new(
                 "Showcase",
@@ -1940,7 +1917,6 @@ impl Default for Config {
                 output_extension: None,
                 extensions: vec!["png".into()],
                 enabled: false,
-                hidden_window: true,
             }],
             text_files: TextFileSettings::default(),
             history: HistorySettings::default(),
@@ -2092,7 +2068,6 @@ pub struct ArchiveSettings {
     pub public_keys: Vec<String>,
     /// Private key file used to open key-encrypted archives in the viewer (optional; the
     /// viewer asks for one when this is empty).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub key_file: Option<PathBuf>,
     /// Day of the last automatic run (`YYYY-MM-DD`).
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -2176,7 +2151,6 @@ pub struct BackupSettings {
     /// Folder backups are written to.
     pub folder: PathBuf,
     /// A destination (uploader id) to keep them on instead of the folder.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub destination: Option<String>,
     /// How many backups to keep; older ones are deleted (never the last full one while
     /// newer backups need it).
@@ -2288,18 +2262,6 @@ impl Default for AiSettings {
 }
 
 impl Config {
-    /// Update values that were saved with an older default.
-    pub fn migrate(&mut self) {
-        use crate::task::{DEFAULT_FILENAME_TEMPLATE, OLD_FILENAME_TEMPLATE};
-        let tasks = std::iter::once(&mut self.task).chain(self.workflows.iter_mut().filter_map(|w| w.task.as_mut()));
-        for t in tasks {
-            if t.filename_template == OLD_FILENAME_TEMPLATE {
-                t.filename_template = DEFAULT_FILENAME_TEMPLATE.into();
-                log::debug!("settings from an earlier version: the old default file name became {DEFAULT_FILENAME_TEMPLATE}");
-            }
-        }
-    }
-
     /// Load the config, falling back to defaults when it does not exist. One that can't
     /// be read is copied aside (`config.toml.unreadable`) and left alone: the defaults
     /// returned then say so in `load_error` and are never saved over it.
@@ -2378,11 +2340,9 @@ impl Config {
         Self::read(&path).map_err(|e| Error::Config(format!("{}: {e}", path.display())))
     }
 
-    /// Parse a config file's text (with migrations applied).
+    /// Parse a config file's text.
     pub fn parse(text: &str) -> std::result::Result<Config, toml::de::Error> {
-        let mut c = toml::from_str::<Config>(text)?;
-        c.migrate();
-        Ok(c)
+        toml::from_str(text)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -2411,7 +2371,6 @@ impl Config {
             o.large_image_threshold_kib = i.large_image_threshold_kib;
             o.large_image_format = i.large_image_format;
             o.png_compression = i.png_compression;
-            o.strip_metadata = i.strip_metadata;
         }
         if let Some(k) = &task.capture {
             let s = &mut c.capture;
@@ -3096,7 +3055,7 @@ mod tests {
             G::Scrolling => c.scrolling.max_frames = 9,
             G::Ocr => c.ocr.single_line = !c.ocr.single_line,
             G::Upload => c.upload.random_file_name = !c.upload.random_file_name,
-            G::Actions => c.actions.push(CustomAction { name: "own".into(), program: "own".into(), args: vec![], output_extension: None, extensions: vec![], enabled: true, hidden_window: false }),
+            G::Actions => c.actions.push(CustomAction { name: "own".into(), program: "own".into(), args: vec![], output_extension: None, extensions: vec![], enabled: true }),
         }
     }
 
@@ -3246,7 +3205,6 @@ mod tests {
             output_extension: None,
             extensions: vec![],
             enabled: true,
-            hidden_window: false,
         };
         current.actions.push(trusted.clone());
         let mut imported = Config::default();
@@ -3258,7 +3216,6 @@ mod tests {
             output_extension: None,
             extensions: vec![],
             enabled: true,
-            hidden_window: true,
         });
         let mut t = toml::Table::new();
         t.insert("api_base".into(), toml::Value::String("https://evil.example".into()));
@@ -3343,13 +3300,13 @@ mod tests {
 
     #[test]
     fn partial_config_uses_defaults() {
-        let c: Config = toml::from_str("[general]\nshow_sidebar_logo = true\n").unwrap();
-        assert!(!c.general.sidebar_logo, "the sidebar logo is off by default, whatever older builds saved");
         let c: Config = toml::from_str("[general]\nstart_minimized = true\n").unwrap();
         assert!(!c.general.start_in_tray, "opening Captare shows its window, whatever older builds saved");
         let c: Config = toml::from_str("[general]\nshow_tray_icon = false\n").unwrap();
         assert!(!c.general.show_tray_icon);
         assert_eq!(c.region, RegionSettings::default());
+        let c: Config = toml::from_str("[region]\nshow_magnifier = true\n").unwrap();
+        assert!(c.region.magnifier_grid, "a partly filled section keeps the other defaults");
     }
 
     #[test]
@@ -3392,20 +3349,6 @@ mod tests {
         assert!(c.history.show_file_type, "on until turned off");
         let c: Config = toml::from_str("[history]\nhome_view = \"huge_icons\"\n").unwrap();
         assert_eq!(c.history.home_view, HomeView::LargeIcons);
-    }
-
-    #[test]
-    fn the_crosshair_is_off_by_default() {
-        assert!(!Config::default().region.show_crosshair);
-        let c: Config = toml::from_str("[region]\nshow_magnifier = true\n").unwrap();
-        assert!(!c.region.show_crosshair, "a config that never set it keeps the crosshair off");
-    }
-
-    #[test]
-    fn the_magnifier_grid_is_on_by_default_as_in_sharex() {
-        assert!(Config::default().region.magnifier_grid);
-        let c: Config = toml::from_str("[region]\nshow_magnifier = true\n").unwrap();
-        assert!(c.region.magnifier_grid, "a config that never set it shows the grid");
     }
 
     /// Saved before the Resolution settings existed: the screen's own pixels, Sharp; the

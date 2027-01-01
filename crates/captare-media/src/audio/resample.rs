@@ -148,7 +148,6 @@ struct Polyphase {
     src_incr: i64,
     dst_incr_div: i64,
     dst_incr_mod: i64,
-    linear: bool,
 }
 
 impl Polyphase {
@@ -188,7 +187,6 @@ impl Polyphase {
             src_incr,
             dst_incr_div,
             dst_incr_mod,
-            linear: true,
         })
     }
 }
@@ -621,20 +619,6 @@ fn build_matrix(in_mask: u64, out_mask: u64, mix: MixLevels) -> Box<[[f64; NAMED
     m
 }
 
-/// The matrix for float samples and FFmpeg's default layout of `in_ch` channels.
-fn default_matrix(in_ch: usize, out_ch: usize) -> Result<Option<Vec<Vec<f32>>>> {
-    mix_matrix((in_ch, 0), (out_ch, 0), None, i32::MAX as f64)
-}
-
-/// Mixes interleaved audio of `in_ch` channels into stereo with swresample's default
-/// matrix (centre and surrounds at -3 dB, LFE dropped; mono goes to both sides at -3 dB).
-pub fn downmix_to_stereo(samples: &[f32], channels: usize) -> Result<Vec<f32>> {
-    match default_matrix(channels, 2)? {
-        None => Ok(samples.to_vec()),
-        Some(m) => Ok(apply_matrix(&m, samples, channels, false)),
-    }
-}
-
 /// `middle_first`: the centre and the LFE are added up before the rest (`mix6to2` and
 /// `mix8to2`), which rounds differently.
 fn apply_matrix(m: &[Vec<f32>], samples: &[f32], in_ch: usize, middle_first: bool) -> Vec<f32> {
@@ -663,10 +647,7 @@ fn apply_matrix(m: &[Vec<f32>], samples: &[f32], in_ch: usize, middle_first: boo
 /// giving the samples ffmpeg's `aresample` gives.
 #[derive(Debug, Clone)]
 pub struct Resampler {
-    in_rate: u32,
-    out_rate: u32,
     in_channels: usize,
-    out_channels: usize,
     matrix: Option<Vec<Vec<f32>>>,
     middle_first: bool,
     resample_first: bool,
@@ -683,24 +664,13 @@ pub struct Resampler {
 impl Resampler {
     /// Same channel count in and out.
     pub fn new(in_rate: u32, out_rate: u32, channels: usize) -> Result<Resampler> {
-        Resampler::with_channels(in_rate, out_rate, channels, channels)
+        Resampler::mixing((in_rate, channels, 0), (out_rate, channels, 0), None, false)
     }
 
-    /// `out_channels` is either `in_channels` or 2 (downmix or mono upmix), for float
-    /// samples and FFmpeg's default layout of `in_channels`.
-    pub fn with_channels(in_rate: u32, out_rate: u32, in_channels: usize, out_channels: usize) -> Result<Resampler> {
-        Resampler::with_layout(in_rate, out_rate, in_channels, 0, out_channels, false)
-    }
-
-    /// As `with_channels`, with the input's channel positions (`in_mask`, FFmpeg's channel
-    /// bits in the order of the samples; 0 when unknown) and `int_output` when the mixed
-    /// samples are made 16-bit, where swresample scales the mix so it can't clip.
-    pub fn with_layout(in_rate: u32, out_rate: u32, in_channels: usize, in_mask: u64, out_channels: usize, int_output: bool) -> Result<Resampler> {
-        Resampler::mixing((in_rate, in_channels, in_mask), (out_rate, out_channels, 0), None, int_output)
-    }
-
-    /// As `with_layout`, into the positions `out_mask` (0: stereo, or the input's own) and
-    /// mixed with the levels the sound itself asks for.
+    /// From the input's channel positions `in_mask` (FFmpeg's channel bits in the order of the
+    /// samples; 0 when unknown) into the positions `out_mask` (0: stereo, or the input's own),
+    /// mixed with the levels the sound itself asks for. `int_output` says the mixed samples are
+    /// made 16-bit, where swresample scales the mix so it can't clip.
     pub fn mixing((in_rate, in_channels, in_mask): (u32, usize, u64), (out_rate, out_channels, out_mask): (u32, usize, u64), mix: Option<MixLevels>, int_output: bool) -> Result<Resampler> {
         ensure!(in_rate > 0 && out_rate > 0, "invalid sample rate");
         ensure!(in_channels > 0 && out_channels > 0, "invalid channel count");
@@ -718,10 +688,7 @@ impl Resampler {
         let res_ch = if resample_first { in_channels } else { out_channels };
         let index = pp.as_ref().map(|p| -p.phase_count * ((p.filter_length as i64 - 1) / 2)).unwrap_or(0);
         Ok(Resampler {
-            in_rate,
-            out_rate,
             in_channels,
-            out_channels,
             matrix,
             middle_first,
             resample_first,
@@ -732,18 +699,6 @@ impl Resampler {
             frac: 0,
             flushed: false,
         })
-    }
-
-    pub fn in_rate(&self) -> u32 {
-        self.in_rate
-    }
-
-    pub fn out_rate(&self) -> u32 {
-        self.out_rate
-    }
-
-    pub fn out_channels(&self) -> usize {
-        self.out_channels
     }
 
     /// Feeds interleaved samples (`in_channels` per frame); returns the interleaved output
@@ -836,7 +791,7 @@ impl Resampler {
         if n == 0 {
             return Vec::new();
         }
-        let linear = p.linear && (self.frac != 0 || p.dst_incr_mod != 0);
+        let linear = self.frac != 0 || p.dst_incr_mod != 0;
         let ch = self.buf.len();
         let mut out = vec![0f32; n * ch];
         let mut consumed = 0usize;
@@ -1019,7 +974,7 @@ mod tests {
             args.extend(["-f", "f32le", "-"]);
             let theirs = f32s(&ff.run(&args));
 
-            let mut r = Resampler::with_channels(in_rate, out_rate, in_ch, out_ch).unwrap();
+            let mut r = Resampler::mixing((in_rate, in_ch, 0), (out_rate, out_ch, 0), None, false).unwrap();
             let mut ours = Vec::new();
             // Uneven chunks, like decoded frames.
             let mut pos = 0;
@@ -1044,7 +999,7 @@ mod tests {
 
     #[test]
     fn downmix_51() {
-        let m = default_matrix(6, 2).unwrap().unwrap();
+        let m = mix_matrix((6, 0), (2, 0), None, i32::MAX as f64).unwrap().unwrap();
         let k = std::f32::consts::FRAC_1_SQRT_2;
         assert_eq!(m[0], vec![1.0, 0.0, k, 0.0, k, 0.0]);
         assert_eq!(m[1], vec![0.0, 1.0, k, 0.0, 0.0, k]);

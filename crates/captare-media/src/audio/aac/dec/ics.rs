@@ -88,7 +88,6 @@ impl AacDecoder {
             ics.window_sequence[0] = gb.get(2) as u8;
             ics.use_kb_window[1] = ics.use_kb_window[0];
             ics.use_kb_window[0] = gb.get1() as u8;
-            ics.prev_num_window_groups = ics.num_window_groups.max(1);
             ics.num_window_groups = 1;
             ics.group_len[0] = 1;
         }

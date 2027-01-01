@@ -113,13 +113,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "jpeg2000"
-path = "fuzz_targets/jpeg2000.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "heif"
 path = "fuzz_targets/heif.rs"
 test = false

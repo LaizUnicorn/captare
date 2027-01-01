@@ -75,6 +75,18 @@ fn adapter_output(index: u32) -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
     }
 }
 
+/// The Windows name of output `index` of the first adapter (`\\.\DISPLAY1`).
+pub fn output_name(index: u32) -> Result<[u16; 32]> {
+    let (_, output) = adapter_output(index)?;
+    // SAFETY: a valid output.
+    Ok(unsafe { output.GetDesc() }?.DeviceName)
+}
+
+/// The number the output named `name` has now.
+pub fn output_named(name: &[u16; 32]) -> Option<u32> {
+    (0..).map_while(|i| output_name(i).ok().map(|n| (i, n))).find(|(_, n)| n == name).map(|(i, _)| i)
+}
+
 /// A Direct3D 11 device on `adapter` that can also run the video processor and hardware
 /// encoders.
 pub fn device(adapter: &IDXGIAdapter) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
@@ -146,10 +158,6 @@ impl Dda {
             have_frame: false,
             pointer: Pointer::default(),
         })
-    }
-
-    pub fn area(&self) -> Area {
-        self.area
     }
 
     /// Wait up to `timeout_ms` for a new desktop picture.
@@ -249,12 +257,6 @@ impl Dda {
             draw_pointer(out, w, h, self.pointer.x - self.area.x, self.pointer.y - self.area.y, &self.pointer.shape, &self.pointer.info);
         }
         Ok(())
-    }
-
-    /// The current picture on the graphics card (without the pointer: [`Dda::pointer_patch`]
-    /// gives what to draw over it).
-    pub fn texture(&self) -> &ID3D11Texture2D {
-        &self.frame
     }
 }
 

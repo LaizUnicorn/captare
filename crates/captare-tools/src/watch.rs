@@ -116,10 +116,55 @@ struct Folder {
     failures: u32,
 }
 
+/// Which file it is, whatever its name: its device and inode.
+type FileId = (u64, u64);
+
+/// The identity of the file `m` is of. Only macOS needs it: its rename events don't say which
+/// two names belong together, the others' do.
+#[cfg(target_os = "macos")]
+fn file_id(m: &std::fs::Metadata) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    Some((m.dev(), m.ino()))
+}
+#[cfg(not(target_os = "macos"))]
+fn file_id(_: &std::fs::Metadata) -> Option<FileId> {
+    None
+}
+
+/// A file that is not new.
+#[derive(Default)]
+struct Seen {
+    /// When it went away.
+    gone: Option<Instant>,
+    id: Option<FileId>,
+    /// The file that had this name before (a save puts a new one in its place), and until when
+    /// it was there: it may turn up under another name.
+    before: Option<(FileId, Instant)>,
+}
+
+impl Seen {
+    fn new(id: Option<FileId>) -> Seen {
+        Seen { id, ..Default::default() }
+    }
+
+    /// It is there, as the file `id`.
+    fn there(&mut self, id: Option<FileId>) {
+        self.gone = None;
+        if self.id != id {
+            self.before = self.id.map(|old| (old, Instant::now()));
+            self.id = id;
+        }
+    }
+
+    fn is(&self, id: FileId) -> bool {
+        self.id == Some(id) || self.before.is_some_and(|(old, t)| old == id && t.elapsed() < SAVE_WINDOW)
+    }
+}
+
 /// Files that are not new: there when watching started, or reported already. A file that
 /// went away is kept for [`SAVE_WINDOW`], with the time it went.
 #[derive(Default)]
-struct Known(HashMap<PathBuf, Option<Instant>>, Option<Instant>);
+struct Known(HashMap<PathBuf, Seen>, Option<Instant>);
 
 impl Known {
     /// Drop the files gone longer than [`SAVE_WINDOW`]. Only looks through them when one
@@ -128,8 +173,8 @@ impl Known {
         if self.1.is_none_or(|due| due > Instant::now()) {
             return;
         }
-        self.0.retain(|_, gone| gone.is_none_or(|t| t.elapsed() < SAVE_WINDOW));
-        self.1 = self.0.values().flatten().min().map(|t| *t + SAVE_WINDOW);
+        self.0.retain(|_, s| s.gone.is_none_or(|t| t.elapsed() < SAVE_WINDOW));
+        self.1 = self.0.values().filter_map(|s| s.gone).min().map(|t| t + SAVE_WINDOW);
     }
 
     /// `root` is watched (again): forget its files that went while it wasn't.
@@ -143,13 +188,32 @@ impl Known {
         let now = Instant::now();
         let due = now + SAVE_WINDOW;
         self.1 = Some(self.1.map_or(due, |d| d.min(due)));
-        if let Some(g) = self.0.get_mut(p) {
-            g.get_or_insert(now);
+        if let Some(s) = self.0.get_mut(p) {
+            s.gone.get_or_insert(now);
         } else {
-            for (_, g) in self.0.iter_mut().filter(|(k, _)| k.starts_with(p)) {
-                g.get_or_insert(now);
+            for (_, s) in self.0.iter_mut().filter(|(k, _)| k.starts_with(p)) {
+                s.gone.get_or_insert(now);
             }
         }
+    }
+
+    /// `p`, a name not known yet, is a known file under a new name (see [`file_id`]).
+    fn renamed(&mut self, p: &Path, m: &std::fs::Metadata) -> bool {
+        let Some(id) = file_id(m).filter(|_| !self.0.contains_key(p)) else { return false };
+        let names: Vec<PathBuf> = self.0.iter().filter(|(_, s)| s.is(id)).map(|(k, _)| k.clone()).collect();
+        let lower = |p: &Path| p.to_string_lossy().to_lowercase();
+        for old in names {
+            if !std::fs::symlink_metadata(&old).is_ok_and(|m| file_id(&m) == Some(id)) {
+                return true;
+            }
+            // Still there under the old name: a second name for it (a hard link) is new, but
+            // most Macs' disks also find a file whose name only changed its case by the old one.
+            if lower(&old) == lower(p) {
+                self.0.remove(&old);
+                return true;
+            }
+        }
+        false
     }
 
     /// Remember the files in `dir` that would be reported if they were new.
@@ -171,7 +235,8 @@ impl Known {
             if t.is_dir() && cfg.recursive && !name.starts_with('.') && depth < MAX_DEPTH {
                 self.add_existing(&e.path(), cfg, stop, depth + 1);
             } else if t.is_file() && !is_temp(&name) && matches_filter(&cfg.filter, &name) {
-                self.0.insert(e.path(), None);
+                let id = if cfg!(target_os = "macos") { e.metadata().ok().and_then(|m| file_id(&m)) } else { None };
+                self.0.insert(e.path(), Seen::new(id));
             }
         }
     }
@@ -326,6 +391,10 @@ impl FolderWatcher {
                         continue;
                     }
                     let rename = match ev.kind {
+                        // FSEvents (macOS) doesn't say which side of a rename this is, or what the
+                        // other one is. The old name is gone, which is handled below; the new one
+                        // is told from a new file by `Known::renamed`.
+                        EventKind::Modify(ModifyKind::Name(RenameMode::Any)) => Some(RenameMode::To),
                         EventKind::Modify(ModifyKind::Name(m)) => Some(m),
                         _ => None,
                     };
@@ -355,6 +424,7 @@ impl FolderWatcher {
                             known.add_existing(&p, folder, &stop2, 0);
                             continue;
                         }
+                        let was_known = was_known || known.renamed(&p, &meta);
                         if appeared && !meta.is_dir() {
                             let why = if !meta.is_file() {
                                 Some("it is a link")
@@ -378,10 +448,11 @@ impl FolderWatcher {
                         if !meta.is_file() || is_temp(&name) || !matches_filter(&folder.filter, &name) || !inside_root(root, &p) {
                             continue;
                         }
-                        if let Some(gone) = known.0.get_mut(&p) {
-                            *gone = None;
+                        if let Some(seen) = known.0.get_mut(&p) {
+                            seen.there(file_id(&meta));
                         } else if was_known {
-                            known.0.insert(p, None);
+                            pending.remove(&p);
+                            known.0.insert(p, Seen::new(file_id(&meta)));
                         } else {
                             if !pending.contains_key(&p) {
                                 log::debug!("{} appeared; waiting until it is complete", p.display());
@@ -399,7 +470,7 @@ impl FolderWatcher {
                             st.changed = now;
                             true
                         } else if now.duration_since(st.changed) >= SETTLE {
-                            ready.push(p.clone());
+                            ready.push((p.clone(), file_id(&m)));
                             false
                         } else {
                             true
@@ -410,9 +481,9 @@ impl FolderWatcher {
                         false
                     }
                 });
-                for p in ready {
+                for (p, id) in ready {
                     log::info!("new file in a watch folder: {}", p.display());
-                    known.0.insert(p.clone(), None);
+                    known.0.insert(p.clone(), Seen::new(id));
                     on_new_file(p);
                 }
             }
@@ -450,7 +521,7 @@ mod tests {
     #[test]
     fn gone_files_are_only_looked_through_when_one_is_due() {
         let mut k = Known::default();
-        k.0.insert(PathBuf::from("a"), None);
+        k.0.insert(PathBuf::from("a"), Seen::default());
         k.forget_gone();
         assert!(k.1.is_none());
         k.gone(Path::new("a"));
@@ -458,7 +529,7 @@ mod tests {
         k.forget_gone();
         assert!(k.0.contains_key(Path::new("a")), "kept inside the save window");
         k.1 = Some(Instant::now());
-        k.0.insert(PathBuf::from("a"), Some(Instant::now() - SAVE_WINDOW));
+        k.0.insert(PathBuf::from("a"), Seen { gone: Some(Instant::now() - SAVE_WINDOW), ..Default::default() });
         k.forget_gone();
         assert!(k.0.is_empty() && k.1.is_none());
     }
@@ -556,6 +627,58 @@ mod tests {
         std::fs::write(p("x.part"), b"download").unwrap();
         std::fs::rename(p("x.part"), p("x.zip")).unwrap();
         assert_eq!(rx.recv_timeout(SOON).unwrap(), "x.zip");
+    }
+
+    #[test]
+    fn a_known_file_with_its_old_name_in_use_is_not_new() {
+        let d = tempfile::tempdir().unwrap();
+        let p = |n: &str| d.path().join(n);
+        for n in ["notes.txt", "photo.png"] {
+            std::fs::write(p(n), b"old").unwrap();
+        }
+        let (_w, rx, _) = watch(vec![folder(d.path(), "")], 1);
+        // Saved with a backup beside it: the old name is there again at once.
+        std::fs::rename(p("notes.txt"), p("notes.bak")).unwrap();
+        std::fs::write(p("notes.txt"), b"new text").unwrap();
+        // Where case doesn't matter, the old name still finds the file.
+        std::fs::rename(p("photo.png"), p("Photo.png")).unwrap();
+        assert_eq!(rx.recv_timeout(QUIET), Err(mpsc::RecvTimeoutError::Timeout));
+    }
+
+    #[test]
+    fn a_file_moved_in_after_a_known_one_left_is_new() {
+        let (d, away) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(d.path().join("old.png"), b"old").unwrap();
+        std::fs::write(away.path().join("new.png"), b"new").unwrap();
+        let (_w, rx, _) = watch(vec![folder(d.path(), "")], 1);
+        std::fs::rename(d.path().join("old.png"), away.path().join("old.png")).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        std::fs::rename(away.path().join("new.png"), d.path().join("new.png")).unwrap();
+        assert_eq!(rx.recv_timeout(SOON).unwrap(), "new.png");
+        assert!(rx.recv_timeout(QUIET).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_renamed_file_is_told_by_its_identity() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        let meta = |p: &Path| std::fs::symlink_metadata(p).unwrap();
+        std::fs::write(&a, b"1").unwrap();
+        let mut k = Known::default();
+        k.0.insert(a.clone(), Seen::new(file_id(&meta(&a))));
+        assert!(!k.renamed(&a, &meta(&a)), "the name it is known by");
+        std::fs::hard_link(&a, &b).unwrap();
+        assert!(!k.renamed(&b, &meta(&b)), "a second name for it");
+        std::fs::remove_file(&b).unwrap();
+        std::fs::rename(&a, &b).unwrap();
+        assert!(k.renamed(&b, &meta(&b)));
+        // Another file took the old name.
+        std::fs::write(&a, b"2").unwrap();
+        k.0.get_mut(&a).unwrap().there(file_id(&meta(&a)));
+        assert!(k.renamed(&b, &meta(&b)));
+        k.0.get_mut(&a).unwrap().before.as_mut().unwrap().1 -= SAVE_WINDOW;
+        assert!(!k.renamed(&b, &meta(&b)), "too long ago");
     }
 
     #[test]

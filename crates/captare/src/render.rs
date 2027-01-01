@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use captare_core::config::RenderMode;
 
 /// Whether this system's backend offers the choice (Windows and Linux).
-pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux", target_os = "freebsd"));
+pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
 
 /// Environment variable that overrides the saved choice for one run: `cpu` or `automatic`.
 pub const OVERRIDE_ENV: &str = "CAPTARE_RENDER";
@@ -41,9 +41,9 @@ pub fn apply() {
     }
     #[cfg(windows)]
     gpui_ce_windows::set_cpu_rendering(cpu);
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[cfg(target_os = "linux")]
     gpui_ce_wgpu::set_cpu_rendering(cpu);
-    #[cfg(not(any(windows, target_os = "linux", target_os = "freebsd")))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = cpu;
 }
 
@@ -81,11 +81,6 @@ pub fn renderer_label(window: &gpui::Window) -> String {
 /// that started it).
 pub fn can_restart() -> bool {
     !matches!(crate::updater::install_kind(), crate::updater::InstallKind::Flatpak)
-}
-
-/// Start Captare again and quit this one (asking first when edits would be lost).
-pub fn restart(cx: &mut gpui::App) {
-    crate::app::ask_then_restart(cx);
 }
 
 #[cfg(test)]

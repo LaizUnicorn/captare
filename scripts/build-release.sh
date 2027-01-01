@@ -26,9 +26,14 @@ cd "$ROOT"
 cargo build --release -p captare "$@"
 # Captare's media helper, which every package puts beside it (see install.sh). Built on its
 # own: built together with captare, the codecs it links would end up in captare too.
-cargo build --release -p captare-media --features worker --bin captare-media "$@"
+# It has no macOS reader yet.
+BINS="captare"
+if [ "$(uname)" != Darwin ]; then
+  cargo build --release -p captare-media --features worker --bin captare-media "$@"
+  BINS="captare captare-media"
+fi
 # Refuse binaries that still name the home folder.
-for name in captare captare-media; do
+for name in $BINS; do
   BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/$name"
   [ -f "$BIN" ] || { echo "error: no $BIN after the build" >&2; exit 1; }
   if grep -a -q -F "$HOME/" "$BIN"; then

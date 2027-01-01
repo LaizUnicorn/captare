@@ -89,6 +89,12 @@ pub fn build(t: &Target) {
     if asm_arm {
         h.push_str("#define AS_ARCH_LEVEL armv8.2-a\n#ifndef PIC\n#define PIC 3\n#endif\n");
     }
+    // Mach-O symbols start with an underscore; the assembly adds it with PREFIX (meson sets it
+    // only there).
+    let prefix = t.os == "macos";
+    if prefix {
+        h.push_str("#define PREFIX 1\n");
+    }
     if t.windows() {
         h.push_str("#define _WIN32_WINNT 0x0601\n#define UNICODE 1\n#define _UNICODE 1\n#define __USE_MINGW_ANSI_STDIO 1\n#define _CRT_DECLARE_NONSTDC_NAMES 1\n");
         if t.msvc() {
@@ -159,7 +165,10 @@ pub fn build(t: &Target) {
             files.extend(X86_8.iter().chain(X86_16).map(|f| format!("{f}_{isa}")));
         }
         let files: Vec<(PathBuf, Vec<String>)> = files.iter().map(|f| (src.join("x86").join(f).with_extension("asm"), vec![])).collect();
-        let flags = vec!["-f".into(), t.nasm_format().into(), format!("-I{}/", src.display()), format!("-I{}/", cfg.display())];
+        let mut flags = vec!["-f".into(), t.nasm_format().into(), format!("-I{}/", src.display()), format!("-I{}/", cfg.display())];
+        if prefix {
+            flags.push("-DPREFIX".into());
+        }
         objs.extend(nasm(t, &cfg.join("asm"), &files, &flags));
     } else if asm_arm {
         let mut b = cc::Build::new();

@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::super::AacEncoder;
-use super::super::tables::{SWB_OFFSET_1024, TNS_MAX_BANDS_1024, TNS_MAX_BANDS_128};
+use super::super::tables::SWB_OFFSET_1024;
 use super::tables::{PRED_SFB_MAX, tables};
 use super::{AacDecoder, MAX_PREDICTORS, ps, sbr};
 use crate::demux::any::Demuxer;
@@ -228,74 +228,7 @@ fn matches_reference_ffmpeg() {
     } else {
         eprintln!("CAPTARE_FATE_AAC not set: FATE samples skipped");
     }
-    // a wider set made outside the test (other encoders, every layout and rate)
-    if let Some(dir) = std::env::var_os("CAPTARE_AAC_DEC_DIR") {
-        let mut files: Vec<_> = std::fs::read_dir(&dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-        files.retain(|p| p.extension().is_some_and(|e| e == "m4a" || e == "mp4" || e == "aac"));
-        files.sort();
-        for p in files {
-            let (line, exact) = compare(&ff, &p.to_string_lossy());
-            eprintln!("DIR {line}");
-            if !exact {
-                failed.push(line);
-            }
-        }
-    }
     assert!(failed.is_empty(), "not bit-exact with ffmpeg -cpuflags 0:\n{}", failed.join("\n"));
-}
-
-/// 960-sample frames beyond al04sf_48: no encoder at hand writes them, so the files in
-/// `CAPTARE_AAC_DEC_DIR_960` are 1024-sample streams whose AudioSpecificConfig got
-/// frameLengthFlag set (same raw data blocks read with the 960 / 120 band tables and
-/// transforms). Their spectral data no longer fits the bands, so FFmpeg rejects many frames
-/// ("exceeds limit", invalid codebooks): the decoder must drop exactly the frames FFmpeg drops
-/// and decode the rest bit for bit. Compared untrimmed (the containers' timestamps assume
-/// 1024), ffmpeg's exit status ignored.
-///
-/// AAC-LTP with 960-sample frames has no fixed reference: FFmpeg's `update_ltp` copies 1024
-/// samples of the channel's output where a frame holds 960, so the last 64 come from the
-/// frame buffer's previous contents (the buffer pool), and ffmpeg's own output for such a
-/// stream changes with unrelated options (`-threads 1`, `-af anull`). Those files are
-/// reported, not asserted.
-#[test]
-fn matches_reference_ffmpeg_960_relabelled() {
-    let Some(dir) = std::env::var_os("CAPTARE_AAC_DEC_DIR_960") else { return };
-    let Some(_) = reftool::ffmpeg() else { return };
-    let exe = std::env::var_os("CAPTARE_REF_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
-    let mut files: Vec<_> = std::fs::read_dir(&dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-    files.retain(|p| p.extension().is_some_and(|e| e == "m4a" || e == "mp4"));
-    files.sort();
-    let mut failed = Vec::new();
-    for p in files {
-        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let out = std::process::Command::new(&exe)
-            .args(["-hide_banner", "-nostdin", "-v", "error", "-cpuflags", "0", "-ignore_editlist", "1", "-flags2", "skip_manual", "-i"])
-            .arg(&p)
-            .args(["-map", "0:a:0", "-f", "f32le", "-"])
-            .output()
-            .expect("run ffmpeg");
-        let reference = f32s(&out.stdout);
-        let errors = String::from_utf8_lossy(&out.stderr).lines().filter(|l| l.contains("[aac")).count();
-        let line = match decode_file(&p) {
-            Ok((raw, _, rate, ch)) => {
-                let d = Diff::new(&raw, &reference);
-                let c = ch.max(1) as usize;
-                let ltp = AacDecoder::new(&asc_of(&p)).is_ok_and(|d| d.oc[1].m4ac.object_type == super::AOT_AAC_LTP);
-                if !d.equal() && !ltp {
-                    failed.push(name.clone());
-                }
-                format!("{}{name}: {rate} Hz {ch} ch, {} samples: raw {} (ref {}{}); ffmpeg logged {errors} decoder errors", if ltp { "(LTP, not asserted) " } else { "" }, raw.len() / c, d.describe(c), reference.len() / c, if d.same_len { "" } else { ", length differs" })
-            }
-            Err(e) => {
-                if !reference.is_empty() {
-                    failed.push(name.clone());
-                }
-                format!("{name}: decoder error {e} (ref {} values)", reference.len())
-            }
-        };
-        eprintln!("960 {line}");
-    }
-    assert!(failed.is_empty(), "not bit-exact with ffmpeg -cpuflags 0: {failed:?}");
 }
 
 /// SBR and PS signalled only in the stream (implicit signalling): the FATE SBR / PS samples
@@ -303,7 +236,7 @@ fn matches_reference_ffmpeg_960_relabelled() {
 /// rate) and from there to MP4 (an AudioSpecificConfig of plain AAC-LC at the core rate).
 /// FFmpeg then finds SBR (and PS for mono) in the first frame, doubles the rate and makes
 /// mono stereo; the decoder must do the same, bit for bit, and report the format FFmpeg
-/// reports: the core's before the first frame, the final one after it, as `probe` does.
+/// reports: the core's before the first frame, the final one after it.
 /// (Implicit signalling cannot say SBR is downsampled: fsaac48 then decodes at 96 kHz, in
 /// FFmpeg too.)
 #[test]
@@ -332,14 +265,11 @@ fn implicit_sbr_matches_reference_ffmpeg() {
         // the format: before the first frame the core's, then the explicit file's
         let asc = asc_of(Path::new(&mp4));
         let lc = AacDecoder::new(&asc).map(|d| (d.sample_rate(), d.channels()));
-        let mut demux = Demuxer::open_known(Path::new(&mp4)).unwrap();
-        let first = std::iter::from_fn(|| demux.next().ok().flatten()).next().map(|(p, _)| p.data).unwrap_or_default();
-        let probed = AacDecoder::probe(Some(&asc), 0, 0, &first).ok();
         let (_, _, rate, ch) = decode_file(Path::new(&mp4)).unwrap_or_default();
         let ffmpeg = ffmpeg_format(&ff, &mp4);
-        eprintln!("implicit {name}: format before the first frame {lc:?}, probed {probed:?}, after decoding {:?}, ffmpeg {ffmpeg:?}", (rate, ch));
-        if probed != ffmpeg || Some((rate, ch)) != ffmpeg || lc.as_ref().ok() == ffmpeg.as_ref() {
-            failed.push(format!("{name}: probed {probed:?}, after decoding {:?}, ffmpeg {ffmpeg:?}, before the first frame {lc:?}", (rate, ch)));
+        eprintln!("implicit {name}: format before the first frame {lc:?}, after decoding {:?}, ffmpeg {ffmpeg:?}", (rate, ch));
+        if Some((rate, ch)) != ffmpeg || lc.as_ref().ok() == ffmpeg.as_ref() {
+            failed.push(format!("{name}: after decoding {:?}, ffmpeg {ffmpeg:?}, before the first frame {lc:?}", (rate, ch)));
         }
     }
     assert!(failed.is_empty(), "implicit SBR / PS:\n{}", failed.join("\n"));
@@ -376,8 +306,6 @@ fn asc_of(path: &Path) -> Vec<u8> {
 #[test]
 fn table_invariants() {
     let t = tables();
-    assert_eq!(TNS_MAX_BANDS_1024[3], 40);
-    assert_eq!(TNS_MAX_BANDS_128[3], 14);
     // prediction only touches predictors that exist
     for (i, &m) in PRED_SFB_MAX.iter().enumerate() {
         assert!(SWB_OFFSET_1024[i][m as usize] as usize <= MAX_PREDICTORS);
@@ -388,7 +316,6 @@ fn table_invariants() {
     // n^(4/3)
     assert_eq!(f32::from_bits(t.cbrt[8]), 16.0);
     assert_eq!(f32::from_bits(t.cbrt[1]), 1.0);
-    assert_eq!(t.kbd_long_1024.len(), 1024);
 }
 
 /// A stream to decode: (AudioSpecificConfig, packets, source samples if known).

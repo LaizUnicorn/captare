@@ -725,7 +725,7 @@ pub fn upload(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadD
 }
 
 fn upload_inner(registry: &Registry, id: &str, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
-    let up = registry.get(id).ok_or_else(|| Refused(format!("unknown uploader {id:?}")))?;
+    let up = registry.get(id).ok_or_else(|| Refused(format!("Captare has no destination {id:?}: choose another one where it is set (Destination Settings, or Task Settings for a file type or workflow)")))?;
     // "Allow Insecure HTTP" is for destinations without credentials (old shorteners):
     // a saved password, key or token never goes out over plain http to the internet
     // (local hosts are always allowed, see `http::is_local_host`).
@@ -840,11 +840,6 @@ pub fn share_custom(registry: &Registry, id: &str, ctx: &UploadContext, url: &st
     r
 }
 
-/// Shorten `url` with the shortener `id`, returning the short URL.
-pub fn shorten(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<String> {
-    Ok(shorten_link(registry, id, ctx, url)?.url)
-}
-
 /// A short link and what is needed to manage it later.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ShortLink {
@@ -854,7 +849,8 @@ pub struct ShortLink {
     pub handle: remote::Handle,
 }
 
-/// Like [`shorten`], keeping what the shortener needs to delete the link or count its clicks.
+/// Shorten `url` with the shortener `id`, keeping what it needs to delete the link or count its
+/// clicks.
 pub fn shorten_link(registry: &Registry, id: &str, ctx: &UploadContext, url: &str) -> Result<ShortLink> {
     http::check_url(url, true).map_err(|e| anyhow!("cannot shorten: {e}"))?;
     let r = upload(registry, id, ctx, &UploadData::Url(url.to_string()))?;
@@ -1038,10 +1034,10 @@ mod tests {
         for id in [
             "imgur", "catbox", "litterbox", "0x0", "uguu", "pomf", "imgbb", "s3", "webdav", "localhost", "gist",
             "pastebin", "paste_rs", "dpaste", "hastebin", "is_gd", "v_gd", "tinyurl", "dagd", "kutt", "yourls", "shlink",
-            "imageshack", "flickr", "vgyme", "chevereto", "puush", "streamable", "sul", "imgfish", "lambda", "sendspace",
+            "imageshack", "flickr", "vgyme", "chevereto", "puush", "streamable", "sul", "imgfish",
             "pushbullet", "transfersh", "dropbox", "google_drive", "onedrive", "box", "mega", "youtube", "mediafire", "gcs", "azure",
             "b2", "ftp", "smb", "shared_folder", "seafile", "immich", "plik", "email", "paste_ee", "privatebin",
-            "onetimesecret", "paste2", "upaste", "slexy", "bitly", "polr", "zws", "turl", "qrnet", "vurl", "2gp",
+            "onetimesecret", "paste2", "upaste", "bitly", "polr", "zws", "turl", "qrnet", "vurl", "2gp",
         ] {
             assert!(r.get(id).is_some(), "missing {id}");
         }

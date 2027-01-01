@@ -68,10 +68,9 @@ pub fn photo_editor_for(image: image::RgbaImage, cx: &mut App) -> futures::chann
     photo::open_pipeline(image, cx)
 }
 
-pub use crate::ui::tools_remote::analyze_image;
 #[cfg(target_os = "linux")]
 pub use kwin_tools::activate_own_window;
-pub use kwin_tools::{mark_mouse_while_recording, toggle_active_window};
+pub use kwin_tools::{mark_mouse_while_recording, toggle_active_window, window_tools_work};
 
 // ---------------------------------------------------------------------------------------
 // Shared helpers.

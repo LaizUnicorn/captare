@@ -7,4 +7,6 @@ cd "$(dirname "$0")/.."
 for crate in crates/*/; do
     set -- "$@" --config "profile.dev.package.$(basename "$crate").debug-assertions=false"
 done
-"${CARGO:-cargo}" clippy --workspace --bins --lib --features captare-media/worker --locked "$@" -- -D warnings
+# The media helper has no macOS reader yet.
+[ "$(uname)" = Darwin ] || set -- --features captare-media/worker "$@"
+"${CARGO:-cargo}" clippy --workspace --bins --lib --locked "$@" -- -D warnings

@@ -64,8 +64,10 @@ fn main() -> anyhow::Result<()> {
         st.width = 8.0;
     }));
     d.add(s(ShapeKind::Highlight, (88.0, 310.0), (560.0, 338.0), |st| st.stroke = Rgba([0x7d, 0xf0, 0x9a, 255])));
-    d.add(s(ShapeKind::Arrow { head: ArrowHead::End, curved: false }, (720.0, 160.0), (540.0, 200.0), |st| st.width = 5.0));
-    d.add(s(ShapeKind::Arrow { head: ArrowHead::Both, curved: true }, (640.0, 420.0), (900.0, 560.0), |st| st.stroke = blue));
+    d.add(s(ShapeKind::Arrow { head: ArrowHead::End }, (720.0, 160.0), (540.0, 200.0), |st| st.width = 5.0));
+    let mut arrow = s(ShapeKind::Arrow { head: ArrowHead::Both }, (640.0, 420.0), (900.0, 560.0), |st| st.stroke = blue);
+    arrow.bend = Some(Point::new(0.5, 0.125));
+    d.add(arrow);
     d.add(s(ShapeKind::Ellipse, (820.0, 620.0), (1000.0, 680.0), |st| {
         st.stroke = Rgba([0x22, 0xc5, 0x5e, 255]);
         st.width = 4.0;

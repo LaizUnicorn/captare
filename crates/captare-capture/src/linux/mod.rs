@@ -54,12 +54,7 @@ pub(crate) fn create_backend(choice: CaptureBackend) -> Result<Box<dyn Backend>>
     let mut errors = Vec::new();
     for b in &chain {
         match create_one(*b) {
-            Ok(backend) => {
-                if !errors.is_empty() {
-                    log::info!("capture backend {b:?} chosen after: {}", errors.join("; "));
-                }
-                return Ok(backend);
-            }
+            Ok(backend) => return Ok(backend),
             Err(e) => {
                 log::warn!("capture backend {b:?} unavailable: {e:#}");
                 errors.push(format!("{b:?}: {e:#}"));

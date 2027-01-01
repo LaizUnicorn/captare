@@ -837,7 +837,7 @@ impl ArchiveWindow {
                 let archive = f.archive.clone();
                 let member = f.member.clone();
                 vec![
-                    MenuItem::action(tr("View"), move |_, cx| e0.update(cx, |w, cx| w.view_file(id, cx))).icon("magnify"),
+                    MenuItem::action(tr("View"), move |_, cx| e0.update(cx, |w, cx| w.view_file(id, cx))).icon("zoom-in"),
                     MenuItem::action(tr("Open With Default App"), move |_, cx| e1.update(cx, |w, cx| w.run(Job::Open(id), cx))).icon("open"),
                     MenuItem::action(tr("Save To…"), move |_, cx| e2.update(cx, |w, cx| w.save_to(id, cx))).icon("save"),
                     MenuItem::Separator,
@@ -936,7 +936,8 @@ fn once(d: &Path, take_out: impl FnOnce(&Path) -> anyhow::Result<PathBuf>) -> an
 /// A small picture of an image or video (saved with the other made thumbnails).
 fn make_thumb(f: &ArchivedFile, file: &Path) -> Option<PathBuf> {
     let pic = match f.kind {
-        EntryKind::Image => image::open(file).ok()?.thumbnail(360, 360).to_rgba8(),
+        // Weighs colours by their alpha: no dark edge around a freehand or ellipse capture.
+        EntryKind::Image => captare_image::encode::thumbnail(&image::open(file).ok()?.to_rgba8(), 360, 360),
         EntryKind::Video => {
             let frame = crate::headless::video_frame(file)?;
             image::DynamicImage::ImageRgba8(frame).thumbnail(360, 360).to_rgba8()

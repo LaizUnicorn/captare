@@ -1,12 +1,11 @@
 //! More image/file hosts from ShareX: ImageShack, Flickr, vgy.me, Puush, MediaFire,
-//! Pushbullet, SendSpace, Lambda, img.fish, Streamable, s-ul.eu, transfer.sh.
+//! Pushbullet, img.fish, Streamable, s-ul.eu, transfer.sh.
 
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use captare_core::config::Secrets;
 use captare_core::logs::hide_values;
-use ureq::http::Method;
 
 use super::{base, json_str, need};
 use crate::http::{pct, snippet, Request};
@@ -607,83 +606,6 @@ impl Uploader for Pushbullet {
     }
 }
 
-// ------------------------------------------------------------------------------ SendSpace
-
-pub struct SendSpace;
-
-impl Uploader for SendSpace {
-    fn id(&self) -> String {
-        "sendspace".into()
-    }
-    fn name(&self) -> String {
-        "SendSpace".into()
-    }
-    fn kinds(&self) -> Vec<DataKind> {
-        ALL_FILES.to_vec()
-    }
-    fn category(&self) -> Category {
-        Category::Other
-    }
-    fn help_url(&self) -> Option<&'static str> {
-        Some("https://www.sendspace.com/dev_apikeys.html")
-    }
-    fn fields(&self) -> Vec<SettingField> {
-        vec![SettingField::new("api_key", "API Key", Secret).help("Get one at https://www.sendspace.com/dev_apikeys.html (anonymous uploads)")]
-    }
-    fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
-        has_fields("sendspace", o, s, &["api_key"], &[])
-    }
-    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
-        let key = need(ctx.secret("sendspace", "api_key"), "SendSpace API key")?;
-        let api = ctx.api("https://api.sendspace.com");
-        let info = ctx.send(Request::get(format!("{api}/rest/?method=anonymous.uploadGetInfo&api_key={}&api_version=1.0", pct(key))))?;
-        let x = |p: &str| crate::syntax::xml_path(&info.body, p).ok();
-        let url = x("//upload/@url").ok_or_else(|| anyhow!("SendSpace: {}", x("//error/@text").unwrap_or_else(|| snippet(&info.body))))?;
-        let m = Multipart::new()
-            .text("MAX_FILE_SIZE", &x("//upload/@max_file_size").unwrap_or_default())
-            .text("UPLOAD_IDENTIFIER", &x("//upload/@upload_identifier").unwrap_or_default())
-            .text("extra_info", &x("//upload/@extra_info").unwrap_or_default())
-            .data("userfile", data);
-        let r = ctx.send(Request::post(https(&url)).multipart(m))?;
-        let dl = crate::syntax::xml_path(&r.body, "//download_url").map_err(|_| anyhow!("SendSpace upload failed: {}", snippet(&r.body)))?;
-        let mut res = UploadResult::with_url("SendSpace", dl, &r.body);
-        res.deletion_url = crate::syntax::xml_path(&r.body, "//delete_url").ok();
-        Ok(res)
-    }
-}
-
-// ------------------------------------------------------------------------------ Lambda
-
-pub struct Lambda;
-
-impl Uploader for Lambda {
-    fn id(&self) -> String {
-        "lambda".into()
-    }
-    fn name(&self) -> String {
-        "Lambda".into()
-    }
-    fn kinds(&self) -> Vec<DataKind> {
-        ALL_FILES.to_vec()
-    }
-    fn fields(&self) -> Vec<SettingField> {
-        vec![
-            SettingField::new("api_key", "API Key", Secret),
-            SettingField::new("url", "Domain", Choice(vec!["https://lbda.net/".into(), "https://lambda.sx/".into()])).default("https://lbda.net/"),
-        ]
-    }
-    fn is_configured(&self, o: &toml::Table, s: &Secrets) -> bool {
-        has_fields("lambda", o, s, &["api_key"], &[])
-    }
-    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
-        let m = Multipart::new().text("api_key", need(ctx.secret("lambda", "api_key"), "Lambda API key")?).data("file", data);
-        let r = ctx.send(Request::new(Method::PUT, format!("{}/api/upload", ctx.api("https://lbda.net"))).multipart(m))?;
-        let v = r.json()?;
-        let path = json_str(&v, &["url"]).ok_or_else(|| anyhow!("Lambda: {}", v.get("errors").map(|e| e.to_string()).unwrap_or_else(|| snippet(&r.body))))?;
-        Ok(UploadResult::with_url("Lambda", format!("{}/{}", base(&ctx.opt_or("url", "https://lbda.net/")), path.trim_start_matches('/')), &r.body))
-    }
-}
-
 // ------------------------------------------------------------------------------ img.fish
 
 pub struct ImgFish;
@@ -974,26 +896,5 @@ mod tests {
         let vid = UploadData::Bytes { data: Arc::new(vec![0; 8]), name: "v.mp4".into(), mime: "video/mp4".into() };
         let r = Streamable.upload(&env.ctx(), &vid).unwrap();
         assert_eq!(r.url.as_deref(), Some("https://cdn.streamable.com/video/mp4/xyz.mp4"));
-    }
-
-    #[test]
-    fn sendspace_two_step() {
-        let me = Arc::new(std::sync::Mutex::new(String::new()));
-        let me2 = me.clone();
-        let (base, _rx) = serve(2, move |r| {
-            if r.path.starts_with("/rest/") {
-                let b = me2.lock().unwrap().clone();
-                Reply::ok(&format!(r#"<result method="anonymous.uploadGetInfo" status="ok"><upload url="{b}/up" max_file_size="1" upload_identifier="ID" extra_info="X"/></result>"#))
-            } else {
-                Reply::ok("<upload_done><status>ok</status><download_url>https://www.sendspace.com/file/abc</download_url><delete_url>https://www.sendspace.com/delete/abc</delete_url></upload_done>")
-            }
-        });
-        *me.lock().unwrap() = base.clone();
-        let mut env = Env::new();
-        env.options.insert("api_base".into(), base.into());
-        env.secrets.set("sendspace.api_key", "K");
-        let r = SendSpace.upload(&env.ctx(), &png()).unwrap();
-        assert_eq!(r.url.as_deref(), Some("https://www.sendspace.com/file/abc"));
-        assert_eq!(r.deletion_url.as_deref(), Some("https://www.sendspace.com/delete/abc"));
     }
 }

@@ -378,7 +378,8 @@ fn extract_blocking_in(src: &StoredSource, env: &crate::archiving_remote::Env, u
 /// Make and cache a small thumbnail for an extracted image or video.
 pub fn make_thumb_blocking(src: &StoredSource, file: &Path) -> Option<PathBuf> {
     let pic = match src.entry_kind() {
-        EntryKind::Image => image::open(file).ok()?.thumbnail(360, 360).to_rgba8(),
+        // Weighs colours by their alpha: no dark edge around a freehand or ellipse capture.
+        EntryKind::Image => captare_image::encode::thumbnail(&image::open(file).ok()?.to_rgba8(), 360, 360),
         EntryKind::Video => {
             let frame = crate::headless::video_frame(file)?;
             image::DynamicImage::ImageRgba8(frame).thumbnail(360, 360).to_rgba8()

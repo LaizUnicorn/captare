@@ -7,9 +7,7 @@
 //!   is scaled to the size Captare expects and the region cut out here.
 //!
 //! Both end in `videoconvert ! video/x-raw,format=BGRx ! appsink`, which keeps only the newest
-//! picture. A constant-rate clock takes one picture per tick from the start, the last one
-//! again when nothing new came (VSYNC_CFR, as `crate::capture::record` does on Windows), so
-//! the file lasts as long as the recording did.
+//! picture. [`crate::cfr`] takes one picture per tick from the start.
 //!
 //! Sound is not encoded here: each source (`pulsesrc`, the monitor of the default output
 //! and the default input; PipeWire's pulse server works too) is written raw to its own file,
@@ -17,8 +15,6 @@
 //! Its first sample is at the first picture's time and, when the recording ends, the file is
 //! cut or padded with silence to the video's exact length, so the tracks of a paused
 //! recording's parts can be appended one after the other. Captare muxes them in at the end.
-//!
-//! The clock follows fftools/ffmpeg_filter.c (`video_sync_process`).
 //!
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
@@ -31,6 +27,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 
 use super::gst::*;
+use crate::cfr::{Latest, Pictures};
 use crate::encode::{Container, Encoder, Kind, Settings};
 use crate::record::{Format, Output, Upscale};
 
@@ -118,72 +115,6 @@ impl Source {
             ),
         }
     }
-}
-
-/// What the picture source has now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Latest {
-    /// Nothing new: the last picture stays.
-    Same,
-    /// A new picture is in the buffer.
-    New,
-    /// The stream ended (the user stopped sharing).
-    Ended,
-}
-
-/// A source of pictures for [`cfr`].
-pub trait Pictures {
-    /// Wait for the first picture and put it in `buf`.
-    fn first(&mut self, buf: &mut Vec<u8>) -> Result<()>;
-    /// The newest picture since the last call, into `buf`, without waiting.
-    fn latest(&mut self, buf: &mut Vec<u8>) -> Result<Latest>;
-}
-
-/// The constant-rate clock: one picture per tick of `fps` from the first picture until
-/// `stop`, the last one again for the ticks nothing new came for or the writer fell behind
-/// on; `pts` is the tick. `on_start` gets the time of tick 0. Gives the number of pictures
-/// written and the error that ended the source early, if one did (the file is still good up
-/// to there); an error from `write` is returned as it is.
-pub fn cfr(src: &mut dyn Pictures, fps: u32, stop: &AtomicBool, on_start: &mut dyn FnMut(Instant), write: &mut dyn FnMut(&[u8], i64) -> Result<()>) -> Result<(u64, Option<anyhow::Error>)> {
-    if fps == 0 || fps > 240 {
-        bail!("{fps} frames a second is not possible");
-    }
-    let mut buf = Vec::new();
-    src.first(&mut buf)?;
-    let period = Duration::from_secs_f64(1.0 / fps as f64);
-    let start = Instant::now();
-    on_start(start);
-    let mut k: u64 = 0;
-    let mut ended = None;
-    // The first picture is written even when the stop came while the source was starting.
-    while k == 0 || !stop.load(Ordering::Relaxed) {
-        let due = start + period.mul_f64(k as f64);
-        let now = Instant::now();
-        if due > now {
-            std::thread::sleep(due - now);
-        }
-        if k > 0 {
-            match src.latest(&mut buf) {
-                Ok(Latest::Same | Latest::New) => {}
-                Ok(Latest::Ended) => break,
-                Err(e) => {
-                    ended = Some(e);
-                    break;
-                }
-            }
-        }
-        // Ticks that went by while the last picture was being made get this one too.
-        let behind = (Instant::now().saturating_duration_since(start).as_secs_f64() * fps as f64).floor() as u64;
-        let upto = behind.max(k);
-        for pts in k..=upto {
-            write(&buf, pts as i64)?;
-        }
-        if upto > k {
-            log::debug!("{} pictures repeated: the recorder fell behind", upto - k);
-        }
-        k = upto + 1;
-    }
-    Ok((k, ended))
 }
 
 /// Copy the `crop` (x, y, w, h) of a `frame` (w, h) BGRx picture with `stride` bytes per row
@@ -589,6 +520,12 @@ fn write_sound(mut pipe: Option<Pipe>, sound: Sound, launch: &str, file: std::fs
         pipe.pull(200_000_000, |data, _| {
             // Before the first picture: not part of the recording.
             let Some(&t0) = start.get() else { return Ok(()) };
+            // Nor is what comes in once the source is switched off. Should it be on again
+            // before the pipe is closed, the next block is placed by its time.
+            if !on.load(Ordering::Relaxed) {
+                first = true;
+                return Ok(());
+            }
             let mut data = &data[..data.len() - data.len() % SOUND_FRAME_BYTES as usize];
             if first {
                 first = false;
@@ -619,6 +556,8 @@ pub struct SoundOf {
     /// The pulse source, or the default one.
     pub device: Option<String>,
     pub volume: f64,
+    /// It begins switched off (`--sound-mic-off 1`).
+    pub off: bool,
 }
 
 /// `captare-media record` on Linux.
@@ -631,8 +570,6 @@ pub struct Cli {
     pub encoder: Option<Settings>,
     pub hevc: bool,
     pub sound: Vec<SoundOf>,
-    /// The sound begins switched off.
-    pub sound_off: bool,
     /// How the pictures are enlarged (`--scale`, `--scale-filter`).
     pub upscale: Upscale,
 }
@@ -743,28 +680,31 @@ impl Cli {
                     bail!("--{opt}-device: unexpected name");
                 }
                 let volume = num(&format!("{opt}-volume"), 1.0)?.clamp(0.0, 4.0);
-                sound.push(SoundOf { sound: s, path: PathBuf::from(p), device, volume });
+                // `--sound-off` is what an app from before an update says for both.
+                let off = [format!("{opt}-off"), "sound-off".into()].iter().any(|o| get(o).as_deref() == Some("1"));
+                sound.push(SoundOf { sound: s, path: PathBuf::from(p), device, volume, off });
             }
         }
-        Ok(Cli { source, cursor: get("cursor").as_deref() != Some("0"), fps, format, encoder, hevc, sound, sound_off: get("sound-off").as_deref() == Some("1"), upscale })
+        Ok(Cli { source, cursor: get("cursor").as_deref() != Some("0"), fps, format, encoder, hevc, sound, upscale })
     }
 }
 
 /// Record as `cli` says into `output` until `stop`. Standard output gets `missing system` /
 /// `missing mic` for a sound source that could not start (the video records without it, and
 /// its file is silence), then `recording` once the first picture is in. The source failing later ends the
-/// recording with an error, after its file is finished. `sound_on` switches the sound while
-/// it records; a source that can't be opened then is said as `missing` too.
-pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static AtomicBool) -> Result<u64> {
+/// recording with an error, after its file is finished. `sound_on` switches each source
+/// (system, microphone) while it records; a source that can't be opened then is said as
+/// `missing` too.
+pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static [AtomicBool; 2]) -> Result<u64> {
     ignore_sigterm();
-    let mut grabber = Grabber::open(&cli.source, cli.cursor, cli.fps)?;
+    let grabber = Grabber::open(&cli.source, cli.cursor, cli.fps)?;
     let (w, h) = cli.source.size();
     let encoder = match &cli.encoder {
         Some(s) if cli.hevc => Some(Encoder::new_hevc(s)?),
         Some(s) => Some(Encoder::new(s)?),
         None => None,
     };
-    let mut out = Output::scaled(output, cli.format, w, h, cli.upscale, cli.fps, encoder)?;
+    let out = Output::scaled(output, cli.format, w, h, cli.upscale, cli.fps, encoder)?;
     let start = Arc::new(OnceLock::new());
     let (mut tracks, mut silent) = (Vec::new(), Vec::new());
     let stdout = std::io::stdout();
@@ -772,22 +712,30 @@ pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static At
     let pending: Vec<_> = cli
         .sound
         .iter()
-        .map(|s| (s.sound, &s.path, SoundTrack::begin(s.sound, sound_launch(&s.sound.source(s.device.as_deref()), s.volume), &s.path, start.clone(), sound_on)))
+        .map(|s| {
+            let launch = sound_launch(&s.sound.source(s.device.as_deref()), s.volume);
+            let on = &sound_on[s.sound as usize];
+            (s, on, launch.clone(), SoundTrack::begin(s.sound, launch, &s.path, start.clone(), on))
+        })
         .collect();
     let deadline = Instant::now() + SOUND_START;
-    for (s, path, p) in pending {
+    for (s, on, launch, p) in pending {
         match p.and_then(|p| p.ready(deadline)) {
             Ok(t) => tracks.push(t),
             Err(e) => {
-                eprintln!("captare-media: no {} sound: {e:#}", s.name());
-                let _ = writeln!(stdout.lock(), "missing {}", s.name());
-                silent.push(path);
+                eprintln!("captare-media: no {} sound: {e:#}", s.sound.name());
+                let _ = writeln!(stdout.lock(), "missing {}", s.sound.name());
+                // Switched off, it waits to be switched on, which tries it again.
+                on.store(false, Ordering::SeqCst);
+                match SoundTrack::start(s.sound, launch, &s.path, start.clone(), on) {
+                    Ok(t) => tracks.push(t),
+                    Err(_) => silent.push(&s.path),
+                }
             }
         }
     }
-    let r = cfr(
-        &mut grabber,
-        cli.fps,
+    let r = out.record(
+        grabber,
         stop,
         &mut |t| {
             let _ = start.set(t);
@@ -795,21 +743,17 @@ pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static At
             let _ = writeln!(o, "recording");
             let _ = o.flush();
         },
-        &mut |px, pts| out.write(px, pts),
     );
-    drop(grabber);
-    let (n, ended) = match r {
+    let (n, failed) = match r {
         Ok(x) => x,
         Err(e) => {
             drop(tracks);
             for s in &cli.sound {
                 let _ = std::fs::remove_file(&s.path);
             }
-            let _ = std::fs::remove_file(output);
             return Err(e);
         }
     };
-    let finished = out.finish();
     for t in tracks {
         let name = t.sound.name();
         if let Err(e) = t.finish(n, cli.fps) {
@@ -823,9 +767,8 @@ pub fn record(cli: &Cli, output: &Path, stop: &AtomicBool, sound_on: &'static At
             eprintln!("captare-media: {}: {e}", p.display());
         }
     }
-    let n = finished?;
-    match ended {
-        Some(e) => Err(e.context(format!("the screen stopped after {n} pictures (the file is finished)"))),
+    match failed {
+        Some(e) => Err(e),
         None => Ok(n),
     }
 }
@@ -890,7 +833,7 @@ mod tests {
         assert!(c.cursor && c.hevc);
         assert_eq!(c.encoder.as_ref().unwrap().kind, Kind::X265);
         assert_eq!(c.encoder.as_ref().unwrap().container, Container::Matroska);
-        let of = |sound, path: &str, device: Option<&str>, volume| SoundOf { sound, path: path.into(), device: device.map(Into::into), volume };
+        let of = |sound, path: &str, device: Option<&str>, volume| SoundOf { sound, path: path.into(), device: device.map(Into::into), volume, off: false };
         assert_eq!(c.sound, [of(Sound::System, "/run/a.raw", None, 1.0), of(Sound::Microphone, "/run/b.raw", Some("usb mic"), 1.5)]);
         assert_eq!(Sound::System.source(None), "pulsesrc device=\"@DEFAULT_MONITOR@\" client-name=Captare do-timestamp=true");
         assert_eq!(Sound::Microphone.source(None), "pulsesrc client-name=Captare do-timestamp=true");
@@ -904,6 +847,11 @@ mod tests {
         assert_eq!(c.encoder.as_ref().unwrap().gop, None);
         let c = cli(&[("rect", "0,0,64,64"), ("format", "lossless")]).unwrap();
         assert!(c.encoder.is_none());
+        // Each source begins on or off by itself.
+        let c = cli(&[("rect", "0,0,64,64"), ("sound-system", "a.raw"), ("sound-mic", "b.raw"), ("sound-mic-off", "1")]).unwrap();
+        assert_eq!(c.sound.iter().map(|s| s.off).collect::<Vec<_>>(), [false, true]);
+        let c = cli(&[("rect", "0,0,64,64"), ("sound-system", "a.raw"), ("sound-mic", "b.raw"), ("sound-off", "1")]).unwrap();
+        assert!(c.sound.iter().all(|s| s.off));
     }
 
     #[test]
@@ -945,77 +893,6 @@ mod tests {
         assert!(copy_frame(&src, (3, 2), 16, (2, 0, 2, 2), &mut dst).is_err());
         assert!(copy_frame(&src, (3, 2), 8, (0, 0, 2, 2), &mut dst).is_err());
         assert!(copy_frame(&src[..20], (3, 2), 16, (0, 0, 3, 2), &mut dst).is_err());
-    }
-
-    /// A screen that has a new picture every `every` calls and takes `slow` once.
-    struct Fake {
-        calls: u32,
-        slow: Option<(u32, Duration)>,
-    }
-
-    impl Pictures for Fake {
-        fn first(&mut self, buf: &mut Vec<u8>) -> Result<()> {
-            buf.clear();
-            buf.extend_from_slice(&0u32.to_le_bytes());
-            Ok(())
-        }
-
-        fn latest(&mut self, buf: &mut Vec<u8>) -> Result<Latest> {
-            self.calls += 1;
-            if let Some((at, d)) = self.slow
-                && at == self.calls
-            {
-                std::thread::sleep(d);
-            }
-            if self.calls.is_multiple_of(2) {
-                return Ok(Latest::Same);
-            }
-            buf.clear();
-            buf.extend_from_slice(&self.calls.to_le_bytes());
-            Ok(Latest::New)
-        }
-    }
-
-    fn run_fake(slow: Option<(u32, Duration)>, secs: f64) -> (Vec<(i64, u32)>, Duration) {
-        static STOP: AtomicBool = AtomicBool::new(false);
-        STOP.store(false, Ordering::SeqCst);
-        let stopper = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs_f64(secs));
-            STOP.store(true, Ordering::SeqCst);
-        });
-        let mut got = Vec::new();
-        let mut t0 = None;
-        let (n, ended) = cfr(&mut Fake { calls: 0, slow }, 50, &STOP, &mut |t| t0 = Some(t), &mut |px, pts| {
-            got.push((pts, u32::from_le_bytes(px.try_into().unwrap())));
-            Ok(())
-        })
-        .unwrap();
-        let took = t0.unwrap().elapsed();
-        stopper.join().unwrap();
-        assert!(ended.is_none());
-        assert_eq!(n as usize, got.len());
-        (got, took)
-    }
-
-    #[test]
-    fn constant_rate_with_repeats() {
-        let (got, took) = run_fake(None, 1.0);
-        // One picture per tick, numbered from 0 without gaps.
-        assert!(got.iter().enumerate().all(|(i, p)| p.0 == i as i64));
-        let want = took.as_secs_f64() * 50.0;
-        assert!((got.len() as f64 - want).abs() <= 2.0, "{} pictures in {took:?}", got.len());
-        // The ticks without a new picture repeat the last one.
-        assert_eq!(got[0].1, 0);
-        assert_eq!(got[1].1, 1);
-        assert_eq!(got[2].1, 1);
-        assert_eq!(got[3].1, 3);
-        // A source that stalls for 300 ms: its ticks are filled, the length still matches.
-        let (got, took) = run_fake(Some((10, Duration::from_millis(300))), 1.0);
-        assert!(got.iter().enumerate().all(|(i, p)| p.0 == i as i64));
-        let want = took.as_secs_f64() * 50.0;
-        assert!((got.len() as f64 - want).abs() <= 2.0, "{} pictures in {took:?}", got.len());
-        let repeated = got.windows(2).filter(|w| w[0].1 == w[1].1).count();
-        assert!(repeated >= 14, "{repeated} repeats");
     }
 
     #[test]

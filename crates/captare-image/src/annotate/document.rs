@@ -1,33 +1,16 @@
-//! The annotation document: base image, shapes, crop and canvas; rendering and
-//! JSON (de)serialization.
+//! The annotation document: base image, shapes and crop, and rendering.
 
 use super::*;
-
-#[derive(Serialize, Deserialize)]
-struct Project {
-    version: u32,
-    shapes: Vec<Shape>,
-    crop: Option<Rect>,
-    #[serde(default)]
-    canvas_padding: u32,
-    #[serde(default = "transparent")]
-    canvas_color: Rgba,
-}
-
-fn transparent() -> Rgba {
-    Rgba::TRANSPARENT
-}
 
 /// Scaled base crops by (scale bits, region); two entries so the full-quality render and
 /// a live-preview render at another scale don't evict each other.
 type BaseCache = Mutex<Vec<(u32, Rect, Arc<Pixmap>)>>;
 
 /// Exact output pixels of part of the document, for live editing previews: the
-/// pixmap's top-left is output pixel (`x`, `y`) at `scale`.
+/// pixmap's top-left is output pixel (`x`, `y`) at the scale it was asked for.
 pub struct Patch {
     pub x: i32,
     pub y: i32,
-    pub scale: f32,
     pub pixmap: Pixmap,
 }
 
@@ -36,9 +19,6 @@ pub struct Document {
     pub shapes: Vec<Shape>,
     /// Visible region of the base image (image coordinates); `None` = whole image.
     pub crop: Option<Rect>,
-    /// Extra canvas around the (cropped) image, image pixels.
-    pub canvas_padding: u32,
-    pub canvas_color: Rgba,
     pub(super) base_cache: BaseCache,
 }
 
@@ -48,8 +28,6 @@ impl Clone for Document {
             base: self.base.clone(),
             shapes: self.shapes.clone(),
             crop: self.crop,
-            canvas_padding: self.canvas_padding,
-            canvas_color: self.canvas_color,
             base_cache: Mutex::new(Vec::new()),
         }
     }
@@ -71,8 +49,6 @@ impl Document {
             base: Arc::new(base),
             shapes: Vec::new(),
             crop: None,
-            canvas_padding: 0,
-            canvas_color: Rgba::TRANSPARENT,
             base_cache: Mutex::new(Vec::new()),
         }
     }
@@ -85,10 +61,6 @@ impl Document {
         id
     }
 
-    pub fn index_of(&self, id: u64) -> Option<usize> {
-        self.shapes.iter().position(|s| s.id == id)
-    }
-
     /// Visible base region (clamped crop).
     pub fn region(&self) -> Rect {
         let full = Rect::new(0, 0, self.base.width() as i32, self.base.height() as i32);
@@ -98,23 +70,14 @@ impl Document {
     /// Size of the exported image at scale 1.
     pub fn output_size(&self) -> (u32, u32) {
         let r = self.region();
-        let p = self.canvas_padding.min(8192) as i64 * 2;
-        ((r.w as i64 + p).max(0) as u32, (r.h as i64 + p).max(0) as u32)
+        (r.w.max(0) as u32, r.h.max(0) as u32)
     }
 
     /// Image-coordinate point that maps to output pixel (0, 0) is `-offset()`; i.e.
     /// `output = (image + offset) * scale`.
     pub fn offset(&self) -> Point {
         let r = self.region();
-        let p = self.canvas_padding.min(8192) as f32;
-        Point::new(p - r.x as f32, p - r.y as f32)
-    }
-
-    /// Convert an output-space point (at `scale`) to image coordinates.
-    pub fn to_image_coords(&self, p: Point, scale: f32) -> Point {
-        let o = self.offset();
-        let s = if scale > 0.0 { scale } else { 1.0 };
-        Point::new(p.x / s - o.x, p.y / s - o.y)
+        Point::new(-r.x as f32, -r.y as f32)
     }
 
     /// Full-resolution export.
@@ -154,12 +117,9 @@ impl Document {
             return None;
         }
         let mut canvas = Pixmap::new(w, h)?;
-        canvas.fill(skia_color(self.canvas_color));
-        let region = self.region();
-        let pad = self.canvas_padding.min(8192) as f32 * scale;
-        if let Some(base) = self.base_pixmap(scale, region) {
+        if let Some(base) = self.base_pixmap(scale, self.region()) {
             let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
-            canvas.draw_pixmap(pad.round() as i32, pad.round() as i32, Pixmap::as_ref(&base), &paint, Transform::identity(), None);
+            canvas.draw_pixmap(0, 0, Pixmap::as_ref(&base), &paint, Transform::identity(), None);
         }
         let ctx = self.ctx(scale);
         for (i, s) in self.shapes.iter().enumerate() {
@@ -238,7 +198,7 @@ impl Document {
             }
             draw_shape(&mut pixmap, s, &ctx);
         }
-        Some(Patch { x: area.x, y: area.y, scale, pixmap })
+        Some(Patch { x: area.x, y: area.y, pixmap })
     }
 
     /// Cropped base region at `scale`, cached between renders.
@@ -272,11 +232,6 @@ impl Document {
         Some(pm)
     }
 
-    /// Topmost shape under `p` (image coordinates).
-    pub fn shape_at(&self, p: Point) -> Option<usize> {
-        self.shape_at_within(p, 4.0)
-    }
-
     /// Topmost shape under `p` (image coordinates), counting a miss by up to
     /// `tolerance` image pixels as a hit. A view zoomed out passes a larger tolerance,
     /// so thin shapes stay as easy to click as on screen.
@@ -301,7 +256,6 @@ impl Document {
         let area = Rect::new(x - AROUND, y - AROUND, 2 * AROUND + 1, 2 * AROUND + 1).intersect(&region)?;
         let mut part = self.clone();
         part.crop = Some(area);
-        part.canvas_padding = 0;
         let img = part.render();
         img.get_pixel_checked((x - area.x) as u32, (y - area.y) as u32).map(|px| Rgba(px.0))
     }
@@ -363,36 +317,5 @@ impl Document {
         if let Ok(mut c) = self.base_cache.lock() {
             c.clear();
         }
-    }
-
-    pub fn next_step_number(&self) -> u32 {
-        self.shapes
-            .iter()
-            .filter_map(|s| if let ShapeKind::Step { number } = s.kind { Some(number) } else { None })
-            .max()
-            .unwrap_or(0)
-            + 1
-    }
-
-    /// Serialize shapes, crop and canvas settings (not the base image) as JSON.
-    pub fn to_json(&self) -> String {
-        let p = Project {
-            version: 1,
-            shapes: self.shapes.clone(),
-            crop: self.crop,
-            canvas_padding: self.canvas_padding,
-            canvas_color: self.canvas_color,
-        };
-        serde_json::to_string_pretty(&p).unwrap_or_default()
-    }
-
-    pub fn from_json(base: RgbaImage, s: &str) -> Result<Document> {
-        let p: Project = serde_json::from_str(s).context("invalid annotation project")?;
-        let mut d = Document::new(base);
-        d.shapes = p.shapes;
-        d.crop = p.crop;
-        d.canvas_padding = p.canvas_padding.min(8192);
-        d.canvas_color = p.canvas_color;
-        Ok(d)
     }
 }

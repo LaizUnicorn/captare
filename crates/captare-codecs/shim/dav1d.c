@@ -103,5 +103,3 @@ void cdav1d_close(cdav1d *c)
     dav1d_close(&c->ctx);
     free(c);
 }
-
-const char *cdav1d_version(void) { return dav1d_version(); }

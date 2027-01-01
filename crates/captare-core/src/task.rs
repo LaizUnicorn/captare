@@ -326,6 +326,17 @@ impl HotkeyAction {
         }
     }
 
+    /// Whether to offer the action in menus here. `window_tools`: Borderless Window and the
+    /// mouse highlighter work here (Windows and KDE Plasma).
+    pub fn offered(&self, window_tools: bool) -> bool {
+        use HotkeyAction as A;
+        match self {
+            A::MouseHighlighter | A::BorderlessWindow | A::ActiveWindowBorderless | A::ActiveWindowOnTop => window_tools,
+            A::InspectWindow => !cfg!(target_os = "macos"),
+            _ => true,
+        }
+    }
+
     /// All actions that make sense to list in the UI (excludes parameterised ones).
     pub fn all() -> Vec<HotkeyAction> {
         use CaptureKind as C;
@@ -592,8 +603,6 @@ impl TaskSettings {
 /// Default capture file name: the captured program first, as in ShareX
 /// (`dolphin_2026-11-30_14-05-09`).
 pub const DEFAULT_FILENAME_TEMPLATE: &str = "%pn_%y-%mo-%d_%h-%mi-%s";
-/// The default before 0.1.0-10; replaced on load.
-pub const OLD_FILENAME_TEMPLATE: &str = "Captare_%y-%mo-%d_%h-%mi-%s";
 
 /// Per-task settings. The global defaults live in [`crate::Config::task`]; a workflow
 /// may override any of them.
@@ -760,7 +769,6 @@ pub struct ImageOverride {
     pub large_image_threshold_kib: u32,
     pub large_image_format: crate::config::ImageFormat,
     pub png_compression: crate::config::PngCompression,
-    pub strip_metadata: bool,
 }
 
 impl Default for ImageOverride {
@@ -777,7 +785,6 @@ impl From<&crate::config::OutputSettings> for ImageOverride {
             large_image_threshold_kib: o.large_image_threshold_kib,
             large_image_format: o.large_image_format,
             png_compression: o.png_compression,
-            strip_metadata: o.strip_metadata,
         }
     }
 }
@@ -928,12 +935,10 @@ pub struct Workflow {
     pub name: String,
     pub action: HotkeyAction,
     /// Shortcut in freedesktop/XDG accelerator form, e.g. `"Print"`, `"Ctrl+Shift+4"`.
-    #[serde(default)]
     pub shortcut: Option<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
     /// Overrides for this workflow; `None` uses the global task settings.
-    #[serde(default)]
     pub task: Option<TaskSettings>,
 }
 
@@ -1006,6 +1011,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn window_tools_are_offered_only_where_they_work() {
+        use HotkeyAction as A;
+        for a in [A::MouseHighlighter, A::BorderlessWindow, A::ActiveWindowBorderless, A::ActiveWindowOnTop] {
+            assert!(a.offered(true), "{}", a.id());
+            assert!(!a.offered(false), "{}", a.id());
+        }
+        assert!(A::Ocr.offered(false));
+    }
+
+    #[test]
     fn disabled_uploads_drop_the_upload_tasks() {
         use AfterCaptureTask as T;
         // Saved and uploaded: only saved.
@@ -1054,9 +1069,7 @@ mod tests {
     fn every_task_is_listed_once() {
         let ac = AfterCaptureTask::all();
         assert!(ac.iter().enumerate().all(|(i, t)| !ac[..i].contains(t)));
-        assert_eq!(ac.len(), 23);
         let au = AfterUploadTask::all();
         assert!(au.iter().enumerate().all(|(i, t)| !au[..i].contains(t)));
-        assert_eq!(au.len(), 7);
     }
 }

@@ -924,7 +924,7 @@ fn solve_group(
 
     if rc_global {
         let hardcap = ((5800.0f32 * fmin(1.0, lambda / 120.0)) as i32).clamp(256, 5800) * chans;
-        let mut tot = total_bits(slots, idx, NMR_STEP);
+        let tot = total_bits(slots, idx, NMR_STEP);
         let rc_cap = hardcap.min((s.nmr.rc_fill + rc_rate_frame + rc_bmax) * chans / channels);
         if tot > rc_cap {
             lam = solve_slots(slots, idx, NMR_STEP, rc_cap, lam, 1e4, NMR_RC_ITERS);
@@ -934,10 +934,8 @@ fn solve_group(
             let fbits = (rc_rate_frame - headroom) * chans / channels;
             if tot < fbits {
                 lam = solve_slots(slots, idx, NMR_STEP, fbits, lam / 64.0, lam, NMR_RC_ITERS);
-                tot = total_bits(slots, idx, NMR_STEP);
             }
         }
-        let _ = tot;
         if s.nmr.lam_slew > 0.0 {
             let kup = if is8_any && s.nmr.prev_was_short != 0 { NMR_SLEW_RUN } else { NMR_SLEW };
             let kdn = if is8_any && s.nmr.run_burst > 1.0 {
@@ -1207,7 +1205,6 @@ pub(crate) fn search_for_quantizers(s: &mut Ctx, chs: &mut [Sce; 2], ch: usize, 
 }
 
 /// nmr_apply_ms_band
-#[allow(clippy::too_many_arguments)]
 fn apply_ms_band(s: &mut Ctx, cpe: &mut ChannelElement, w: usize, g: usize, start: usize, len: usize, gl: usize) {
     let cur = s.cur_channel;
     cpe.ms_mask[w * 16 + g] = 1;

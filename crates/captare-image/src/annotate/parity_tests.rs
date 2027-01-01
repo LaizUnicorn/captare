@@ -37,9 +37,6 @@ fn bent_line_passes_through_center_handle() {
     // Dragging back onto the straight line removes the bend.
     l.drag_handle(Handle::Center, Point::new(65.0, 55.0), false);
     assert!(l.bend.is_none());
-    // Legacy curved arrows still curve.
-    let a = shape(ShapeKind::Arrow { head: ArrowHead::End, curved: true }, (0.0, 0.0), (100.0, 0.0));
-    assert!(a.bend_point().is_some_and(|p| p.y.abs() > 5.0));
 }
 
 #[test]
@@ -96,7 +93,7 @@ fn patch_matches_full_render() {
     let mut blur = shape(ShapeKind::Blur, (40.0, 30.0), (120.0, 90.0));
     blur.style.effect_strength = 6.0;
     d.add(blur);
-    let mut arrow = shape(ShapeKind::Arrow { head: ArrowHead::Both, curved: false }, (20.0, 100.0), (150.0, 20.0));
+    let mut arrow = shape(ShapeKind::Arrow { head: ArrowHead::Both }, (20.0, 100.0), (150.0, 20.0));
     arrow.style.shadow = true;
     d.add(arrow);
     for scale in [1.0, 0.5] {

@@ -48,9 +48,10 @@ pub fn build(t: &Target) {
         on.push(("WIN32THREAD", "1"));
         16
     } else {
-        on.extend([("POSIXTHREAD", "1"), ("MALLOC_H", "1"), ("CPU_COUNT", "1"), ("SYNC_FETCH_AND_ADD", "1"), ("STRTOK_R", "1"), ("CLOCK_GETTIME", "1"), ("SYSCONF", "1"), ("MMAP", "1")]);
+        on.extend([("POSIXTHREAD", "1"), ("SYNC_FETCH_AND_ADD", "1"), ("STRTOK_R", "1"), ("CLOCK_GETTIME", "1"), ("SYSCONF", "1"), ("MMAP", "1")]);
+        // macOS has neither malloc.h nor CPU_COUNT.
         if t.os == "linux" {
-            on.extend([("GETAUXVAL", "1"), ("THP", "1")]);
+            on.extend([("MALLOC_H", "1"), ("CPU_COUNT", "1"), ("GETAUXVAL", "1"), ("THP", "1")]);
         }
         on.push(("VECTOREXT", "1"));
         if t.x86_64() { 64 } else { 16 }
@@ -62,7 +63,11 @@ pub fn build(t: &Target) {
         }
     }
     if asm_arm {
-        on.extend([("AARCH64", "1"), ("NEON", "1"), ("AS_FUNC", "1")]);
+        on.extend([("AARCH64", "1"), ("NEON", "1")]);
+        // configure's check: GNU as takes `.func`, clang's assembler (Apple's too) doesn't.
+        if !c_build(t).get_compiler().is_like_clang() {
+            on.push(("AS_FUNC", "1"));
+        }
     }
 
     let mut config = String::new();
@@ -77,6 +82,14 @@ pub fn build(t: &Target) {
     writeln!(config, "#define ARCH_{arch} 1").unwrap();
     writeln!(config, "#define SYS_{} 1", if t.windows() { "WINDOWS" } else if t.os == "macos" { "MACOSX" } else { "LINUX" }).unwrap();
     writeln!(config, "#define STACK_ALIGNMENT {stack_alignment}").unwrap();
+    if asm_arm {
+        // The base level configure starts from; the extensions above it (dotprod, i8mm, SVE) are off.
+        config.push_str("#define AS_ARCH_LEVEL armv8-a\n");
+        if t.os == "macos" {
+            // Mach-O symbols start with an underscore; the assembly adds it with PREFIX.
+            config.push_str("#define PREFIX 1\n");
+        }
+    }
     for h in HAVE {
         let v = on.iter().find(|(k, _)| k == h).map(|(_, v)| *v).unwrap_or("0");
         writeln!(config, "#define HAVE_{h} {v}").unwrap();
@@ -107,7 +120,8 @@ pub fn build(t: &Target) {
     } else {
         b.std("gnu99").define("_GNU_SOURCE", None).flag("-ffast-math").flag("-fomit-frame-pointer").flag("-fno-tree-vectorize").flag("-fvisibility=hidden");
         if t.x86_64() {
-            b.flag_if_supported("-mpreferred-stack-boundary=6");
+            // The STACK_ALIGNMENT of 64 above: GCC's flag, then clang's. Each refuses the other's.
+            b.flag_if_supported("-mpreferred-stack-boundary=6").flag_if_supported("-mstack-alignment=64");
         }
     }
     b.define("NDEBUG", None);
@@ -166,6 +180,9 @@ pub fn build(t: &Target) {
         ];
         if !t.windows() {
             flags.push("-DPIC".into());
+        }
+        if t.os == "macos" {
+            flags.push("-DPREFIX".into());
         }
         let mut files: Vec<(std::path::PathBuf, Vec<String>)> = vec![(x86.join("cpu-a.asm"), vec![])];
         for f in ASM_X86_64 {

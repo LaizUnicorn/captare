@@ -20,9 +20,7 @@ const AOT_AAC_LC: u32 = 2;
 const AOT_AAC_SSR: u32 = 3;
 const AOT_AAC_LTP: u32 = 4;
 const AOT_SBR: u32 = 5;
-const AOT_AAC_SCALABLE: u32 = 6;
 const AOT_ER_AAC_LC: u32 = 17;
-const AOT_ER_AAC_SCALABLE: u32 = 20;
 const AOT_ER_BSAC: u32 = 22;
 const AOT_ER_AAC_LD: u32 = 23;
 const AOT_PS: u32 = 29;
@@ -80,12 +78,11 @@ pub struct Config {
     /// -1 unknown (implicit signalling possible), 0 absent, 1 present.
     pub sbr: i32,
     pub ps: i32,
-    pub ext_object_type: u32,
     pub ext_sample_rate: u32,
     /// Samples per frame at the core rate (960/1024, 480/512 for LD and ELD; 0 for others).
     pub frame_length: u32,
     /// Where the object type's specific config starts, in bits.
-    specific: usize,
+    pub specific: usize,
 }
 
 /// `ff_mpeg4audio_get_config_gb`. ALS stops after its marker (`parse_config_ALS` is not
@@ -125,7 +122,7 @@ pub fn parse(asc: &[u8], sync_extension: bool) -> Result<Config> {
             g.bits(24);
         }
         specific = g.pos;
-        return Ok(Config { object_type, sampling_index, sample_rate, chan_config, channels, sbr, ps, ext_object_type, ext_sample_rate, frame_length, specific });
+        return Ok(Config { object_type, sampling_index, sample_rate, chan_config, channels, sbr, ps, ext_sample_rate, frame_length, specific });
     }
     match object_type {
         AOT_AAC_MAIN | AOT_AAC_LC | AOT_AAC_SSR | AOT_AAC_LTP | AOT_ER_AAC_LC => {
@@ -182,7 +179,7 @@ pub fn parse(asc: &[u8], sync_extension: bool) -> Result<Config> {
     if (ps == -1 && object_type != AOT_AAC_LC) || channels & !1 != 0 {
         ps = 0;
     }
-    Ok(Config { object_type, sampling_index, sample_rate, chan_config, channels, sbr, ps, ext_object_type, ext_sample_rate, frame_length, specific })
+    Ok(Config { object_type, sampling_index, sample_rate, chan_config, channels, sbr, ps, ext_sample_rate, frame_length, specific })
 }
 
 /// An AAC track's frame size as FFmpeg's demuxer knows it after probing (used for the
@@ -232,9 +229,6 @@ pub fn decoded(asc: &[u8]) -> Option<(u32, u32)> {
         g.bits(14); // coreCoderDelay
     }
     g.bits(1); // extension_flag
-    if c.object_type == AOT_AAC_SCALABLE || c.object_type == AOT_ER_AAC_SCALABLE {
-        g.bits(3); // layerNr
-    }
     let count = if c.chan_config == 0 {
         g.bits(4); // element_instance_tag
         pce_channels(&mut g)?

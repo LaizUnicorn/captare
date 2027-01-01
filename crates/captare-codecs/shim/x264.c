@@ -103,15 +103,6 @@ int cx264_encode(cx264 *c, const uint8_t *const *planes, const int *strides, int
 
 int cx264_delayed(cx264 *c) { return x264_encoder_delayed_frames(c->enc); }
 
-/* The settings x264 ended up with, for the log. */
-void cx264_describe(cx264 *c, char *buf, int len)
-{
-    snprintf(buf, len, "%dx%d threads=%d bframes=%d keyint=%d rc=%d crf=%.1f qp=%d", c->p.i_width, c->p.i_height, c->p.i_threads, c->p.i_bframe,
-             c->p.i_keyint_max, c->p.rc.i_rc_method, c->p.rc.f_rf_constant, c->p.rc.i_qp_constant);
-}
-
-int cx264_bframes(cx264 *c) { return c->p.i_bframe; }
-
 void cx264_close(cx264 *c)
 {
     if (!c) return;

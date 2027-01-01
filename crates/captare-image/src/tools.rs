@@ -102,27 +102,6 @@ pub fn split(img: &RgbaImage, rows: u32, cols: u32) -> Vec<RgbaImage> {
     out
 }
 
-/// Split into tiles of at most `tile_w`×`tile_h` (row-major).
-pub fn split_by_size(img: &RgbaImage, tile_w: u32, tile_h: u32) -> Vec<RgbaImage> {
-    let (w, h) = img.dimensions();
-    if w == 0 || h == 0 {
-        return Vec::new();
-    }
-    let tw = if tile_w == 0 { w } else { tile_w.min(w) };
-    let th = if tile_h == 0 { h } else { tile_h.min(h) };
-    let mut out = Vec::new();
-    let mut y = 0;
-    while y < h {
-        let mut x = 0;
-        while x < w {
-            out.push(imageops::crop_imm(img, x, y, tw.min(w - x), th.min(h - y)).to_image());
-            x += tw;
-        }
-        y += th;
-    }
-    out
-}
-
 /// Crop to `r`, clamped to the image. Returns a 0×0 image when there is no overlap.
 pub fn crop(img: &RgbaImage, r: Rect) -> RgbaImage {
     let full = Rect::new(0, 0, img.width() as i32, img.height() as i32);
@@ -157,9 +136,10 @@ pub fn upscale(img: &RgbaImage, factor: f64, sharp: bool) -> Option<RgbaImage> {
     Some(if sharp {
         let k = f.ceil() as u32;
         let blocks = imageops::resize(img, w * k, h * k, FilterType::Nearest);
-        if (w * k, h * k) == (ow, oh) { blocks } else { imageops::resize(&blocks, ow, oh, FilterType::CatmullRom) }
+        // `ops::resize`: no dark edges beside transparent parts, such as around a freehand capture.
+        if (w * k, h * k) == (ow, oh) { blocks } else { crate::ops::resize(&blocks, ow, oh, FilterType::CatmullRom) }
     } else {
-        imageops::resize(img, ow, oh, FilterType::Lanczos3)
+        crate::ops::resize(img, ow, oh, FilterType::Lanczos3)
     })
 }
 
@@ -368,9 +348,6 @@ mod tests {
         assert_eq!(parts[0].dimensions(), (3, 3));
         assert_eq!(parts[5].dimensions(), (4, 4));
         assert_eq!(split(&img, 0, 100).len(), 10);
-        let tiles = split_by_size(&img, 4, 4);
-        assert_eq!(tiles.len(), 6);
-        assert_eq!(tiles[2].dimensions(), (2, 4));
     }
 
     #[test]
@@ -459,5 +436,16 @@ mod tests {
         let wide = RgbaImage::new(10_000, 2);
         assert_eq!(upscale(&wide, 4.0, true).unwrap().dimensions(), (MAX_UPSCALED_SIDE, 3));
         assert!(upscale(&RgbaImage::new(MAX_UPSCALED_SIDE, 1), 2.0, true).is_none());
+    }
+
+    #[test]
+    fn upscale_leaves_no_dark_edge_beside_transparent_parts() {
+        let img = RgbaImage::from_fn(8, 8, |x, _| if x < 4 { Px([255; 4]) } else { Px([0; 4]) });
+        for (factor, sharp) in [(1.5, true), (2.0, true), (1.5, false), (4.0, false)] {
+            let big = upscale(&img, factor, sharp).unwrap();
+            for p in big.pixels().filter(|p| p[3] > 0) {
+                assert_eq!(p.0[..3], [255; 3], "{factor}× sharp {sharp}, alpha {}", p[3]);
+            }
+        }
     }
 }

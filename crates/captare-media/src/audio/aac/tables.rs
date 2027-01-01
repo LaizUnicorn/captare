@@ -3,7 +3,7 @@
 //! Follows FFmpeg n9.1 libavcodec/aactab.c and aacenctab.c (generated from them).
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
-#![allow(clippy::unreadable_literal, clippy::excessive_precision)]
+#![allow(clippy::excessive_precision)]
 
 pub static NUM_SWB_1024: [u8; 13] = [
     41, 41, 47, 49, 49, 51, 47, 47, 43, 43, 43, 40,

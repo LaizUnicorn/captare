@@ -125,15 +125,6 @@ fn open(host: String, there: There, originals: Vec<String>, names: Vec<String>, 
         });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
-        let v2 = view.clone();
-        crate::ui::csd::on_close(window, cx, move |_, cx| {
-            v2.update(cx, |v, _| {
-                if let Some(tx) = v.done.take() {
-                    let _ = tx.send(None);
-                }
-            });
-            true
-        });
         view
     });
     if let Err(e) = res {

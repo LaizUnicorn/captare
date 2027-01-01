@@ -59,7 +59,6 @@ impl Packets {
             #[cfg(feature = "worker")]
             Packets::Opus(d) => {
                 d.reset();
-                d.set_skip(0);
                 Ok(())
             }
         }
@@ -107,7 +106,6 @@ impl Counted {
 }
 
 /// For Vorbis and Opus: how it is decoded, what it is, and for Vorbis how long its packets are.
-#[allow(clippy::type_complexity)]
 fn by_headers(format: &Format) -> Result<Option<(Packets, AudioInfo, Option<crate::audio::vorbis::Sizes>)>> {
     Ok(match format {
         Format::Vorbis(h) => {
@@ -150,7 +148,7 @@ impl StreamSound {
                 let Some((first, _)) = frames.next()? else { return Ok(None) };
                 frames.seek(0.0)?;
                 let Some((sample_rate, channels)) = mp3_header(&first) else { return Ok(None) };
-                let dec = crate::win::audio::MfAudioDecoder::new(codec, sample_rate, channels, &[])?;
+                let dec = crate::win::audio::MfAudioDecoder::new(codec, sample_rate, channels)?;
                 Some((Packets::Mf(dec), AudioInfo { sample_rate, channels, channel_mask: 0, codec: name.into(), mix: None }, None))
             }
             _ => None,

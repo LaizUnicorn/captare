@@ -1,0 +1,113 @@
+name: macOS
+
+# Apart from ci.yml, so that a CI run never waits for the one MacBook this runs on.
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # macOS isn't supported yet (docs/development.md): this keeps its code building and its tests
+  # passing. It runs on the maintainer's MacBook, a fresh macOS VM for each job
+  # (GitHub's own Macs are scarce), so only in the repository that has it.
+  # Pull requests from other people's forks skip it, but one can change this file and take that
+  # condition out. What keeps their code off the MacBook is the repository's setting that every
+  # outside contributor's run needs approval: read a change to this file before approving one.
+  # The media helper (captare-media's worker feature) has no macOS reader yet, so it is left
+  # out; the tests that need it skip.
+  mac-tests:
+    name: Tests (macOS)
+    if: github.repository == 'hwwilliams/captare' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, cerno-mac]
+    # About 15 minutes without a cache. A test that hangs mustn't hold the only Mac for hours.
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      # The codecs need CMake and Apple's command line tools (clang); on Apple Silicon their
+      # assembly needs no NASM.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # With retries, which the checkout's own `submodules` option doesn't have.
+      - name: Codec sources
+        shell: bash
+        run: scripts/fetch-codecs.sh
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+      - uses: ./.github/actions/rust-cache
+      # No reference FFmpeg here yet: the comparison tests and the text recognition test skip.
+      - uses: ./.github/actions/test-samples
+      # Every crate's tests, even after one fails: a failure on a Mac is often about the Mac.
+      - run: cargo test --workspace --locked --no-fail-fast
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: sh scripts/clippy-release.sh
+      # Of Captare's own crates only the codecs are worth keeping: the others change every time.
+      - name: Leave Captare's own crates out of the cache
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: find target/*/build -mindepth 1 -maxdepth 1 -name 'captare*' ! -name captare-codecs -exec rm -rf {} +
+
+  # Captare.app in a .dmg, to try on a Mac: never part of a release. Built and started on the
+  # same MacBook as mac-tests, under the same conditions, one after the other. Without the media
+  # helper it needs none of the codecs.
+  macos:
+    name: Package (macOS)
+    if: github.repository == 'hwwilliams/captare' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, cerno-mac]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # Compiled dependencies of earlier runs on main; see ci.yml, "Caches".
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: packaging/macos/bundle.sh --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: package-macos
+          path: target/Captare-*.dmg
+      # Copied out of the .dmg and opened as a user does. The log and a picture of the screen
+      # are kept, whatever happens.
+      - name: Starts, and takes its hotkeys
+        run: |
+          out="$RUNNER_TEMP/macos-start"
+          mkdir -p "$out" "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/app"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" target/Captare-*.dmg
+          cp -R "$RUNNER_TEMP/dmg/Captare.app" "$RUNNER_TEMP/app/"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          app="$RUNNER_TEMP/app/Captare.app"
+          captare="$app/Contents/MacOS/captare"
+          codesign --verify --strict "$app"
+          "$captare" --version
+          open --env RUST_LOG=info,captare=debug,captare_capture=debug --stdout "$out/stdout.txt" --stderr "$out/log.txt" "$app"
+          for _ in $(seq 30); do
+            if "$captare" status; then break; fi
+            sleep 1
+          done
+          # Time to open its window, or to crash.
+          sleep 10
+          screencapture -x "$out/screen.png" || echo 'no picture of the screen'
+          "$captare" status
+          grep -F 'hotkeys started (carbon)' "$out/log.txt"
+          if grep -F 'could not be registered' "$out/log.txt"; then exit 1; fi
+          "$captare" quit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: macos-start
+          path: ${{ runner.temp }}/macos-start
+          if-no-files-found: ignore

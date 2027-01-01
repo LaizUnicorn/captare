@@ -478,9 +478,6 @@ impl ExtraView {
                     if tool == ExtraTool::StripMetadata
                         && let Some(clean) = strip_lossless(input)?
                     {
-                        if let Some(parent) = out.parent() {
-                            fsutil::ensure_dir(parent, 0o755)?;
-                        }
                         let file = fsutil::write_unique(out, &clean)?;
                         count.fetch_add(1, Ordering::Relaxed);
                         return Ok(file);
@@ -500,9 +497,6 @@ impl ExtraView {
                             (out, bytes)
                         }
                     };
-                    if let Some(parent) = out.parent() {
-                        fsutil::ensure_dir(parent, 0o755)?;
-                    }
                     let file = fsutil::write_unique(&out, &bytes)?;
                     count.fetch_add(1, Ordering::Relaxed);
                     first_only += loses_pictures(input) as usize;

@@ -3,6 +3,52 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## Unreleased
+
+### Fixed
+
+- Building the Arch or RPM package yourself, or testing with `cargo test --release`, no
+  longer changes or deletes files of the Captare you use: those tests now keep to a test
+  folder, as other test runs do
+- **Multiple Regions** with **Capture on Mouse Release**, in **Region (Transparent)** or with
+  both toolbars off: a Ctrl-drag no longer captures when you let go, so you can add more areas
+  and capture them together with Enter
+- The Video Player now says when it can't read a file, instead of showing a black picture
+- A pinned image no longer shrinks, or with Ctrl gets more transparent, when you scroll
+  sideways, turn the mouse wheel with Shift held or finish a touchpad scroll
+- The pixel art editor no longer zooms out on those scrolls with Ctrl held
+- With Ctrl held, a sideways swipe that drifts up or down a little no longer zooms the
+  image editor
+- Shift with the mouse wheel moves the image sideways in the image editor (Windows, Linux)
+- Ellipse capture with **Multiple Regions** on: every area you draw is now outlined as an
+  ellipse on screen and cut to it in the picture. Before, only the last one was, and the earlier
+  ones were captured as whole rectangles
+- Scrolling sideways, or with Shift held, no longer makes the magnifier's sample smaller
+  when the wheel resizes it
+- **Multiple Regions**: the areas you set aside with Ctrl-drag stay on screen when nothing is
+  selected, for example after a right click dropped the last one, and so does the window or
+  screen that would be captured with them. Before, they were hidden but still captured
+- **Multiple Regions**: where only one area is used, such as for a recording, a scrolling capture
+  or text recognition, Ctrl-drag now draws a new area. Before, the earlier one stayed on screen
+  and was then left out
+
+### Removed
+
+- The "Remove Private Metadata" switch in the task settings, which did nothing: it changed
+  no saved or uploaded picture
+- The SendSpace, Lambda and Slexy destinations: none of the three services can be used any
+  more. If your settings still name one, choose another destination. Keys you saved for them
+  stay in `secrets.toml` until you delete their lines there
+- AI models that their providers have retired, or are about to, are no longer in the built-in
+  model lists
+- Captare no longer shows JPEG 2000 pictures (.jp2, .j2k, .j2c), which version 0.1.20 added.
+  The History preview and the Video Player now treat them like any other format Captare can't
+  read. To view one in Captare, convert it to PNG or JPEG in another program
+- Windows: Captare no longer guesses the kind of audio device to time the shutter sound. The
+  sound now starts with 0.12 s of silence on every device, unless another of Captare's sounds
+  has just ended. With wired speakers, and while other audio plays, it can come a little later
+  than before
+
 ## 0.1.49 - 2026-12-30
 
 ### Fixed

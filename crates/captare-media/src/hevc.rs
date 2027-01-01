@@ -1,10 +1,11 @@
 //! HEVC decoder configuration (hvcC) from Annex B parameter sets, as FFmpeg's muxers build it
 //! from an encoder's global header.
 //!
-//! Follows libavformat/hevc.c (`ff_isom_write_hvcc`: `hvcc_parse_vps`, `hvcc_parse_vps_extension`,
-//! `hvcc_parse_sps`, `hvcc_parse_pps`, `hvcc_parse_ptl`, `hvcc_update_ptl`, `hvcc_parse_vui`,
+//! Follows libavformat/hevc.c (`ff_isom_write_hvcc`: `hvcc_parse_vps`, `hvcc_parse_sps`,
+//! `hvcc_parse_pps`, `hvcc_parse_ptl`, `hvcc_update_ptl`, `hvcc_parse_vui`,
 //! `skip_hrd_parameters`, `parse_rps`, `hvcc_write`) and libavformat/nal.c
-//! (`ff_nal_parse_units`, `ff_nal_unit_extract_rbsp`).
+//! (`ff_nal_parse_units`, `ff_nal_unit_extract_rbsp`). Layered and alpha-layer video, which no
+//! encoder here makes, is left out: units of other layers are dropped.
 //!
 //! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE
 //!
@@ -34,36 +35,11 @@ fn ue_long(g: &mut Br) -> u32 {
     g.bits(log + 1).wrapping_sub(1)
 }
 
-/// `get_ue_golomb` (the short form): an invalid code gives a negative value.
-fn ue_short(g: &mut Br) -> i64 {
-    let buf = g.show32();
-    if buf >= 1 << 27 {
-        return ue_long(g) as i64;
-    }
-    let log2 = if buf == 0 { 0 } else { 31 - buf.leading_zeros() as i64 };
-    let log = 2 * log2 - 31;
-    g.skip((32 - log) as u64);
-    if log < 7 {
-        return -1094995529; // AVERROR_INVALIDDATA
-    }
-    ((buf >> log) - 1) as i64
-}
-
-#[derive(Debug, Clone, Copy)]
-struct Nal<'a> {
-    data: &'a [u8],
-    /// `nalUnitLength`, a 16-bit field: longer units are cut, as in FFmpeg.
-    len: u16,
-    layer: u8,
-    ps_id: u8,
-    vps_max_sub_layers_minus1: u8,
-}
-
 #[derive(Debug, Default)]
 struct Array<'a> {
     completeness: bool,
     nal_type: u8,
-    nals: Vec<Nal<'a>>,
+    nals: Vec<&'a [u8]>,
 }
 
 #[derive(Debug)]
@@ -82,7 +58,6 @@ struct Hvcc<'a> {
     num_temporal_layers: u8,
     temporal_id_nested: u8,
     arrays: [Array<'a>; 5],
-    alpha_layer: u8,
 }
 
 impl<'a> Hvcc<'a> {
@@ -103,32 +78,27 @@ impl<'a> Hvcc<'a> {
             num_temporal_layers: 0,
             temporal_id_nested: 0,
             arrays: Default::default(),
-            alpha_layer: 0,
         }
     }
 
     /// `hvcc_parse_ptl` (with `hvcc_update_ptl`).
-    fn parse_ptl(&mut self, g: &mut Br, profile_present: bool, max_sub_layers_minus1: u32) {
-        if profile_present {
-            let space = g.bits(2) as u8;
-            let tier = g.bits(1) as u8;
-            let idc = g.bits(5) as u8;
-            let compat = g.bits(32);
-            let constraint = ((g.bits(16) as u64) << 32) | g.bits(32) as u64;
-            let level = g.bits(8) as u8;
-            self.profile_space = space;
-            if self.tier < tier {
-                self.level = level;
-            } else {
-                self.level = self.level.max(level);
-            }
-            self.tier = self.tier.max(tier);
-            self.profile_idc = self.profile_idc.max(idc);
-            self.compat &= compat;
-            self.constraint &= constraint;
+    fn parse_ptl(&mut self, g: &mut Br, max_sub_layers_minus1: u32) {
+        let space = g.bits(2) as u8;
+        let tier = g.bits(1) as u8;
+        let idc = g.bits(5) as u8;
+        let compat = g.bits(32);
+        let constraint = ((g.bits(16) as u64) << 32) | g.bits(32) as u64;
+        let level = g.bits(8) as u8;
+        self.profile_space = space;
+        if self.tier < tier {
+            self.level = level;
         } else {
-            g.skip(8);
+            self.level = self.level.max(level);
         }
+        self.tier = self.tier.max(tier);
+        self.profile_idc = self.profile_idc.max(idc);
+        self.compat &= compat;
+        self.constraint &= constraint;
         let n = max_sub_layers_minus1.min(7) as usize;
         let mut flags = [(false, false); 7];
         for f in flags.iter_mut().take(n) {
@@ -174,7 +144,7 @@ impl<'a> Hvcc<'a> {
         if g.flag() {
             skip_timing_info(g);
             if g.flag() {
-                let _ = skip_hrd(g, true, max_sub_layers_minus1);
+                let _ = skip_hrd(g, max_sub_layers_minus1);
             }
         }
         if g.flag() {
@@ -187,163 +157,48 @@ impl<'a> Hvcc<'a> {
         }
     }
 
-    /// `hvcc_parse_vps`.
-    fn parse_vps(&mut self, g: &mut Br, nal: &mut Nal) {
-        nal.ps_id = g.bits(4) as u8;
-        let base_internal = g.flag();
-        g.skip(1);
-        let max_layers_minus1 = g.bits(6) as u8;
-        nal.vps_max_sub_layers_minus1 = g.bits(3) as u8;
-        let m1 = nal.vps_max_sub_layers_minus1 as u32;
-        self.num_temporal_layers = self.num_temporal_layers.max(m1 as u8 + 1);
+    /// `hvcc_parse_vps`, as far as the record needs it.
+    fn parse_vps(&mut self, g: &mut Br) {
+        g.skip(4 + 1 + 1 + 6); // id, base layer flags, max layers
+        let max_m1 = g.bits(3);
+        self.num_temporal_layers = self.num_temporal_layers.max(max_m1 as u8 + 1);
         g.skip(17);
-        self.parse_ptl(g, true, m1);
-        let start = if g.flag() { 0 } else { m1 };
-        for _ in start..=m1 {
-            ue_short(g);
-            ue_short(g);
-            ue_short(g);
-        }
-        let max_layer_id = g.bits(6) as i64;
-        let num_sets = ue_short(g);
-        let skip = (max_layer_id + 1) * num_sets;
-        if skip > 0 {
-            g.skip(skip as u64);
-        }
-        if g.flag() {
-            g.skip(64);
-            if g.flag() {
-                ue_short(g);
-            }
-            let n = ue_short(g);
-            let mut i = 0i64;
-            while i < n && g.left() > 0 {
-                ue_short(g);
-                let cprms = if i > 0 { g.flag() } else { true };
-                let _ = skip_hrd(g, cprms, m1);
-                i += 1;
-            }
-        }
-        if g.flag() {
-            g.align();
-            self.parse_vps_extension(g, nal, max_layers_minus1, base_internal);
-        }
-    }
-
-    /// `hvcc_parse_vps_extension` (only the alpha layer id is kept).
-    fn parse_vps_extension(&mut self, g: &mut Br, nal: &Nal, vps_max_layers_minus1: u8, base_internal: bool) {
-        let max_layers = vps_max_layers_minus1.min(62) as usize;
-        if vps_max_layers_minus1 > 0 && base_internal {
-            self.parse_ptl(g, false, nal.vps_max_sub_layers_minus1 as u32);
-        }
-        let splitting = g.bits(1) as usize;
-        let mut mask = [0u8; 16];
-        let mut types = 0usize;
-        for i in 0..16 {
-            if g.flag() {
-                mask[types] = i;
-                types += 1;
-            }
-        }
-        let mut dim_len = [0u32; 16];
-        for d in dim_len.iter_mut().take(types.saturating_sub(splitting)) {
-            *d = g.bits(3) + 1;
-        }
-        let id_present = g.flag();
-        let mut layer_id = [0u8; 64];
-        for (i, lid) in layer_id.iter_mut().enumerate().take(max_layers + 1).skip(1) {
-            *lid = if id_present { g.bits(6) as u8 } else { i as u8 };
-            if splitting == 0 {
-                for j in 0..types {
-                    let dim = g.bits(dim_len[j]);
-                    if dim == 1 && mask[j] == 3 {
-                        self.alpha_layer = *lid;
-                    }
-                }
-            }
-        }
-        if splitting == 1 {
-            let mut off = [0u8; 17];
-            for j in 1..types {
-                off[j] = off[j - 1].wrapping_add(dim_len[j - 1] as u8);
-            }
-            off[types] = 6;
-            if types > 0 && off[types - 1] >= 6 {
-                return;
-            }
-            for &lid in layer_id.iter().take(max_layers + 1).skip(1) {
-                for j in 0..types {
-                    let hi = (1u32 << off[j + 1]) - 1;
-                    let dim = (lid as u32 & hi) >> off[j];
-                    if dim == 1 && mask[j] == 3 {
-                        self.alpha_layer = lid;
-                    }
-                }
-            }
-        }
+        self.parse_ptl(g, max_m1);
     }
 
     /// `hvcc_parse_sps`; `Err` where FFmpeg fails the whole record.
-    fn parse_sps(&mut self, g: &mut Br, nal: &mut Nal) -> Result<()> {
-        let vps_id = g.bits(4) as u8;
-        let (ext_or_max, max_m1);
-        if nal.layer == 0 {
-            ext_or_max = 0;
-            max_m1 = g.bits(3);
-        } else {
-            ext_or_max = g.bits(3);
-            if ext_or_max == 7 {
-                let Some(vps) = self.arrays[0].nals.iter().find(|n| n.ps_id == vps_id) else { bail!("an HEVC SPS without its VPS") };
-                max_m1 = vps.vps_max_sub_layers_minus1 as u32;
-            } else {
-                max_m1 = ext_or_max;
-            }
-        }
-        let multi = nal.layer != 0 && ext_or_max == 7;
+    fn parse_sps(&mut self, g: &mut Br) -> Result<()> {
+        g.skip(4); // sps_video_parameter_set_id
+        let max_m1 = g.bits(3);
         self.num_temporal_layers = self.num_temporal_layers.max(max_m1 as u8 + 1);
-        if !multi {
-            self.temporal_id_nested = g.bits(1) as u8;
-            self.parse_ptl(g, true, max_m1);
+        self.temporal_id_nested = g.bits(1) as u8;
+        self.parse_ptl(g, max_m1);
+        ue_long(g); // sps_seq_parameter_set_id
+        self.chroma_format = ue_long(g) as u8;
+        if self.chroma_format == 3 {
+            g.skip(1);
         }
-        nal.ps_id = ue_long(g) as u8;
-        if multi {
-            if g.flag() {
-                g.skip(8);
+        ue_long(g);
+        ue_long(g);
+        if g.flag() {
+            for _ in 0..4 {
+                ue_long(g);
             }
-        } else {
-            self.chroma_format = ue_long(g) as u8;
-            if self.chroma_format == 3 {
-                g.skip(1);
-            }
-            ue_long(g);
-            ue_long(g);
-            if g.flag() {
-                for _ in 0..4 {
-                    ue_long(g);
-                }
-            }
-            self.bit_depth_luma_minus8 = ue_long(g) as u8;
-            self.bit_depth_chroma_minus8 = ue_long(g) as u8;
         }
+        self.bit_depth_luma_minus8 = ue_long(g) as u8;
+        self.bit_depth_chroma_minus8 = ue_long(g) as u8;
         let log2_poc_minus4 = ue_long(g);
-        if !multi {
-            let start = if g.flag() { 0 } else { max_m1 };
-            for _ in start..=max_m1 {
-                ue_long(g);
-                ue_long(g);
-                ue_long(g);
-            }
+        let start = if g.flag() { 0 } else { max_m1 };
+        for _ in start..=max_m1 {
+            ue_long(g);
+            ue_long(g);
+            ue_long(g);
         }
         for _ in 0..6 {
             ue_long(g);
         }
-        if g.flag() {
-            let infer = multi && g.flag();
-            if infer {
-                g.skip(6);
-            } else if g.flag() {
-                skip_scaling_list(g);
-            }
+        if g.flag() && g.flag() {
+            skip_scaling_list(g);
         }
         g.skip(2);
         if g.flag() {
@@ -378,8 +233,8 @@ impl<'a> Hvcc<'a> {
     }
 
     /// `hvcc_parse_pps`.
-    fn parse_pps(&mut self, g: &mut Br, nal: &mut Nal) {
-        nal.ps_id = ue_long(g) as u8;
+    fn parse_pps(&mut self, g: &mut Br) {
+        ue_long(g); // pps_pic_parameter_set_id
         ue_long(g);
         g.skip(7);
         ue_long(g);
@@ -410,28 +265,26 @@ impl<'a> Hvcc<'a> {
         let nal_type = g.bits(6) as u8;
         let layer = g.bits(6) as u8;
         g.skip(3);
-        if layer > 0 && layer != self.alpha_layer {
+        if layer > 0 {
             return Ok(());
         }
         let array = &mut self.arrays[array_idx];
         if array.nals.len() >= u16::MAX as usize {
             bail!("too many HEVC NAL units");
         }
-        array.nals.push(Nal { data, len: data.len() as u16, layer, ps_id: 0, vps_max_sub_layers_minus1: 0 });
+        array.nals.push(data);
         if array.nals.len() == 1 {
             array.nal_type = nal_type;
             if matches!(nal_type, NAL_VPS | NAL_SPS | NAL_PPS) {
                 array.completeness = completeness;
             }
         }
-        let mut nal = *array.nals.last().expect("just pushed");
         match nal_type {
-            NAL_VPS => self.parse_vps(&mut g, &mut nal),
-            NAL_SPS => self.parse_sps(&mut g, &mut nal)?,
-            NAL_PPS => self.parse_pps(&mut g, &mut nal),
+            NAL_VPS => self.parse_vps(&mut g),
+            NAL_SPS => self.parse_sps(&mut g)?,
+            NAL_PPS => self.parse_pps(&mut g),
             _ => {}
         }
-        *self.arrays[array_idx].nals.last_mut().expect("just pushed") = nal;
         Ok(())
     }
 
@@ -470,8 +323,10 @@ impl<'a> Hvcc<'a> {
             o.push((a.completeness as u8) << 7 | (a.nal_type & 0x3f));
             o.extend_from_slice(&(a.nals.len() as u16).to_be_bytes());
             for n in &a.nals {
-                o.extend_from_slice(&n.len.to_be_bytes());
-                o.extend_from_slice(&n.data[..n.len as usize]);
+                // `nalUnitLength` is a 16-bit field: longer units are cut, as in FFmpeg.
+                let len = n.len() as u16;
+                o.extend_from_slice(&len.to_be_bytes());
+                o.extend_from_slice(&n[..len as usize]);
             }
         }
         Ok(o)
@@ -523,22 +378,20 @@ fn skip_sub_layer_hrd(g: &mut Br, cpb_cnt_minus1: u32, sub_pic: bool) {
 }
 
 /// `skip_hrd_parameters`; `Err` stops it where FFmpeg returns early.
-fn skip_hrd(g: &mut Br, cprms: bool, max_sub_layers_minus1: u32) -> std::result::Result<(), ()> {
-    let (mut sub_pic, mut nal_hrd, mut vcl_hrd) = (false, false, false);
-    if cprms {
-        nal_hrd = g.flag();
-        vcl_hrd = g.flag();
-        if nal_hrd || vcl_hrd {
-            sub_pic = g.flag();
-            if sub_pic {
-                g.skip(19);
-            }
-            g.skip(8);
-            if sub_pic {
-                g.skip(4);
-            }
-            g.skip(15);
+fn skip_hrd(g: &mut Br, max_sub_layers_minus1: u32) -> std::result::Result<(), ()> {
+    let mut sub_pic = false;
+    let nal_hrd = g.flag();
+    let vcl_hrd = g.flag();
+    if nal_hrd || vcl_hrd {
+        sub_pic = g.flag();
+        if sub_pic {
+            g.skip(19);
         }
+        g.skip(8);
+        if sub_pic {
+            g.skip(4);
+        }
+        g.skip(15);
     }
     for _ in 0..=max_sub_layers_minus1 {
         let mut cpb = 0;

@@ -1,7 +1,8 @@
 name: CI
 
 # Every push and pull request is built and tested on Linux and Windows, and each
-# job keeps its package as a workflow artifact.
+# job keeps its package as a workflow artifact. macOS isn't released: its tests and a test build of
+# the app are in macos.yml.
 #
 # A run started by hand is a release build: the packages as a release ships them. Pushing a tag
 # `vX.Y.Z` on the same commit publishes them (release.yml, which calls this workflow itself

@@ -13,8 +13,7 @@
 //! config that signals PS) and are final once a packet has returned audio: implicit SBR and
 //! PS only show in the first frame, which doubles the rate (SBR at twice the core rate) and
 //! turns one channel into two (HE-AAC mono is decoded as stereo, as FFmpeg does). Every frame
-//! is returned at the format the getters give right after it. [`AacDecoder::probe`] decodes
-//! one packet to tell the format before playback.
+//! is returned at the format the getters give right after it.
 //!
 //! Follows FFmpeg n9.1 libavcodec/aac/aacdec.c (count_channels, che_configure,
 //! frame_configure_elements, assign_pair, count_paired_channels, assign_channels,
@@ -124,7 +123,6 @@ pub(super) struct Ics {
     pub window_sequence: [u8; 2],
     pub use_kb_window: [u8; 2],
     pub num_window_groups: usize,
-    pub prev_num_window_groups: usize,
     pub group_len: [u8; 8],
     pub ltp: Ltp,
     pub swb_offset: &'static [u16],
@@ -144,7 +142,6 @@ impl Default for Ics {
             window_sequence: [0; 2],
             use_kb_window: [0; 2],
             num_window_groups: 0,
-            prev_num_window_groups: 0,
             group_len: [0; 8],
             ltp: Ltp::default(),
             swb_offset: &NO_SWB,
@@ -644,8 +641,7 @@ pub struct AacDecoder {
     mdct_ltp: Mdct,
     buf_mdct: Box<[f32; 1024]>,
     temp: Box<[f32; 128]>,
-    /// The frame being decoded (`ac->frame` set) and its planar buffer.
-    in_frame: bool,
+    /// The planar buffer of the frame being decoded (`ac->frame`).
     frame: Option<Vec<f32>>,
     frame_channels: usize,
     /// `avci->skip_samples` as the decoder sets it (libfaac streams).
@@ -677,7 +673,6 @@ impl AacDecoder {
             mdct_ltp: Mdct::new(1024, false, (-32786.0f64 * 2.0 + 36.0) as f32),
             buf_mdct: Box::new([0.0; 1024]),
             temp: Box::new([0.0; 128]),
-            in_frame: false,
             frame: None,
             frame_channels: 0,
             skip_samples: 0,
@@ -733,20 +728,6 @@ impl AacDecoder {
     pub fn channel_mask(&self) -> u64 {
         let l = self.oc[1].layout;
         if l.count_ones() as usize == self.avctx_channels { l } else { 0 }
-    }
-
-    /// The (sample rate, channels) a stream decodes to, as FFmpeg reports them after its
-    /// first frame: decodes `first_packet` with a decoder made from the track's
-    /// AudioSpecificConfig (`asc`) or, for ADTS, from the container's rate and channels.
-    /// Costs one frame's decoding; implicit SBR / PS (which change both) are only known
-    /// this way. A packet that returns no audio leaves the signalled format.
-    pub fn probe(asc: Option<&[u8]>, sample_rate: u32, channels: u16, first_packet: &[u8]) -> Result<(u32, u16)> {
-        let mut d = match asc {
-            Some(asc) => AacDecoder::new(asc)?,
-            None => AacDecoder::from_params(sample_rate, channels)?,
-        };
-        d.decode(first_packet)?;
-        Ok((d.sample_rate(), d.channels()))
     }
 
     /// `flush`: clears the overlap of every channel.
@@ -819,9 +800,7 @@ impl AacDecoder {
             bail!("AAC: packet too large");
         }
         let mut gb = Bits::new(buf);
-        self.in_frame = true;
         let r = self.decode_frame_int(&mut gb);
-        self.in_frame = false;
         let frame = match r {
             Ok(f) => f,
             Err(e) => {
@@ -872,7 +851,7 @@ impl AacDecoder {
         m.ps = c.ps;
         m.ext_sample_rate = c.ext_sample_rate;
         let mut gb = Bits::new(data);
-        skip_base_config(&mut gb);
+        gb.skip(c.specific as u32);
         self.decode_ga_specific_config(&mut gb, 0, c.chan_config)
     }
 
@@ -991,9 +970,6 @@ impl AacDecoder {
 
     /// `ff_aac_output_configure`; `layout_map` None is the configuration's own map.
     fn output_configure(&mut self, layout_map: Option<&[[u8; 3]]>, tags: usize, oc_type: u8, get_new_frame: bool) -> Result<()> {
-        if get_new_frame && !self.in_frame {
-            bail!("AAC: no frame to configure");
-        }
         let mut map: LayoutMap = match layout_map {
             Some(m) => {
                 self.oc[1].layout_map[..tags].copy_from_slice(&m[..tags]);
@@ -1503,30 +1479,6 @@ impl AacDecoder {
         // clip_output does nothing for float
         che.present = false;
         Ok(())
-    }
-}
-
-/// Skips the AudioSpecificConfig up to its object type's specific config, as
-/// `ff_mpeg4audio_get_config_gb` reads it.
-fn skip_base_config(gb: &mut Bits) {
-    let object_type = |gb: &mut Bits| {
-        let o = gb.get(5);
-        if o == 31 { 32 + gb.get(6) } else { o }
-    };
-    let sample_rate = |gb: &mut Bits| {
-        if gb.get(4) == 0x0f {
-            gb.skip(24);
-        }
-    };
-    let ot = object_type(gb);
-    sample_rate(gb);
-    gb.skip(4); // chan_config
-    // AOT_SBR, or AOT_PS unless it is the W6132 Annex YYYY draft MP3onMP4
-    if ot == 5 || (ot == 29 && !(gb.show(3) & 0x03 != 0 && gb.show(9) & 0x3F == 0)) {
-        sample_rate(gb);
-        if object_type(gb) == 22 {
-            gb.skip(4); // ext_chan_config
-        }
     }
 }
 

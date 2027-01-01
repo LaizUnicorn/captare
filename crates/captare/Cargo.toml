@@ -52,15 +52,14 @@ clap_mangen = "0.3"
 embed-resource = "3"
 
 [dev-dependencies]
+captare-core = { workspace = true, features = ["test-home"] }
 tempfile.workspace = true
 rusqlite.workspace = true
 captare-upload = { workspace = true, features = ["test-util"] }
 
-# The renderer choice (CPU Only) goes straight to the vendored backends (third_party/).
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-gpui_ce_wgpu = "0.3.0"
-
 [target.'cfg(target_os = "linux")'.dependencies]
+# The renderer choice (CPU Only) goes straight to the vendored backends (third_party/).
+gpui_ce_wgpu = "0.3.0"
 gpui_ce_linux = { version = "0.3.0", default-features = false }
 ksni = { workspace = true, features = ["blocking"] }
 # XEmbed tray icon for X11 panels without StatusNotifierItem (already used by captare-capture).
@@ -75,7 +74,7 @@ tray-icon = "0.21"
 
 [target.'cfg(windows)'.dependencies]
 gpui_ce_windows = "0.3.0"
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -116,7 +115,6 @@ assets = [
   ["../../third_party/codecs/dav1d/COPYING", "usr/share/doc/captare/codecs/dav1d/COPYING", "644"],
   ["../../third_party/codecs/libde265/COPYING", "usr/share/doc/captare/codecs/libde265/COPYING", "644"],
   ["../../third_party/codecs/lame/COPYING", "usr/share/doc/captare/codecs/lame/COPYING", "644"],
-  ["../../crates/captare-media/src/jpeg2000/LICENSE", "usr/share/doc/captare/openjpeg/LICENSE", "644"],
   ["../../data/io.github.captare.Captare.desktop", "usr/share/applications/", "644"],
   ["../../data/io.github.captare.Captare.metainfo.xml", "usr/share/metainfo/", "644"],
   ["../../assets/icons/captare.svg", "usr/share/icons/hicolor/scalable/apps/io.github.captare.Captare.svg", "644"],
@@ -132,8 +130,3 @@ assets = [
   ["target/release/shell/captare.fish", "usr/share/fish/vendor_completions.d/captare.fish", "644"],
   ["target/release/shell/man/*.1", "usr/share/man/man1/", "644"],
 ]
-
-# macOS bundle metadata (see packaging/macos/bundle.sh)
-[package.metadata.bundle]
-name = "Captare"
-identifier = "io.github.captare.Captare"

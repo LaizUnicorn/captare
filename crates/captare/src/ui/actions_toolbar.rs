@@ -7,7 +7,7 @@ use gpui::{App, Bounds, Context, ElementId, ExternalPaths, Global, MouseButton, 
 use captare_core::HotkeyAction;
 
 use crate::command::Command;
-use crate::menu_model::buttons;
+use crate::menu_model::{buttons, offered_here};
 use crate::state::AppState;
 use crate::theme::{Theme, with_alpha};
 use crate::ui::main_window::{action_icon, same_group};
@@ -105,7 +105,7 @@ pub fn open(cx: &mut App) {
         return;
     }
     let c = AppState::config(cx).actions_toolbar.clone();
-    let s = bar_size(&c.actions);
+    let s = bar_size(&offered_here(&c.actions));
     let origin = place(c.position, s, &areas(cx));
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, s))),
@@ -252,9 +252,10 @@ impl Render for Toolbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx).clone();
         let c = AppState::config(cx).actions_toolbar.clone();
-        self.follow_settings(bar_size(&c.actions), window, cx);
+        let actions = offered_here(&c.actions);
+        self.follow_settings(bar_size(&actions), window, cx);
         let locked = c.lock_position;
-        let shown = buttons(&c.actions, cx);
+        let shown = buttons(&actions, cx);
         let a = t.accent;
         let mut bar = div()
             .id("actions-toolbar")
@@ -295,7 +296,7 @@ impl Render for Toolbar {
             );
         }
         for (i, action) in shown.into_iter().enumerate() {
-            if divided(&c.actions, i) {
+            if divided(&actions, i) {
                 bar = bar.child(div().w(px(DIVIDER)).flex_none().flex().justify_center().child(div().w(px(1.0)).h(px(20.0)).bg(t.border)));
             }
             let stop = action == HotkeyAction::StopRecording;

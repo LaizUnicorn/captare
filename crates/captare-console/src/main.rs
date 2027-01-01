@@ -19,12 +19,6 @@
 #[cfg_attr(not(windows), allow(dead_code))]
 const LAUNCHER_ENV: &str = "CAPTARE_CONSOLE_LAUNCHER";
 
-/// The program this one stands in front of, in the same folder.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn target_exe(this: &std::path::Path) -> std::path::PathBuf {
-    this.with_file_name("captare.exe")
-}
-
 /// Whether the arguments only start the app, without a command: nothing to wait for and
 /// nothing to print. Only the global options that make sense without a command count;
 /// anything else (`--help`, actions, subcommands, mistakes) runs attached, so its output,
@@ -37,13 +31,6 @@ fn is_plain_start(args: &[std::ffi::OsString]) -> bool {
         Some(s) => s.len() > 1 && s.starts_with('-') && !s.starts_with("--") && s[1..].chars().all(|c| matches!(c, 'b' | 'q')),
         None => false,
     })
-}
-
-/// What the launcher exits with for a finished child: its exit code as it is (Windows exit
-/// codes are 32-bit; `std::process::exit` passes the value on unchanged).
-#[cfg_attr(not(windows), allow(dead_code))]
-fn exit_code(status: std::process::ExitStatus) -> i32 {
-    status.code().unwrap_or(1)
 }
 
 #[cfg(windows)]
@@ -67,7 +54,7 @@ mod launcher {
     }
 
     pub fn run() -> std::io::Result<i32> {
-        let exe = super::target_exe(&std::env::current_exe()?);
+        let exe = std::env::current_exe()?.with_file_name("captare.exe");
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
         let mut cmd = Command::new(&exe);
         cmd.args(&args).env_remove(super::LAUNCHER_ENV);
@@ -106,7 +93,7 @@ mod launcher {
             // The app runs now and has let go of the console.
             return Ok(0);
         }
-        Ok(super::exit_code(child.wait()?))
+        Ok(child.wait()?.code().unwrap_or(1))
     }
 }
 
@@ -149,34 +136,5 @@ mod tests {
         for args in [&["--version"][..], &["-h"], &["--help"], &["region"], &["history", "clear"], &["-b", "region"], &["--json"], &["-"], &["--"], &["-bx"], &["--workflow", "x"], &["--bogus"]] {
             assert!(!plain(args), "{args:?}");
         }
-    }
-
-    #[test]
-    fn target_is_beside_the_launcher() {
-        let dir = std::path::Path::new("some").join("dir");
-        assert_eq!(target_exe(&dir.join("captare.com")), dir.join("captare.exe"));
-        assert_eq!(target_exe(&dir.join("captare-console.exe")), dir.join("captare.exe"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn exit_codes_pass_through() {
-        use std::os::windows::process::ExitStatusExt as _;
-        use std::process::ExitStatus;
-        for code in [0u32, 1, 2, 3, 130, 0xC000_013A] {
-            assert_eq!(exit_code(ExitStatus::from_raw(code)) as u32, code);
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn exit_codes_pass_through() {
-        use std::os::unix::process::ExitStatusExt as _;
-        use std::process::ExitStatus;
-        for code in [0, 1, 2, 3, 130] {
-            assert_eq!(exit_code(ExitStatus::from_raw(code << 8)), code);
-        }
-        // Killed by a signal: no code.
-        assert_eq!(exit_code(ExitStatus::from_raw(9)), 1);
     }
 }

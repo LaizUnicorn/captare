@@ -21,21 +21,33 @@ pub(super) fn mag_origin(cur: Point<Pixels>, mag: f32, view: gpui::Size<Pixels>)
 }
 
 pub(super) fn paint_dim(window: &mut Window, bounds: Bounds<Pixels>, clear: &[Bounds<Pixels>], dim: Rgba, none: bool) {
-    if none {
-        return;
-    }
-    let edges = |b: &Bounds<Pixels>| (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.origin.x + b.size.width), f32::from(b.origin.y + b.size.height));
-    let holes: Vec<_> = clear.iter().map(edges).collect();
-    for (l, t, r, b) in dim_bands(edges(&bounds), &holes) {
-        window.paint_quad(fill(Bounds::from_corners(point(px(l), px(t)), point(px(r), px(b))), dim));
+    if !none {
+        paint_parts(window, bounds, clear, dim, dim_bands);
     }
 }
 
+/// The capture flash over what was taken, once on each part: the areas can overlap, and lie
+/// inside the window or monitor captured with them.
+pub(super) fn paint_flash(window: &mut Window, bounds: Bounds<Pixels>, clear: &[Bounds<Pixels>], color: Rgba) {
+    paint_parts(window, bounds, clear, color, covered);
+}
+
+/// Fill the rectangles `parts` gives for this surface and the clear areas on it.
+fn paint_parts(window: &mut Window, bounds: Bounds<Pixels>, clear: &[Bounds<Pixels>], color: Rgba, parts: fn(Edges4, &[Edges4]) -> Vec<Edges4>) {
+    let edges = |b: &Bounds<Pixels>| (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.origin.x + b.size.width), f32::from(b.origin.y + b.size.height));
+    let holes: Vec<_> = clear.iter().map(edges).collect();
+    for (l, t, r, b) in parts(edges(&bounds), &holes) {
+        window.paint_quad(fill(Bounds::from_corners(point(px(l), px(t)), point(px(r), px(b))), color));
+    }
+}
+
+/// `(left, top, right, bottom)` of a rectangle.
+type Edges4 = (f32, f32, f32, f32);
+
 /// The parts of `area` outside every hole, as rectangles that don't overlap (overlapping
 /// quads would dim twice). Each hole stays clear on its own: with several areas selected
-/// (Ctrl+drag) the screen between them stays dimmed, as it isn't captured. Edges are
-/// `(left, top, right, bottom)`.
-pub(super) fn dim_bands(area: (f32, f32, f32, f32), holes: &[(f32, f32, f32, f32)]) -> Vec<(f32, f32, f32, f32)> {
+/// (Ctrl+drag) the screen between them stays dimmed, as it isn't captured.
+fn dim_bands(area: Edges4, holes: &[Edges4]) -> Vec<Edges4> {
     let (al, at, ar, ab) = area;
     let holes: Vec<_> = holes.iter().map(|&(l, t, r, b)| (l.max(al), t.max(at), r.min(ar), b.min(ab))).filter(|&(l, t, r, b)| l < r && t < b).collect();
     // Vertical strips between the holes' left and right edges; in each one the gaps
@@ -77,12 +89,26 @@ pub(super) fn dim_bands(area: (f32, f32, f32, f32), holes: &[(f32, f32, f32, f32
     out
 }
 
+/// What is inside the holes, as rectangles that don't overlap: the outside of the outside.
+fn covered(area: Edges4, holes: &[Edges4]) -> Vec<Edges4> {
+    dim_bands(area, &dim_bands(area, holes))
+}
+
 #[cfg(test)]
 mod dim_tests {
-    use super::dim_bands;
+    use super::{covered, dim_bands};
 
     fn area(v: &[(f32, f32, f32, f32)]) -> f32 {
         v.iter().map(|(l, t, r, b)| (r - l) * (b - t)).sum()
+    }
+
+    #[test]
+    fn the_flash_covers_each_part_once() {
+        let screen = (0.0, 0.0, 100.0, 100.0);
+        assert!(covered(screen, &[]).is_empty());
+        // An area set aside inside the monitor captured with it, and two that overlap.
+        assert_eq!(area(&covered(screen, &[screen, (10.0, 10.0, 30.0, 30.0)])), 10000.0);
+        assert_eq!(area(&covered(screen, &[(10.0, 10.0, 50.0, 50.0), (30.0, 30.0, 70.0, 70.0)])), 2800.0);
     }
 
     #[test]

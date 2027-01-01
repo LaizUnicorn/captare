@@ -186,10 +186,6 @@ impl<'a> Br<'a> {
         c.bits(32)
     }
 
-    pub(crate) fn align(&mut self) {
-        self.pos = self.pos.div_ceil(8) * 8;
-    }
-
     pub(crate) fn show_bit(&self) -> u32 {
         let i = (self.pos / 8) as usize;
         self.b.get(i).map_or(0, |x| (x >> (7 - self.pos % 8)) & 1) as u32

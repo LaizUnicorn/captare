@@ -303,17 +303,14 @@ fn warm_up_capturer(cx: &mut App) {
         // Also learn the true monitor layout, so windows fit the screen (gpui reports
         // physical sizes with fractional scaling).
         match AppState::with_capturer(&cap, backend, |c| Ok((c.backend_name(), c.layout()))) {
-            Ok((name, layout)) => {
-                log::debug!("capture backend ready: {name}");
-                match layout {
-                    Ok(l) => {
-                        log::info!("capture backend {name}, monitors:
+            Ok((name, layout)) => match layout {
+                Ok(l) => {
+                    log::info!("capture backend {name}, monitors:
 {}", crate::diagnostics::monitors(&l));
-                        crate::ui::window::remember_layout(&l)
-                    }
-                    Err(e) => log::debug!("monitor layout unavailable: {e:#}"),
+                    crate::ui::window::remember_layout(&l)
                 }
-            }
+                Err(e) => log::debug!("monitor layout unavailable: {e:#}"),
+            },
             Err(e) => log::warn!("capture backend unavailable: {e:#}"),
         }
     })
@@ -518,8 +515,7 @@ async fn register_hotkeys(
         }
     })
     .detach();
-    // Registration may block on a portal dialog; do it off the UI thread.
-    let registered = cx.background_spawn(async move {
+    let start = move || {
         captare_capture::hotkeys::HotkeyManager::start_with_changes(
             backend,
             bindings,
@@ -540,8 +536,13 @@ async fn register_hotkeys(
                 let _ = changes_tx.send_blocking(changes);
             },
         )
-    })
-    .await;
+    };
+    // Registration may block on a portal dialog; do it off the UI thread. macOS only takes
+    // hotkeys from that thread, which this task is on, and never waits.
+    #[cfg(not(target_os = "macos"))]
+    let registered = cx.background_spawn(async move { start() }).await;
+    #[cfg(target_os = "macos")]
+    let registered = start();
     cx.update(|cx| match registered {
         // Turned off, or asked for again, while the portal or the desktop was answering. Its
         // error says nothing about the one that counts either.
@@ -1015,15 +1016,9 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
             if let Some(t) = &cx.global::<TrayGlobal>().0 {
                 t.set_mono((style == captare_core::config::TrayIconStyle::Monochrome).then(crate::tray::mono_color));
             }
-            cx.refresh_windows();
-        }
-        Command::SetAfterCapture { tasks } => {
-            AppState::update_config(cx, |c| c.task.after_capture = tasks);
-            cx.refresh_windows();
         }
         Command::Set { setting } => {
             AppState::update_config(cx, |c| setting.apply(c));
-            cx.refresh_windows();
         }
         Command::Entry { id, key } => {
             let entry = AppState::get(cx).history.lock().ok().and_then(|h| h.get(id).ok().flatten());
@@ -1472,7 +1467,7 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::PinToScreenFromClipboard => ui::tools::pin_clipboard(cx),
         A::PinToScreenFromFile => ui::tools::pick_image_then(ui::tools::ImageUse::View, cx),
         A::PinToScreenCloseAll => ui::pin::close_all(cx),
-        A::ClassicRuler => ui::tools_extra::open(ui::tools_extra::ExtraTool::ClassicRuler, cx),
+        A::ClassicRuler => ui::tools_extra::open_ruler(cx),
         A::ImageEditor => ui::tools::pick_image_then(ui::tools::ImageUse::Edit, cx),
         A::ImageEffects => ui::tools::pick_image_then(ui::tools::ImageUse::Effects, cx),
         A::ImageViewer => ui::tools::pick_image_then(ui::tools::ImageUse::View, cx),
@@ -1554,7 +1549,6 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         A::ToggleHotkeys => {
             let on = !AppState::config(cx).general.hotkeys_enabled;
             set_hotkeys_enabled(on, cx);
-            cx.refresh_windows();
             pipeline::notify_text(if on { tr("Hotkeys enabled") } else { tr("Hotkeys disabled") }, "", cx);
         }
         A::RunWorkflow(name) => {
@@ -1583,7 +1577,6 @@ pub fn run_action(action: HotkeyAction, workflow: Option<String>, cx: &mut App) 
         }
         A::Exit => ask_then_quit(cx),
     }
-    let _ = CaptureKind::Region;
 }
 
 /// Captare's icon as a file at `path`, written again when it isn't the current drawing (the

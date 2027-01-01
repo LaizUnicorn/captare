@@ -421,13 +421,14 @@ pub(super) fn clear_history(type_to_clear: bool, cx: &mut Context<MainWindow>) {
                 anyhow::Ok(())
             })
             .await;
-        let _ = mw.update(cx, |mw, cx| {
+        // Not inside `mw.update`: a failure is said also when the window was closed meanwhile.
+        cx.update(|cx| {
             if let Err(e) = r {
-                crate::pipeline::error(tr("Cannot clear the history"), &e, cx);
-                mw.notice = Some((Page::History, trf!("Cannot clear the history: {error}", error = format!("{e:#}")), true));
-            } else {
-                log::info!("history cleared ({n} entries)");
+                crate::trail::error("cannot clear the history", &e);
+                page_failure(Page::History, trf!("Cannot clear the history: {error}", error = format!("{e:#}")), cx);
             }
+        });
+        let _ = mw.update(cx, |mw, cx| {
             mw.close_preview();
             mw.history = Default::default();
             mw.stored.clear();
@@ -1386,7 +1387,10 @@ impl MainWindow {
         let ent = cx.entity();
         crate::history_sources::scan_all(cx, move |report, cx| {
             ent.update(cx, |mw, cx| {
-                mw.notice = Some((mw.page, report.summary_line(), false));
+                // A failure that came in during the scan stays.
+                if !matches!(mw.notice, Some((_, _, true))) {
+                    mw.notice = Some((mw.page, report.summary_line(), false));
+                }
                 mw.history_dirty = true;
                 mw.thumbs_checked.clear();
                 mw.stored.clear();
@@ -1800,16 +1804,6 @@ mod tests {
         assert!((w * 4.0 + CARD_GAP * 3.0 - 900.0).abs() < 0.01);
         // Narrower than one card: a single card of the minimum width.
         assert_eq!(grid_columns(50.0, CARD_MIN_W, CARD_GAP), (1, CARD_MIN_W));
-    }
-
-    #[test]
-    fn large_icons_look_as_the_grid_always_did() {
-        for avail in [300.0, 760.0, 900.0, 1500.0] {
-            let l = layout(HomeView::LargeIcons, avail);
-            let (cols, w) = grid_columns(avail, 188.0, 16.0);
-            let thumb_h = (w * 0.66).round();
-            assert_eq!(l, Layout { cols, item_w: w, gap_x: 16.0, gap_y: 16.0, row_h: thumb_h + 24.0 + 16.0, thumb_h });
-        }
     }
 
     #[test]

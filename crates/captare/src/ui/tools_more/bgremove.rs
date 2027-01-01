@@ -116,9 +116,6 @@ fn background_mask(img: &RgbaImage, bg: [u8; 4], tolerance: f32) -> Vec<bool> {
 
 /// Separable box blur of an 8-bit mask.
 fn blur_mask(m: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
-    if r == 0 {
-        return m.to_vec();
-    }
     let pass = |src: &[u8], horizontal: bool| -> Vec<u8> {
         let mut out = vec![0u8; src.len()];
         let (len, lines) = if horizontal { (w, h) } else { (h, w) };

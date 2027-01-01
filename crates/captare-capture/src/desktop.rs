@@ -82,11 +82,6 @@ impl Desktop {
             Desktop::Other => "unknown desktop",
         }
     }
-
-    /// wlroots-family compositors: wlr-screencopy, layer-shell and foreign-toplevel.
-    pub fn is_wlroots_like(self) -> bool {
-        matches!(self, Desktop::Hyprland | Desktop::Sway | Desktop::Wayfire | Desktop::Labwc | Desktop::Qtile | Desktop::River | Desktop::Wlroots)
-    }
 }
 
 /// Wayland globals that matter for capture, from the compositor's registry.
@@ -344,14 +339,6 @@ pub enum WindowSource {
     Ewmh,
     /// Nothing (GNOME on Wayland).
     None,
-}
-
-impl WindowSource {
-    /// Whether the source reports window rectangles (needed for snapping and for
-    /// cropping the active window out of a screen grab).
-    pub fn has_geometry(self) -> bool {
-        matches!(self, WindowSource::KwinScript | WindowSource::Hyprland | WindowSource::Sway | WindowSource::Niri | WindowSource::Wayfire | WindowSource::CosmicToplevel | WindowSource::Ewmh)
-    }
 }
 
 pub fn window_source(session: SessionKind, desktop: Desktop, var: &dyn Fn(&str) -> Option<String>, g: &WaylandGlobals) -> WindowSource {
@@ -744,13 +731,5 @@ mod tests {
         assert_eq!(wl(Desktop::Gnome, &[]), vec![B::Auto, B::Gnome, B::Portal]);
         assert_eq!(wl(Desktop::Sway, WLR), vec![B::Auto, B::WlrScreencopy, B::Portal]);
         assert_eq!(relevant_backends(SessionKind::X11, Desktop::Xfce, &WaylandGlobals::default()), vec![B::Auto, B::X11]);
-    }
-
-    #[test]
-    fn portal_packages() {
-        assert_eq!(portal_package(Desktop::Sway), "xdg-desktop-portal-wlr");
-        assert_eq!(portal_package(Desktop::Hyprland), "xdg-desktop-portal-hyprland");
-        assert_eq!(portal_package(Desktop::Niri), "xdg-desktop-portal-gnome");
-        assert_eq!(portal_package(Desktop::Cosmic), "xdg-desktop-portal-cosmic");
     }
 }

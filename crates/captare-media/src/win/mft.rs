@@ -231,14 +231,15 @@ impl HwEncoder {
         Ok(())
     }
 
-    /// Wait for the encoder's next event: true when it wants input.
-    fn pump(&mut self, wait: bool) -> Result<bool> {
-        let Some(ev) = self.events.clone() else { return Ok(true) };
+    /// Handle the encoder's events until it wants input or has drained, or, without `wait`,
+    /// until none is queued.
+    fn pump(&mut self, wait: bool) -> Result<()> {
+        let Some(ev) = self.events.clone() else { return Ok(()) };
         loop {
             // SAFETY: valid event generator.
             let e = match unsafe { ev.GetEvent(if wait { MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0) } else { MF_EVENT_FLAG_NO_WAIT }) } {
                 Ok(e) => e,
-                Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => return Ok(self.need_input > 0),
+                Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => return Ok(()),
                 Err(e) => return Err(e).context("encoder events"),
             };
             // SAFETY: valid event.
@@ -246,7 +247,7 @@ impl HwEncoder {
             match kind as i32 {
                 k if k == METransformNeedInput.0 => {
                     self.need_input += 1;
-                    return Ok(true);
+                    return Ok(());
                 }
                 k if k == METransformHaveOutput.0 => {
                     self.collect()?;
@@ -254,12 +255,12 @@ impl HwEncoder {
                         continue;
                     }
                     if self.need_input > 0 {
-                        return Ok(true);
+                        return Ok(());
                     }
                 }
                 k if k == METransformDrainComplete.0 => {
                     self.drained = true;
-                    return Ok(false);
+                    return Ok(());
                 }
                 _ => {}
             }
@@ -431,6 +432,7 @@ impl Drop for HwEncoder {
 }
 
 /// Which makers' hardware encoders exist here (no test encode).
+#[cfg(test)]
 pub fn vendors(hevc: bool) -> Vec<Vendor> {
     if startup().is_err() {
         return Vec::new();

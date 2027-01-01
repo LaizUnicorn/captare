@@ -1404,7 +1404,6 @@ dependencies = [
  "url",
  "uuid",
  "windows 0.61.3",
- "zeroize",
  "zip",
  "zstd",
 ]
@@ -1432,7 +1431,6 @@ dependencies = [
  "pbkdf2 0.12.2",
  "quick-xml 0.42.0",
  "rand 0.9.5",
- "regex",
  "russh",
  "russh-sftp",
  "rustls",

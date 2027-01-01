@@ -21,7 +21,7 @@ use captare_core::config::{VideoCodec, VideoEncoder, VideoFormat};
 use captare_core::Rect;
 
 use super::area::{monitor_of, on_screen};
-use super::{even, is_animated_image, media, no_window, path_arg, Recorder, RecordingOptions, StopMode, Upscale};
+use super::{even, is_animated_image, media, no_window, path_arg, Recorder, RecordingOptions, Upscale};
 use crate::Backend;
 
 /// A hardware video encoder.
@@ -172,18 +172,18 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
 
     let hw = if animated || opts.format == VideoFormat::Webm { None } else { resolve_hw(opts.encoder, opts.codec)? };
     #[cfg(windows)]
-    let find = |hw| match followed {
+    let found = match followed {
         _ if opts.audio_only => vec![Source::Blank],
         Some((hwnd, r)) => vec![Source::Window { hwnd, rect: Rect::new(r.x, r.y, even(r.w).max(2), even(r.h).max(2)) }],
-        None => sources(pixels, &crate::win::dxgi_outputs(), hw),
+        None => sources(pixels, &crate::win::dxgi_outputs()),
     };
     #[cfg(target_os = "macos")]
-    let find = |_| sources(region, &layout, &monitor);
+    let found = sources(region, &layout, &monitor);
     #[cfg(windows)]
     log::debug!("recording {} (pixels {})", crate::util::rect_text(&region), crate::util::rect_text(&pixels));
     #[cfg(target_os = "macos")]
     log::debug!("recording {} of {}", crate::util::rect_text(&region), monitor.name);
-    let attempts = attempts(opts.encoder, hw, find);
+    let attempts = attempts(opts.encoder, hw, found);
     log::debug!("ways to record, in order: {attempts:?}");
     let base = Plan {
         source: attempts[0].0.clone(),
@@ -212,7 +212,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
         };
         // The sound devices open meanwhile; the sound counts from the first picture on.
         #[cfg(windows)]
-        let mut sound = (!animated).then(|| super::wasapi::AudioMux::start(video_out.clone(), opts.sources(), opts.sound.clone(), &id, opts.sound_on()));
+        let mut sound = (!animated).then(|| super::wasapi::AudioMux::start(video_out.clone(), opts.heard(), opts.sound.clone(), &id));
         let since = match run.begun(&plan.log) {
             Ok(t) => t,
             Err(e) => {
@@ -229,7 +229,7 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
             audio.resume(since);
         }
         log::info!("recording with {:?}, encoder {}", plan.source, plan.hw.map(|h| h.name()).unwrap_or("software"));
-        let mut rec = Recorder::from_parts(vec![run.child], opts.clone(), intermediate.clone(), None, StopMode::Quit);
+        let mut rec = Recorder::from_parts(vec![run.child], opts.clone(), intermediate.clone(), None);
         rec.id = id;
         rec.started = since;
         rec.messages = Some(plan.log.clone());
@@ -254,10 +254,10 @@ pub(super) fn start(opts: RecordingOptions) -> Result<Recorder> {
 /// The ways to record, best first: each source with the hardware encoder, then, when the
 /// encoder was chosen automatically, in software. (The test encode is small; a graphics
 /// card can still refuse this size, e.g. H.264 wider than 4096 pixels.)
-fn attempts(enc: VideoEncoder, hw: Option<Hw>, sources: impl Fn(Option<Hw>) -> Vec<Source>) -> Vec<(Source, Option<Hw>)> {
-    let mut v: Vec<_> = sources(hw).into_iter().map(|s| (s, hw)).collect();
+fn attempts(enc: VideoEncoder, hw: Option<Hw>, sources: Vec<Source>) -> Vec<(Source, Option<Hw>)> {
+    let mut v: Vec<_> = sources.iter().map(|s| (s.clone(), hw)).collect();
     if hw.is_some() && matches!(enc, VideoEncoder::Auto | VideoEncoder::Vaapi) {
-        v.extend(sources(None).into_iter().map(|s| (s, None)));
+        v.extend(sources.into_iter().map(|s| (s, None)));
     }
     v
 }
@@ -265,7 +265,7 @@ fn attempts(enc: VideoEncoder, hw: Option<Hw>, sources: impl Fn(Option<Hw>) -> V
 /// The ways to grab `p` (physical virtual-screen pixels), best first. `outputs`: the first
 /// graphics adapter's.
 #[cfg(windows)]
-fn sources(p: Rect, outputs: &[Rect], _hw: Option<Hw>) -> Vec<Source> {
+fn sources(p: Rect, outputs: &[Rect]) -> Vec<Source> {
     let p = Rect::new(p.x, p.y, even(p.w).max(2), even(p.h).max(2));
     let mut v = Vec::new();
     let inside = |o: &Rect| o.w > 0 && p.x >= o.x && p.y >= o.y && p.x + p.w <= o.x + o.w && p.y + p.h <= o.y + o.h;
@@ -468,7 +468,8 @@ fn remembered(seen: &Seen, name: &'static str, probe: impl FnOnce() -> Result<Op
 /// The helper's command line for `p`, writing `out`. The settings are those Captare gave
 /// ffmpeg: x264/x265 at the quality as CRF with the `veryfast` preset, VP9 realtime at
 /// cpu-used 8 for WebM, a hardware encoder at the quality as its constant QP; a keyframe
-/// every two seconds.
+/// every two seconds. macOS has no recording yet: its source stops here.
+#[cfg_attr(target_os = "macos", allow(unreachable_code, unused_variables))]
 fn command(p: &Plan, out: &Path) -> Result<Command> {
     let mut c = Command::new(media()?);
     c.arg("record");
@@ -655,15 +656,15 @@ mod tests {
     #[test]
     fn auto_falls_back_to_software() {
         let screens = [Rect::new(0, 0, 2560, 1440), Rect::new(2560, 0, 2560, 1440)];
-        let both = |hw| sources(Rect::new(0, 0, 5120, 1440), &screens, hw);
+        let both = sources(Rect::new(0, 0, 5120, 1440), &screens);
         let gdi = Source::Gdi { rect: Rect::new(0, 0, 5120, 1440) };
-        assert_eq!(attempts(VideoEncoder::Auto, Some(Hw::Nvenc), both), [(gdi.clone(), Some(Hw::Nvenc)), (gdi.clone(), None)]);
+        assert_eq!(attempts(VideoEncoder::Auto, Some(Hw::Nvenc), both.clone()), [(gdi.clone(), Some(Hw::Nvenc)), (gdi.clone(), None)]);
         // An encoder chosen by name is not replaced, and software is tried once.
-        assert_eq!(attempts(VideoEncoder::Nvenc, Some(Hw::Nvenc), both), [(gdi.clone(), Some(Hw::Nvenc))]);
+        assert_eq!(attempts(VideoEncoder::Nvenc, Some(Hw::Nvenc), both.clone()), [(gdi.clone(), Some(Hw::Nvenc))]);
         assert_eq!(attempts(VideoEncoder::Auto, None, both), [(gdi, None)]);
         // Inside one monitor: Desktop Duplication first, GDI after, each with the hardware
         // encoder and then in software.
-        let one = attempts(VideoEncoder::Auto, Some(Hw::Nvenc), |hw| sources(Rect::new(2600, 10, 64, 64), &screens, hw));
+        let one = attempts(VideoEncoder::Auto, Some(Hw::Nvenc), sources(Rect::new(2600, 10, 64, 64), &screens));
         let dda = Source::Dda { output: 1, rect: Rect::new(40, 10, 64, 64) };
         let gdi = Source::Gdi { rect: Rect::new(2600, 10, 64, 64) };
         assert_eq!(one, [(dda.clone(), Some(Hw::Nvenc)), (gdi.clone(), Some(Hw::Nvenc)), (dda, None), (gdi, None)]);

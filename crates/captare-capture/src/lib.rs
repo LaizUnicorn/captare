@@ -55,17 +55,16 @@ pub use win::{
     mark_mouse, marking_mouse, set_above, set_borderless, window_frame, window_parts, window_with_alpha, work_areas,
 };
 
-#[cfg(not(windows))]
-pub fn set_frame_rect(_hwnd: isize, _region: captare_core::Rect, _border: f32) {}
-
-#[cfg(not(windows))]
-pub fn set_frame_interactive(_hwnd: isize, _interactive: bool) {}
-
 /// Pointer position in global logical coordinates, where the desktop tells it (KDE,
 /// Hyprland, X11); may block for a moment (a KWin script on KDE).
 #[cfg(target_os = "linux")]
 pub fn cursor_logical() -> Option<(i32, i32)> {
     linux::cursor()
+}
+
+#[cfg(target_os = "macos")]
+pub fn cursor_logical() -> Option<(i32, i32)> {
+    macos::cursor()
 }
 
 /// Captare's logical unit in pixels, where it can change while the pixels stay (Windows).
@@ -671,12 +670,6 @@ impl Capturer {
             None => log::debug!("no cursor layer: the cursor is hidden or the grabs differ in size ({} ms)", t.elapsed().as_millis()),
         }
         found.map(|(rect, image)| CursorLayer { monitor, rect, image })
-    }
-
-    /// Convenience: capture a logical region (multi-monitor aware).
-    pub fn capture_region(&self, region: Rect, show_cursor: bool) -> Result<RgbaImage> {
-        let shots = self.capture_monitors(show_cursor)?;
-        Ok(stitch(&shots, region))
     }
 }
 

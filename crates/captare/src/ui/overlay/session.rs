@@ -88,7 +88,6 @@ impl Session {
             if self.cursor_layer.is_some() { "" } else { " (from the next capture: this one was grabbed as set)" }
         );
         crate::state::AppState::update_config(cx, |c| c.capture.show_cursor = on);
-        cx.refresh_windows();
     }
 
     /// Whether the cursor can be shown and hidden in this capture (it has its own layer).
@@ -127,7 +126,7 @@ impl Session {
                     }
                     (RectF::from_points((x0, y0), (x1, y1)).to_rect(), Some(self.freehand.clone()))
                 } else if let Some(s) = self.selection.filter(|s| s.w >= 1.0 && s.h >= 1.0) {
-                    (s.to_rect(), (self.mode == OverlayMode::Ellipse && !self.whole).then(|| ellipse(s)))
+                    (s.to_rect(), outline(self.mode, s).filter(|_| !self.whole))
                 } else if let Some(w) = &window {
                     (w.logical, None)
                 } else if let Some(m) = self.layout.monitor_at(self.cursor.0.floor() as i32, self.cursor.1.floor() as i32) {
@@ -148,7 +147,7 @@ impl Session {
                     action,
                     color: None,
                     shots: self.shots.clone(),
-                    extra_regions: self.extra.iter().map(|r| self.layout.clamp(&r.to_rect())).collect(),
+                    extra_regions: earlier_areas(self.mode, &self.layout, &self.extra),
                     annotations: if self.annotate { self.shapes.clone() } else { vec![] },
                     cursor_on: self.cursor_on,
                 })
@@ -206,7 +205,6 @@ impl Session {
         .detach();
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// What a mouse button other than the left one does (Settings > Region Selection).
     fn clicked(&mut self, act: RegionClick, p: (f32, f32), cx: &mut Context<Self>) {
         // Nothing to capture in the other overlays: there the buttons only take back.
@@ -254,11 +252,11 @@ impl Session {
             if self.mode == OverlayMode::Freehand {
                 self.freehand.clear();
             }
-            return;
+        } else if self.selected_shape.take().is_none() && self.selection.take().is_none() {
+            return self.cancel(cx);
         }
-        if self.selected_shape.take().is_none() && self.selection.take().is_none() {
-            self.cancel(cx);
-        }
+        // The hover isn't followed over a drag or an area: take the window under the mouse.
+        self.refresh_hover(cx);
     }
 
     pub(super) fn on_down(&mut self, p: (f32, f32), button: MouseButton, modifiers: gpui::Modifiers, click_count: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -313,8 +311,11 @@ impl Session {
                 } else if let Some(s) = self.selection.filter(|s| s.contains(p)) {
                     self.drag = Some(Drag::Move { grab: p, orig: s });
                 } else {
+                    // A `Select` overlay's callers take one area: none is set aside there.
+                    // Ctrl+click is a right click on a Mac, so Cmd adds a region there.
                     if self.settings.multi_region
-                        && modifiers.control
+                        && self.mode != OverlayMode::Select
+                        && (modifiers.control || cfg!(target_os = "macos") && modifiers.platform)
                         && let Some(s) = self.selection.take()
                     {
                         self.extra.push(s);
@@ -484,6 +485,10 @@ impl Session {
         if self.dragging() && p != self.cursor {
             self.on_move(p, modifiers, cx);
         }
+        // Ctrl let go while the pointer was still brought no move to notice it.
+        if let Some(Drag::New { held, .. }) = &mut self.drag {
+            *held &= modifiers.control || modifiers.platform;
+        }
         self.on_up(p, cx);
     }
 
@@ -544,7 +549,7 @@ impl Session {
                     self.follow_edges();
                 }
             }
-            (_, Some(Drag::New { .. })) => {
+            (_, Some(Drag::New { held, .. })) => {
                 let toolbar = self.annotate || (self.settings.quick_annotate && matches!(self.mode, OverlayMode::Region | OverlayMode::Ellipse));
                 if self.selection.is_none() {
                     // Plain click: capture the window (or monitor) under the cursor.
@@ -554,7 +559,7 @@ impl Session {
                     let r = s.to_rect();
                     did!("overlay: selected {}×{} at {},{}", r.w, r.h, r.x, r.y);
                 }
-                if self.settings.confirm_on_release && !toolbar {
+                if captures_on_release(&self.settings, self.mode, toolbar, held) {
                     return self.finish(QuickAction::Default, cx);
                 }
             }
@@ -670,8 +675,8 @@ impl Session {
         if self.closing {
             return;
         }
-        let dy: f32 = ev.delta.pixel_delta(px(20.0)).y.into();
-        if self.mode == OverlayMode::Ruler && (ev.modifiers.control || ev.modifiers.platform) && dy != 0.0 {
+        let Some(dy) = vertical_scroll(ev) else { return };
+        if self.mode == OverlayMode::Ruler && (ev.modifiers.control || ev.modifiers.platform) {
             self.tolerance = if dy > 0.0 { self.tolerance.saturating_add(4) } else { self.tolerance.saturating_sub(4) };
             self.follow_edges();
             return cx.notify();
@@ -690,7 +695,7 @@ impl Session {
 
     pub(super) fn ruler_text(&self) -> Option<String> {
         let Some((a, b)) = self.ruler else {
-            return self.edges.map(|e| trf!("{width} × {height} px", width = e.size.0, height = e.size.1));
+            return self.edges.map(|e| format!("{} × {} px", e.size.0, e.size.1));
         };
         // In screen pixels, as the size label and screenshots count them.
         let (sx, sy) = self.shot_for(a.0, a.1).map(|s| s.monitor.scale_xy()).unwrap_or((1.0, 1.0));
@@ -711,6 +716,21 @@ impl Session {
             Some(format!("{} × {}  ({} × {} px)", r.w, r.h, (r.w as f64 * scale).round(), (r.h as f64 * scale).round()))
         }
     }
+}
+
+/// Whether letting go of a newly drawn area captures it. `held`: Ctrl was down from the
+/// press on, so with Multiple Regions the overlay stays open for another area (except in a
+/// `Select` overlay, whose callers take one).
+fn captures_on_release(settings: &RegionSettings, mode: OverlayMode, toolbar: bool, held: bool) -> bool {
+    let adds = held && settings.multi_region && mode != OverlayMode::Select;
+    settings.confirm_on_release && !toolbar && !adds
+}
+
+/// The vertical movement of a scroll, up being positive. `None` when there is none, as in a
+/// sideways scroll (which Shift makes of the wheel): that is no step either way.
+fn vertical_scroll(ev: &ScrollWheelEvent) -> Option<f32> {
+    let dy: f32 = ev.delta.pixel_delta(px(20.0)).y.into();
+    (dy != 0.0).then_some(dy)
 }
 
 /// The preset size (`[w, h]` in physical pixels) closest to a dragged logical size, as a
@@ -743,8 +763,18 @@ pub(super) fn moved_anchor(anchor: (f32, f32), before: (f32, f32), p: (f32, f32)
     (to(anchor.0, p.0 - before.0, b.x, b.right()), to(anchor.1, p.1 - before.1, b.y, b.bottom()))
 }
 
+/// The areas set aside by Ctrl-drag, as they are captured.
+fn earlier_areas(mode: OverlayMode, layout: &Layout, extra: &[RectF]) -> Vec<Area> {
+    extra.iter().map(|r| (layout.clamp(&r.to_rect()), outline(mode, *r))).collect()
+}
+
+/// What the area `r` is cut to: its ellipse in an ellipse capture, else nothing.
+pub(super) fn outline(mode: OverlayMode, r: RectF) -> Option<Vec<(f32, f32)>> {
+    (mode == OverlayMode::Ellipse).then(|| ellipse(r))
+}
+
 /// The ellipse inside `r`, as a polygon fine enough to look round.
-pub(super) fn ellipse(r: RectF) -> Vec<(f32, f32)> {
+fn ellipse(r: RectF) -> Vec<(f32, f32)> {
     let (rx, ry) = (r.w / 2.0, r.h / 2.0);
     let n = ((rx.max(ry) * 2.0) as usize).clamp(32, 720);
     (0..n).map(|i| (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| (r.x + rx + rx * c, r.y + ry + ry * s)).collect()
@@ -832,6 +862,15 @@ mod snap_tests {
     use super::*;
 
     #[test]
+    fn a_scroll_without_vertical_movement_is_no_step() {
+        let scroll = |x, y| vertical_scroll(&ScrollWheelEvent { delta: gpui::ScrollDelta::Lines(gpui::point(x, y)), ..Default::default() });
+        assert_eq!(scroll(3.0, 0.0), None);
+        assert_eq!(scroll(0.0, 0.0), None);
+        assert_eq!(scroll(0.0, 1.0), Some(20.0));
+        assert_eq!(scroll(0.0, -1.0), Some(-20.0));
+    }
+
+    #[test]
     fn colors_are_followed_to_their_edges() {
         let mut img = image::RgbaImage::from_pixel(50, 40, image::Rgba([240, 240, 240, 255]));
         for (x, y, p) in img.enumerate_pixels_mut() {
@@ -860,6 +899,18 @@ mod snap_tests {
         let near = |a: f32, b: f32| (a - b).abs() < 0.1;
         assert!(near(e.iter().map(|p| p.0).fold(f32::MAX, f32::min), 10.0) && near(e.iter().map(|p| p.0).fold(f32::MIN, f32::max), 210.0));
         assert!(near(e.iter().map(|p| p.1).fold(f32::MAX, f32::min), 20.0) && near(e.iter().map(|p| p.1).fold(f32::MIN, f32::max), 120.0));
+    }
+
+    #[test]
+    fn earlier_areas_of_an_ellipse_capture_are_ellipses() {
+        use captare_core::Rect;
+        let logical = Rect::new(0, 0, 1920, 1080);
+        let monitor = Monitor { name: "A".into(), description: String::new(), logical, physical_width: 1920, physical_height: 1080, scale: 1.0, refresh_mhz: 0, primary: true };
+        let layout = Layout { monitors: vec![monitor] };
+        let drawn = [RectF { x: 10.0, y: 20.0, w: 200.0, h: 100.0 }];
+        let rect = Rect::new(10, 20, 200, 100);
+        assert_eq!(earlier_areas(OverlayMode::Ellipse, &layout, &drawn), [(rect, Some(ellipse(drawn[0])))]);
+        assert_eq!(earlier_areas(OverlayMode::Region, &layout, &drawn), [(rect, None)]);
     }
 
     #[test]
@@ -900,6 +951,17 @@ mod snap_tests {
         assert_eq!(resized(o, Handle::NW, (-5.0, -5.0)), r(95.0, 95.0, 55.0, 45.0));
         assert_eq!(resized(o, Handle::W, (70.0, 0.0)), r(150.0, 100.0, 20.0, 40.0));
         assert_eq!(resized(o, Handle::S, (0.0, -40.0)), r(100.0, 100.0, 50.0, 1.0));
+    }
+
+    #[test]
+    fn a_ctrl_drag_leaves_room_for_another_region() {
+        let settings = |multi_region| RegionSettings { multi_region, confirm_on_release: true, ..Default::default() };
+        let captures = |multi_region, mode, held| captures_on_release(&settings(multi_region), mode, false, held);
+        assert!(!captures(true, OverlayMode::Region, true));
+        assert!(captures(true, OverlayMode::Region, false));
+        // Ctrl adds nothing while Multiple Regions is off, or where one area is taken.
+        assert!(captures(false, OverlayMode::Region, true));
+        assert!(captures(true, OverlayMode::Select, true));
     }
 
     #[test]

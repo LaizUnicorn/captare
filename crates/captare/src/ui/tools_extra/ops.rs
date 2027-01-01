@@ -157,14 +157,18 @@ pub(super) fn difference(a: &RgbaImage, b: &RgbaImage) -> (RgbaImage, f64) {
 }
 
 /// The file without its metadata, copied losslessly, or `None` when the format can't be
-/// stripped that way (the caller re-encodes).
+/// stripped that way (the caller re-encodes). A HEIF or TIFF that can't be is an error.
 pub(super) fn strip_lossless(p: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     const MAX: u64 = 512 << 20;
     if std::fs::metadata(p)?.len() > MAX {
         return Ok(None);
     }
     let bytes = std::fs::read(p)?;
-    Ok(captare_image::metadata::strip(&bytes))
+    match captare_image::metadata::try_strip(&bytes) {
+        Ok(clean) => Ok(Some(clean)),
+        Err(why) if captare_image::metadata::cleaned_in_place(&bytes) => Err(anyhow::Error::msg(why)),
+        Err(_) => Ok(None),
+    }
 }
 
 /// File info and every kind of metadata in it.
@@ -221,7 +225,8 @@ pub(super) fn read_metadata(p: &Path) -> anyhow::Result<Vec<(String, String)>> {
         found += 1;
     }
     if found == 0 {
-        out.push((tr("Metadata").into(), tr("None found").into()));
+        let none = if captare_image::metadata::inspect(&bytes).unchecked { tr("could not be checked") } else { tr("None found") };
+        out.push((tr("Metadata").into(), none.into()));
     }
     Ok(out)
 }
@@ -301,16 +306,12 @@ pub(super) fn build_gif(files: &[PathBuf], o: &crate::ui::tools::options::Gif, c
 
 /// One frame at `t` seconds, scaled to `width`.
 pub(super) fn frame_at(input: &Path, t: f64, width: u32) -> anyhow::Result<RgbaImage> {
-    or_just_before(t, |t| read_frame(input, t, width))
+    or_just_before(t, |t| captare_tools::video::picture_at(input, t, width, None))
 }
 
 /// Near the end of a stream the seek can land past the last frame: step back once.
 fn or_just_before<T>(t: f64, read: impl Fn(f64) -> anyhow::Result<T>) -> anyhow::Result<T> {
     read(t).or_else(|e| if t > 0.5 { read(t - 0.5) } else { Err(e) })
-}
-
-fn read_frame(input: &Path, t: f64, width: u32) -> anyhow::Result<RgbaImage> {
-    captare_tools::video::picture_at(input, t, width.clamp(16, 3840), None)
 }
 
 /// Where a stream-copy trim of `input` goes: its own container, or Matroska (which takes
@@ -372,6 +373,10 @@ mod tests {
         let b = tmp("plain.bmp");
         std::fs::write(&b, encode_as(&i, ImageFormat::Bmp, 90, Default::default()).unwrap()).unwrap();
         assert!(strip_lossless(&b).unwrap().is_none());
+        // A TIFF that can't be cleaned is not encoded again, which could keep only a preview.
+        let t = tmp("raw.tif");
+        std::fs::write(&t, b"II*\0\x08\0\0\0\0\0").unwrap();
+        assert!(strip_lossless(&t).is_err());
     }
 
     #[test]

@@ -105,7 +105,9 @@ pub enum Command {
     Welcome,
     /// Right click on the tray icon (XEmbed on X11, and Windows): open Captare's tray
     /// menu at this screen position (logical pixels). Never sent by the command line.
+    /// macOS shows the native menu instead.
     #[serde(skip)]
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     TrayMenu {
         x: i32,
         y: i32,
@@ -121,9 +123,6 @@ pub enum Command {
     #[serde(skip)]
     Toast {
         spec: Box<crate::ui::toast::Spec>,
-    },
-    SetAfterCapture {
-        tasks: Vec<captare_core::AfterCaptureTask>,
     },
     /// Change a setting from a menu. Never sent by the command line.
     #[serde(skip)]
@@ -405,7 +404,6 @@ impl std::fmt::Display for Command {
             Command::ShowTaskSettings { page: None } => f.write_str("show the task settings"),
             Command::ShowMessage { heading, .. } => write!(f, "show the message \"{heading}\""),
             Command::Toast { .. } => f.write_str("show a notification"),
-            Command::SetAfterCapture { tasks } => write!(f, "set the after-capture tasks to {tasks:?}"),
             Command::Capture { kind, workflow, delay, cursor } => {
                 write!(f, "capture {}{}", HotkeyAction::Capture(*kind).id(), wf(workflow))?;
                 delay.map_or(Ok(()), |d| write!(f, ", delay {d} s"))?;

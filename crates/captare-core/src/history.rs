@@ -590,12 +590,6 @@ impl History {
         Ok(n > 0)
     }
 
-    /// Forget the hash of the file at `path` (deleted by Captare, or accepted as it is now).
-    pub fn forget_hash(&self, path: &Path) -> Result<()> {
-        self.conn.execute("DELETE FROM file_hashes WHERE path=?1", params![path.to_string_lossy().into_owned()])?;
-        Ok(())
-    }
-
     /// Forget the hashes of files that are gone and no entry names (an archive or backup
     /// removed, an entry deleted): an entry's missing file keeps its hash, so it can be
     /// checked when it comes back. Returns how many were forgotten.
@@ -1072,21 +1066,6 @@ impl History {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// Best backup copy for a history entry (prefers local mirror, then local archive, then remote).
-    pub fn backup_for(&self, history_id: i64) -> Result<Option<BackupFile>> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {BACKUP_COLS} FROM backup_files WHERE history_id=?1
-                     ORDER BY (dest IS NOT NULL) ASC, mirror DESC, modified DESC, id DESC LIMIT 1"
-                ),
-                params![history_id],
-                row_to_backup,
-            )
-            .optional()?)
-    }
-
     /// All backup copies for a history entry, ordered local mirror → local archive → remote.
     pub fn backup_all_for(&self, history_id: i64) -> Result<Vec<BackupFile>> {
         let mut stmt = self.conn.prepare(&format!(
@@ -1132,15 +1111,6 @@ impl History {
         let mut stmt = self.conn.prepare("SELECT id FROM history WHERE file_name=?1 COLLATE NOCASE AND size=?2")?;
         let rows = stmt.query_map(params![file_name, size as i64], |r| r.get(0))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
-    }
-
-    /// Whether an archive source already has a row for `member`.
-    pub fn has_archived_member(&self, archive: &Path, member: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM archive_files WHERE archive=?1 AND member=?2)",
-            params![archive.to_string_lossy(), member],
-            |r| r.get(0),
-        )?)
     }
 
     /// The programs captured, by name.
@@ -1388,14 +1358,14 @@ mod tests {
         assert_eq!(h.backup_sources().unwrap().len(), 3);
         assert_eq!(h.all_backup_history_ids().unwrap(), std::collections::HashSet::from([id]));
         // Local mirror wins over local archive, which wins over remote.
-        assert_eq!(h.backup_for(id).unwrap().unwrap().source, local_mirror.source);
+        assert_eq!(h.backup_all_for(id).unwrap()[0].source, local_mirror.source);
         h.forget_backup_source(&local_mirror.source).unwrap();
-        assert_eq!(h.backup_for(id).unwrap().unwrap().source, local_arch.source);
+        assert_eq!(h.backup_all_for(id).unwrap()[0].source, local_arch.source);
         h.forget_backup_source(&local_arch.source).unwrap();
-        assert_eq!(h.backup_for(id).unwrap().unwrap().source, remote.source);
+        assert_eq!(h.backup_all_for(id).unwrap()[0].source, remote.source);
         // Deleting the history entry detaches backup rows without deleting them.
         h.delete(id).unwrap();
-        assert!(h.backup_for(id).unwrap().is_none());
+        assert!(h.backup_all_for(id).unwrap().is_empty());
         assert_eq!(h.backup_sources().unwrap().len(), 1);
     }
 

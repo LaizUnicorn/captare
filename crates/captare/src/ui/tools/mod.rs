@@ -645,31 +645,17 @@ pub(crate) fn download(url: &str, settings: &captare_core::config::UploadSetting
         {
             final_name = format!("{final_name}.{ext}");
         }
-        let dest = unique_download_path(&dir, &final_name);
-        std::fs::rename(&temp_path, &dest)?;
+        // The name is claimed, so another download can't take it before the rename.
+        let (dest, _) = captare_core::fsutil::create_unique(&dir.join(&final_name))?;
+        if let Err(e) = std::fs::rename(&temp_path, &dest) {
+            let _ = std::fs::remove_file(&dest);
+            return Err(e.into());
+        }
         guard.0 = None;
         log::debug!("{}downloaded {written} bytes ({})", crate::trail::current(), content_type.as_deref().unwrap_or("no type"));
         return Ok(dest);
     }
     anyhow::bail!("too many redirects")
-}
-
-/// Pick a non-existing path inside `dir` for `name`.
-fn unique_download_path(dir: &std::path::Path, name: &str) -> PathBuf {
-    let candidate = dir.join(name);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let p = std::path::Path::new(name);
-    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "download".into());
-    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    for i in 2..10_000 {
-        let next = dir.join(format!("{stem}_{i}{ext}"));
-        if !next.exists() {
-            return next;
-        }
-    }
-    dir.join(format!("{stem}_{}{ext}", uuid::Uuid::new_v4()))
 }
 
 /// Write `bytes` into the folder of [`download`]. A name without an extension

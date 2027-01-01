@@ -338,13 +338,29 @@
 "Remove metadata from this image?" = "Remove metadata from this image?"
 
 # crates/captare/src/import.rs
-"It contains {metadata} that would be uploaded with it. Your original files are not changed." = "It contains {metadata} that would be uploaded with it. Your original files are not changed."
-
-# crates/captare/src/import.rs
 "Remove metadata from {n} image?" = { one = "Remove metadata from {n} image?", other = "Remove metadata from {n} images?" }
 
 # crates/captare/src/import.rs
+"It could not be checked, so a location or other private data could be uploaded with it. Your original files are not changed." = "It could not be checked, so a location or other private data could be uploaded with it. Your original files are not changed."
+
+# crates/captare/src/import.rs
+"It contains {metadata} that would be uploaded with it. Your original files are not changed." = "It contains {metadata} that would be uploaded with it. Your original files are not changed."
+
+# crates/captare/src/import.rs
+"They could not be checked, so a location or other private data could be uploaded with them. Your original files are not changed." = "They could not be checked, so a location or other private data could be uploaded with them. Your original files are not changed."
+
+# crates/captare/src/import.rs
 "They contain {metadata} that would be uploaded with them. Your original files are not changed." = "They contain {metadata} that would be uploaded with them. Your original files are not changed."
+
+# crates/captare/src/import.rs, crates/captare/src/ui/tools_extra/ops.rs
+"could not be checked" = "could not be checked"
+
+# crates/captare/src/import.rs
+# Note: separator between list items ("GPS location, camera details")
+", " = ", "
+
+# crates/captare/src/import.rs
+"If you choose Remove Metadata, a file that can't be cleaned is not uploaded." = "If you choose Remove Metadata, a file that can't be cleaned is not uploaded."
 
 # crates/captare/src/import.rs, crates/captare/src/ui/tools_extra/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Image Metadata" = "Image Metadata"
@@ -378,10 +394,6 @@
 
 # crates/captare/src/import.rs
 "other metadata" = "other metadata"
-
-# crates/captare/src/import.rs
-# Note: separator between list items ("GPS location, camera details")
-", " = ", "
 
 # crates/captare/src/integrity.rs
 "Accept As It Is" = "Accept As It Is"
@@ -518,11 +530,11 @@
 # crates/captare/src/menu_model.rs
 "Text Capture (OCR)…" = "Text Capture (OCR)…"
 
-# crates/captare/src/menu_model.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Show Cursor" = "Show Cursor"
-
 # crates/captare/src/menu_model.rs
 "Screenshot Delay: {delay} s" = "Screenshot Delay: {delay} s"
+
+# crates/captare/src/menu_model.rs, crates/captare/src/ui/recording.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Show Cursor" = "Show Cursor"
 
 # crates/captare/src/menu_model.rs
 "Upload File…" = "Upload File…"
@@ -2923,13 +2935,7 @@
 "Scanning Captare folders, archives, and backups…" = "Scanning Captare folders, archives, and backups…"
 
 # crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
-"Cannot delete file" = "Cannot delete file"
-
-# crates/captare/src/ui/history_window/mod.rs, crates/captare/src/ui/main_window/mod.rs
 "Cannot delete the file: {error}" = "Cannot delete the file: {error}"
-
-# crates/captare/src/ui/history_window/mod.rs
-"Cannot rename the file" = "Cannot rename the file"
 
 # crates/captare/src/ui/history_window/mod.rs
 "Cannot rename the file: {error}" = "Cannot rename the file: {error}"
@@ -3284,9 +3290,6 @@
 "Files on disk and uploaded files are not deleted." = "Files on disk and uploaded files are not deleted."
 
 # crates/captare/src/ui/main_window/history.rs
-"Cannot clear the history" = "Cannot clear the history"
-
-# crates/captare/src/ui/main_window/history.rs
 "Cannot clear the history: {error}" = "Cannot clear the history: {error}"
 
 # crates/captare/src/ui/main_window/history.rs
@@ -3378,6 +3381,9 @@
 
 # crates/captare/src/ui/main_window/mod.rs, crates/captare/src/ui/main_window/pages/workflows.rs
 "Other" = "Other"
+
+# crates/captare/src/ui/main_window/mod.rs
+"Cannot delete file" = "Cannot delete file"
 
 # crates/captare/src/ui/main_window/mod.rs
 "Hide" = "Hide"
@@ -3845,9 +3851,6 @@
 "Answer" = "Answer"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"ShareX" = "ShareX"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "{field}: \"{snippet}\" works in Captare but not in ShareX. Put a backslash before a literal brace, pipe or backslash." = "{field}: \"{snippet}\" works in Captare but not in ShareX. Put a backslash before a literal brace, pipe or backslash."
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
@@ -3942,9 +3945,6 @@
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Form" = "Form"
-
-# crates/captare/src/ui/main_window/pages/custom_uploaders.rs
-"JSON" = "JSON"
 
 # crates/captare/src/ui/main_window/pages/custom_uploaders.rs
 "Edit Custom Uploader" = "Edit Custom Uploader"
@@ -4290,9 +4290,6 @@
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Exported \"{name}\" to {path}." = "Exported \"{name}\" to {path}."
-
-# crates/captare/src/ui/main_window/pages/effects.rs
-"Cannot export the preset" = "Cannot export the preset"
 
 # crates/captare/src/ui/main_window/pages/effects.rs
 "Cannot export the preset: {error}" = "Cannot export the preset: {error}"
@@ -5234,9 +5231,6 @@
 "Spotlight (S)" = "Spotlight (S)"
 
 # crates/captare/src/ui/overlay/session.rs
-"{width} × {height} px" = "{width} × {height} px"
-
-# crates/captare/src/ui/overlay/session.rs
 "W {w}  H {h}  Length {length}  Angle {angle}°" = "W {w}  H {h}  Length {length}  Angle {angle}°"
 
 # crates/captare/src/ui/overlay/toolbar.rs
@@ -5575,9 +5569,6 @@
 # crates/captare/src/ui/scroll_capture.rs
 "Stop and Keep" = "Stop and Keep"
 
-# crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_windows.rs
-"{w} × {h} px" = "{w} × {h} px"
-
 # crates/captare/src/ui/scroll_capture.rs, crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Scrolling Capture" = "Scrolling Capture"
 
@@ -5813,13 +5804,7 @@
 "Use Another Format for Large Images" = "Use Another Format for Large Images"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Remove Private Metadata" = "Remove Private Metadata"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Effect Presets" = "Effect Presets"
-
-# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Capture Delay" = "Capture Delay"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Show Mouse Cursor" = "Show Mouse Cursor"
@@ -5831,10 +5816,13 @@
 "Window Shadow" = "Window Shadow"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Shutter Sound" = "Shutter Sound"
+"Capture Animation" = "Capture Animation"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
-"Capture Animation" = "Capture Animation"
+"Capture Delay" = "Capture Delay"
+
+# crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
+"Shutter Sound" = "Shutter Sound"
 
 # crates/captare/src/ui/task_settings/mod.rs, crates/captare/src/ui/task_settings/pages.rs
 "Resolution" = "Resolution"
@@ -6302,9 +6290,6 @@
 "Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop" = "Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop"
 
 # crates/captare/src/ui/task_settings/pages.rs
-"Captare" = "Captare"
-
-# crates/captare/src/ui/task_settings/pages.rs
 "Main Screen" = "Main Screen"
 
 # crates/captare/src/ui/task_settings/pages.rs
@@ -6384,9 +6369,6 @@
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Format for Large Images" = "Format for Large Images"
-
-# crates/captare/src/ui/task_settings/pages.rs
-"Save images without details such as place, camera and program" = "Save images without details such as place, camera and program"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Size of the small picture saved by the \"Save Thumbnail to File\" task." = "Size of the small picture saved by the \"Save Thumbnail to File\" task."
@@ -6524,6 +6506,9 @@
 "Show copy / save / upload / annotate buttons under the selection" = "Show copy / save / upload / annotate buttons under the selection"
 
 # crates/captare/src/ui/task_settings/pages.rs
+"Hold Cmd to add regions; they are combined" = "Hold Cmd to add regions; they are combined"
+
+# crates/captare/src/ui/task_settings/pages.rs
 "Hold Ctrl to add regions; they are combined" = "Hold Ctrl to add regions; they are combined"
 
 # crates/captare/src/ui/task_settings/pages.rs
@@ -6578,12 +6563,6 @@
 "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier" = "Thin lines between the magnified pixels, as in ShareX. Off: the pixels touch, as on the outer edge of the round magnifier"
 
 # crates/captare/src/ui/task_settings/pages.rs
-"Magnifier Size" = "Magnifier Size"
-
-# crates/captare/src/ui/task_settings/pages.rs
-"0 sizes automatically from pixels × zoom" = "0 sizes automatically from pixels × zoom"
-
-# crates/captare/src/ui/task_settings/pages.rs
 "Magnifier Scroll Action" = "Magnifier Scroll Action"
 
 # crates/captare/src/ui/task_settings/pages.rs
@@ -6615,9 +6594,6 @@
 
 # crates/captare/src/ui/task_settings/pages.rs, captare-core: image effect parameter (Image Effects)
 "Margin" = "Margin"
-
-# crates/captare/src/ui/task_settings/pages.rs
-"0 uses the camera default" = "0 uses the camera default"
 
 # crates/captare/src/ui/task_settings/pages.rs
 "Seconds before recording starts; the bar can cancel it" = "Seconds before recording starts; the bar can cancel it"
@@ -7366,9 +7342,6 @@
 # crates/captare/src/ui/tools_extra/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Video Trimmer" = "Video Trimmer"
 
-# crates/captare/src/ui/tools_extra/mod.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
-"Ruler" = "Ruler"
-
 # crates/captare/src/ui/tools_extra/mod.rs, captare-core: image effect option (Image Effects), captare-tools: monitor test color (Monitor Test)
 "Red" = "Red"
 
@@ -7571,7 +7544,7 @@
 "Files are saved as <name>_resized.<ext>; originals are never replaced." = "Files are saved as <name>_resized.<ext>; originals are never replaced."
 
 # crates/captare/src/ui/tools_extra/ui.rs
-"Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>."
+"Removes EXIF, GPS, camera and text metadata. JPEG, PNG, WebP, HEIC, AVIF and TIFF keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>." = "Removes EXIF, GPS, camera and text metadata. JPEG, PNG, WebP, HEIC, AVIF and TIFF keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>."
 
 # crates/captare/src/ui/tools_extra/ui.rs
 "Add Frames…" = "Add Frames…"
@@ -7718,9 +7691,6 @@
 "Play the selected frames backwards" = "Play the selected frames backwards"
 
 # crates/captare/src/ui/tools_more/gif.rs
-"{width} × {height}" = "{width} × {height}"
-
-# crates/captare/src/ui/tools_more/gif.rs
 "Result: {n} frame · {duration} · loops forever" = { one = "Result: {n} frame · {duration} · loops forever", other = "Result: {n} frames · {duration} · loops forever" }
 
 # crates/captare/src/ui/tools_more/gif.rs
@@ -7729,14 +7699,14 @@
 # crates/captare/src/ui/tools_more/gif.rs
 "Open GIF…" = "Open GIF…"
 
+# crates/captare/src/ui/tools_more/kwin_tools.rs
+"Only on Windows and KDE Plasma" = "Only on Windows and KDE Plasma"
+
 # crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Borderless Window" = "Borderless Window"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs, captare-core: HotkeyAction (tray, hotkeys, menus)
 "Inspect Window" = "Inspect Window"
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"Only on Windows and KDE Plasma" = "Only on Windows and KDE Plasma"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "No window is in front" = "No window is in front"
@@ -7770,9 +7740,6 @@
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "App ID" = "App ID"
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"PID" = "PID"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "Active" = "Active"
@@ -7823,15 +7790,6 @@
 "No windows found" = "No windows found"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
-"KWin Only" = "KWin Only"
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"Removing window borders and keeping windows above others uses KWin scripting, which is only available on KDE Plasma." = "Removing window borders and keeping windows above others uses KWin scripting, which is only available on KDE Plasma."
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"On other desktops use the compositor's own window rules." = "On other desktops use the compositor's own window rules."
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
 "Select a window" = "Select a window"
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
@@ -7878,9 +7836,6 @@
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "{effect} off" = "{effect} off"
-
-# crates/captare/src/ui/tools_more/kwin_tools.rs
-"The mouse highlighter uses KWin's built-in effects and is only available on KDE Plasma." = "The mouse highlighter uses KWin's built-in effects and is only available on KDE Plasma."
 
 # crates/captare/src/ui/tools_more/kwin_tools.rs
 "KWin Effects" = "KWin Effects"
@@ -8754,6 +8709,9 @@
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Pin Image File to Screen" = "Pin Image File to Screen"
+
+# captare-core: HotkeyAction (tray, hotkeys, menus)
+"Ruler" = "Ruler"
 
 # captare-core: HotkeyAction (tray, hotkeys, menus)
 "Image Editor" = "Image Editor"
@@ -9641,61 +9599,13 @@
 "Amount" = "Amount"
 
 # captare-core: image effect parameter (Image Effects)
-"R←R" = "R←R"
-
-# captare-core: image effect parameter (Image Effects)
-"R←G" = "R←G"
-
-# captare-core: image effect parameter (Image Effects)
-"R←B" = "R←B"
-
-# captare-core: image effect parameter (Image Effects)
-"R←A" = "R←A"
-
-# captare-core: image effect parameter (Image Effects)
 "R Offset" = "R Offset"
-
-# captare-core: image effect parameter (Image Effects)
-"G←R" = "G←R"
-
-# captare-core: image effect parameter (Image Effects)
-"G←G" = "G←G"
-
-# captare-core: image effect parameter (Image Effects)
-"G←B" = "G←B"
-
-# captare-core: image effect parameter (Image Effects)
-"G←A" = "G←A"
 
 # captare-core: image effect parameter (Image Effects)
 "G Offset" = "G Offset"
 
 # captare-core: image effect parameter (Image Effects)
-"B←R" = "B←R"
-
-# captare-core: image effect parameter (Image Effects)
-"B←G" = "B←G"
-
-# captare-core: image effect parameter (Image Effects)
-"B←B" = "B←B"
-
-# captare-core: image effect parameter (Image Effects)
-"B←A" = "B←A"
-
-# captare-core: image effect parameter (Image Effects)
 "B Offset" = "B Offset"
-
-# captare-core: image effect parameter (Image Effects)
-"A←R" = "A←R"
-
-# captare-core: image effect parameter (Image Effects)
-"A←G" = "A←G"
-
-# captare-core: image effect parameter (Image Effects)
-"A←B" = "A←B"
-
-# captare-core: image effect parameter (Image Effects)
-"A←A" = "A←A"
 
 # captare-core: image effect parameter (Image Effects)
 "A Offset" = "A Offset"
@@ -10733,21 +10643,6 @@
 "Magenta" = "Magenta"
 
 # captare-tools: video converter preset (Video Converter)
-"MP4 (H.264)" = "MP4 (H.264)"
-
-# captare-tools: video converter preset (Video Converter)
-"MP4 (H.265/HEVC)" = "MP4 (H.265/HEVC)"
-
-# captare-tools: video converter preset (Video Converter)
-"WebM (VP9)" = "WebM (VP9)"
-
-# captare-tools: video converter preset (Video Converter)
-"WebM (AV1)" = "WebM (AV1)"
-
-# captare-tools: video converter preset (Video Converter)
-"GIF" = "GIF"
-
-# captare-tools: video converter preset (Video Converter)
 "Animated WebP" = "Animated WebP"
 
 # captare-tools: video converter preset (Video Converter)
@@ -10839,9 +10734,6 @@
 
 # captare-upload: uploader setting (Destination Settings)
 "File ID Length (8-32)" = "File ID Length (8-32)"
-
-# captare-upload: uploader setting (Destination Settings)
-"Domain" = "Domain"
 
 # captare-upload: uploader setting (Destination Settings)
 "Access Token" = "Access Token"
@@ -11153,15 +11045,6 @@
 "Passphrase (optional)" = "Passphrase (optional)"
 
 # captare-upload: uploader setting (Destination Settings)
-"Author" = "Author"
-
-# captare-upload: uploader setting (Destination Settings)
-"Expire (seconds, 0 = never)" = "Expire (seconds, 0 = never)"
-
-# captare-upload: uploader setting (Destination Settings)
-"Private" = "Private"
-
-# captare-upload: uploader setting (Destination Settings)
 "Expires (seconds, or \"onetime\"/\"never\")" = "Expires (seconds, or \"onetime\"/\"never\")"
 
 # captare-upload: uploader setting (Destination Settings)
@@ -11241,9 +11124,6 @@
 
 # captare-upload: uploader setting help (Destination Settings)
 "Uploads leave the API key out, so they aren't tied to your account." = "Uploads leave the API key out, so they aren't tied to your account."
-
-# captare-upload: uploader setting help (Destination Settings)
-"Get one at https://www.sendspace.com/dev_apikeys.html (anonymous uploads)" = "Get one at https://www.sendspace.com/dev_apikeys.html (anonymous uploads)"
 
 # captare-upload: uploader setting help (Destination Settings)
 "Settings → Account → Create access token" = "Settings → Account → Create access token"

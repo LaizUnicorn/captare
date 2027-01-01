@@ -83,8 +83,6 @@ pub(crate) struct Ics {
     pub num_swb: usize,
     pub num_windows: usize,
     pub tns_max_bands: usize,
-    pub window_clipping: [u8; 8],
-    pub clip_avoidance_factor: f32,
 }
 
 #[derive(Clone, Default)]
@@ -103,9 +101,7 @@ pub(crate) struct Tns {
 pub(crate) struct Sce {
     pub ics: Ics,
     pub tns: Tns,
-    pub num_pulse: i32,
     pub band_type: [u8; 128],
-    pub band_alt: [u8; 128],
     pub sf_idx: [i32; 128],
     pub zeroes: [u8; 128],
     pub can_pns: [u8; 128],
@@ -129,13 +125,9 @@ impl Sce {
                 num_swb: 0,
                 num_windows: 0,
                 tns_max_bands: 0,
-                window_clipping: [0; 8],
-                clip_avoidance_factor: 0.0,
             },
             tns: Tns::default(),
-            num_pulse: 0,
             band_type: [0; 128],
-            band_alt: [0; 128],
             sf_idx: [0; 128],
             zeroes: [0; 128],
             can_pns: [0; 128],
@@ -734,7 +726,6 @@ impl AacEncoder {
                     wi.window_shape = 0;
                     wi.num_windows = 1;
                     wi.grouping[0] = 1;
-                    wi.clipping[0] = 0.0;
                     self.cpe[i].ch[ch].ics.num_swb = if sri >= 8 { 1 } else { 3 };
                 } else if !wi_paired {
                     let prev = self.cpe[i].ch[ch].ics.window_sequence[0];
@@ -768,12 +759,6 @@ impl AacEncoder {
                     for w in 0..ics.num_windows {
                         ics.group_len[w] = wi.grouping[w] as u8;
                     }
-                    // The NMR coder never pre-attenuates hot frames (clipping zeroed).
-                    for w in 0..ics.num_windows {
-                        self.windows[cur].clipping[w] = 0.0;
-                        ics.window_clipping[w] = 0;
-                    }
-                    ics.clip_avoidance_factor = 1.0;
                 }
                 self.apply_window_and_mdct(i, ch, cur);
                 if self.cpe[i].ch[ch].coeffs.iter().any(|c| !(c.abs() < 1e16)) {
@@ -1082,7 +1067,6 @@ fn adjust_frame_information(cpe: &mut ChannelElement, chans: usize) {
         let sce = &mut cpe.ch[ch];
         let ics = &mut sce.ics;
         let mut maxsfb = 0;
-        sce.num_pulse = 0;
         let mut w = 0;
         while w < ics.num_windows {
             let mut cmaxsfb = ics.num_swb;
@@ -1184,8 +1168,7 @@ fn encode_individual_channel(s: &mut Ctx, sce: &mut Sce, common_window: bool) {
         w += gl;
     }
     encode_scale_factors(&mut s.pb, sce);
-    // pulses: none
-    s.pb.put(1, (sce.num_pulse != 0) as u32);
+    s.pb.put(1, 0); // pulses: none
     s.pb.put(1, sce.tns.present as u32);
     tns::encode_tns_info(&mut s.pb, sce);
     s.pb.put(1, 0); // gain control
@@ -1209,7 +1192,7 @@ fn encode_individual_channel(s: &mut Ctx, sce: &mut Sce, common_window: bool) {
                     sce.sf_idx[w * 16 + i],
                     sce.band_type[w * 16 + i] as usize,
                     s.lambda,
-                    sce.ics.window_clipping[w] != 0,
+                    false,
                 );
             }
             start += size;

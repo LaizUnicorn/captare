@@ -153,9 +153,14 @@ impl TaskPage {
             TaskPage::Destinations => vec![tr("Images"), tr("Text"), tr("Files"), tr("URL Shortener"), tr("By File Type"), tr("Fallbacks When an Upload Fails")],
             TaskPage::Files => vec![tr("Folder"), tr("Second Folder"), tr("Organize Folders"), tr("Subfolder"), tr("File Name"), tr("If the File Exists"), tr("Save Text as a File"), tr("Text File Type"), tr("Save Links as Files"), tr("Link File Type"), tr("Next Counter Number")],
             TaskPage::Notifications => vec![tr("Style"), tr("Position"), tr("Screen"), tr("Shown For"), tr("Fade Out"), tr("Width"), tr("Left Click"), tr("Right Click"), tr("Middle Click"), tr("Buttons"), tr("Sounds"), tr("Finished"), tr("Action"), tr("Error")],
-            TaskPage::Image => vec![tr("Format"), tr("PNG Compression"), tr("JPEG Quality"), tr("Use Another Format for Large Images"), tr("Remove Private Metadata"), tr("Thumbnails")],
+            TaskPage::Image => vec![tr("Format"), tr("PNG Compression"), tr("JPEG Quality"), tr("Use Another Format for Large Images"), tr("Thumbnails")],
             TaskPage::Effects => vec![tr("Add Image Effects"), tr("Beautify Image"), tr("Effect Presets")],
-            TaskPage::Capture => vec![tr("Capture Delay"), tr("Show Mouse Cursor"), tr("Window Decorations"), tr("Window Shadow"), tr("Shutter Sound"), tr("Capture Animation"), tr("Resolution"), tr("Enlarge With"), tr("Custom Region"), tr("Window by Title"), tr("Transparent Windows"), tr("Auto Capture"), tr("What to Capture"), tr("Time Between Captures"), tr("Stop After"), tr("Wait for Uploads")],
+            // The first four have no effect on macOS.
+            TaskPage::Capture => [tr("Show Mouse Cursor"), tr("Window Decorations"), tr("Window Shadow"), tr("Capture Animation")]
+                .into_iter()
+                .filter(|_| !cfg!(target_os = "macos"))
+                .chain([tr("Capture Delay"), tr("Shutter Sound"), tr("Resolution"), tr("Enlarge With"), tr("Custom Region"), tr("Window by Title"), tr("Transparent Windows"), tr("Auto Capture"), tr("What to Capture"), tr("Time Between Captures"), tr("Stop After"), tr("Wait for Uploads")])
+                .collect(),
             TaskPage::Region => vec![
                 tr("Snap Selection to Windows"),
                 tr("Snap Inside Windows"),
@@ -256,7 +261,6 @@ impl Target {
             // Another encoder or codec: find out which hardware encoder works with it.
             crate::ui::recording::warm_up(cx);
         }
-        cx.refresh_windows();
     }
 }
 
@@ -562,7 +566,6 @@ impl TaskWindow {
                         c.set_workflow_own(i, group, !own);
                     }
                 });
-                cx.refresh_windows();
             }),
             t,
         )))

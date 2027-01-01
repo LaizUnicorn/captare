@@ -93,6 +93,25 @@ pub(crate) fn turn_plane(plane: &[u8], w: usize, h: usize, unit: usize, degrees:
     out
 }
 
+/// How ffmpeg's autorotate turns a picture with this display rotation, clockwise in degrees:
+/// cmdutils.c `get_rotation`, then the filter ffmpeg picks (multiples of 90).
+fn autorotate_from(rotation: f64) -> u32 {
+    if rotation == 0.0 || !rotation.is_finite() {
+        return 0;
+    }
+    let mut theta = -rotation.round();
+    theta -= 360.0 * (theta / 360.0 + 0.9 / 360.0).floor();
+    if (theta - 90.0).abs() < 1.0 {
+        90
+    } else if (theta - 180.0).abs() < 1.0 {
+        180
+    } else if (theta - 270.0).abs() < 1.0 {
+        270
+    } else {
+        0
+    }
+}
+
 /// A frame turned as ffmpeg's autorotate turns it (`degrees` clockwise: 0, 90, 180 or 270),
 /// before the fps and scale filters.
 pub(crate) fn autorotate(f: VideoFrame, degrees: u32) -> VideoFrame {
@@ -163,7 +182,7 @@ impl VideoFacts {
             Demuxer::Mp4(r) => (r.display_matrix(i), r.mux_options(i).sample_aspect_ratio),
             Demuxer::Mkv(r) => (r.display_matrix(i), r.track_info().get(i).and_then(|t| t.video.sample_aspect_ratio)),
         };
-        let turn = matrix.map(|m| crate::remux::autorotate_from(crate::remux::display_rotation_get(&m))).unwrap_or(0);
+        let turn = matrix.map(|m| autorotate_from(crate::remux::display_rotation_get(&m))).unwrap_or(0);
         let (colour, tags) = (crate::colour::container_colour(&d, i), crate::colour::container_tags(&d, i));
         // The first keyframe of the track (in-band parameter sets), within the first few
         // hundred packets.
@@ -432,6 +451,13 @@ pub fn sound(path: &Path, from: f64, stop: &AtomicBool, out: &mut dyn Write) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autorotate_angles() {
+        for (rotation, degrees) in [(0.0, 0), (-90.0, 90), (90.0, 270), (180.0, 180), (-180.0, 180)] {
+            assert_eq!(autorotate_from(rotation), degrees, "rotation {rotation}");
+        }
+    }
 
     #[test]
     fn float_to_s16_like_swresample() {

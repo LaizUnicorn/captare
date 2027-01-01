@@ -4,18 +4,26 @@ use std::path::PathBuf;
 
 use directories::{ProjectDirs, UserDirs};
 
-/// Debug builds only: `CAPTARE_TEST_HOME=DIR` gives a development copy its own config,
-/// data, cache and runtime folders under DIR, so it runs next to an installed copy. Linux
-/// can do this with the XDG variables; Windows and macOS have nothing to redirect.
-fn test_home() -> Option<PathBuf> {
-    #[cfg(debug_assertions)]
+/// Whether this is a release build with the `test-home` feature, which only tests turn on.
+/// The program refuses to build like that (see its `main.rs`).
+pub const TEST_HOME_IN_RELEASE: bool = cfg!(all(feature = "test-home", not(debug_assertions)));
+
+/// Debug builds and tests only: `CAPTARE_TEST_HOME=DIR` gives a development copy its own
+/// config, data, cache and runtime folders under DIR, so it runs next to an installed copy.
+/// Linux can do this with the XDG variables; Windows and macOS have nothing to redirect.
+///
+/// Release-mode tests (`cargo test --release`, as packages run them) need it as much as
+/// debug ones, so every crate that uses this one has the `test-home` feature in its
+/// `[dev-dependencies]`: without it they would change the user's real Captare files.
+pub fn test_home() -> Option<PathBuf> {
+    #[cfg(any(debug_assertions, test, feature = "test-home"))]
     if let Some(d) = std::env::var_os("CAPTARE_TEST_HOME").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(d));
     }
     None
 }
 
-/// A development copy running with `CAPTARE_TEST_HOME` (debug builds only). Such a copy
+/// A development copy running with `CAPTARE_TEST_HOME` (see [`test_home`]). Such a copy
 /// uploads only to this machine, so a test can never reach a public service by mistake.
 pub fn is_test_copy() -> bool {
     test_home().is_some()
@@ -176,4 +184,32 @@ pub fn home() -> PathBuf {
     directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+#[cfg(test)]
+mod tests {
+    /// A crate whose tests lack the `test-home` feature writes to the user's real folders in
+    /// release mode, and nothing else fails: CI tests debug builds.
+    #[test]
+    fn every_user_of_this_crate_tests_with_a_test_home() {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut users = 0;
+        for dir in std::fs::read_dir(crates).unwrap() {
+            let file = dir.unwrap().path().join("Cargo.toml");
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            let manifest: toml::Table = text.parse().unwrap();
+            let targets = manifest.get("target").and_then(|t| t.as_table()).into_iter().flat_map(|t| t.values().filter_map(|v| v.as_table()));
+            let uses = std::iter::once(&manifest).chain(targets).any(|t| t.get("dependencies").is_some_and(|d| d.get("captare-core").is_some()));
+            if !uses {
+                continue;
+            }
+            users += 1;
+            let feature = manifest
+                .get("dev-dependencies")
+                .and_then(|d| d.get("captare-core")?.get("features")?.as_array())
+                .is_some_and(|f| f.iter().any(|f| f.as_str() == Some("test-home")));
+            assert!(feature, "{}: add captare-core with the test-home feature to [dev-dependencies]", file.display());
+        }
+        assert!(users > 0, "no crate uses captare-core: has it been renamed?");
+    }
 }

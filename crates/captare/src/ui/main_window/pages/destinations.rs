@@ -71,7 +71,6 @@ impl MainWindow {
                             DataKind::File => crate::command::switch(&mut c.task.file_destination, id),
                             DataKind::Url => crate::command::switch(&mut c.task.url_shortener, id),
                         });
-                        cx.refresh_windows();
                     })
                     .child(div().size(px(8.0)).rounded_full().bg(if sel { t.accent } else { with_alpha(t.border, 0.0) }))
                     .child(div().flex_1().min_w_0().truncate().text_sm().child(u.name()))
@@ -95,7 +94,6 @@ impl MainWindow {
                                 }
                             });
                             cx.stop_propagation();
-                            cx.refresh_windows();
                         }))
                     })
                     .when(has_fields, |d| {
@@ -124,7 +122,6 @@ impl MainWindow {
                                 AppState::update_config(cx, |c| {
                                     c.uploaders.entry(id).or_default().insert(key.to_string(), toml::Value::Boolean(!on));
                                 });
-                                cx.refresh_windows();
                             })
                             .into_any_element()
                     }
@@ -141,7 +138,6 @@ impl MainWindow {
                                         AppState::update_config(cx, |c| {
                                             c.uploaders.entry(id).or_default().insert(key.to_string(), toml::Value::String(v));
                                         });
-                                        cx.refresh_windows();
                                     }),
                             );
                         }
@@ -207,7 +203,6 @@ impl MainWindow {
                                             AppState::update_config(cx, |c| {
                                                 c.uploaders.entry(id).or_default().insert(key.to_string(), toml::Value::String(p.display().to_string()));
                                             });
-                                            cx.refresh_windows();
                                         });
                                     }
                                 })
@@ -281,8 +276,6 @@ impl MainWindow {
                 });
                 super::custom_uploaders::reload_registry(None, cx);
                 mw.configuring = Some(new_id);
-                cx.notify();
-                cx.refresh_windows();
             }));
             let mut accounts = div()
                 .flex()
@@ -325,8 +318,6 @@ impl MainWindow {
                             // Destinations that used the account go back to the service's first account.
                             super::custom_uploaders::reload_registry(Some((acct_id.clone(), Some(base3.clone()))), cx);
                             mw.configuring = Some(base3.clone());
-                            cx.notify();
-                            cx.refresh_windows();
                         },
                     )),
                 );

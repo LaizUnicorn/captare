@@ -158,19 +158,11 @@ pub fn cutoff(days: u32) -> SystemTime {
     SystemTime::now().checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
-/// The archives to make for files older than `older_than_days` under `roots`.
-pub fn plan(roots: &[PathBuf], older_than_days: u32) -> Vec<Group> {
-    plan_before(roots, cutoff(older_than_days), &|_| true)
-}
-
-/// The same, for only the files `known` says are Captare's (those in its History). Other
-/// files are never packed, and a folder holding any is not packed whole.
+/// The archives to make for files older than `older_than_days` under `roots`, of only the
+/// files `known` says are Captare's (those in its History). Other files are never packed,
+/// and a folder holding any is not packed whole.
 pub fn plan_known(roots: &[PathBuf], older_than_days: u32, known: &dyn Fn(&Path) -> bool) -> Vec<Group> {
-    plan_before(roots, cutoff(older_than_days), known)
-}
-
-/// The archives to make for files last changed before `cutoff`, of those `known`.
-pub fn plan_before(roots: &[PathBuf], cutoff: SystemTime, known: &dyn Fn(&Path) -> bool) -> Vec<Group> {
+    let cutoff = cutoff(older_than_days);
     // A root inside another root (recordings inside screenshots) is walked once. The
     // canonical paths only decide that: files keep the paths History knows them by
     // (canonical Windows paths start with `\\?\`).

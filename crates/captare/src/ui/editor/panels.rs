@@ -141,7 +141,6 @@ impl Editor {
             bar = bar.child(num("width", tr("Size"), format!("{}", style.width.round()), cx, |s, d| s.width = (s.width + d).clamp(0.0, 100.0)));
         }
         if matches!(kind, Kind::Outline | Kind::Line | Kind::Arrow) {
-            let cur = if style.dashed && style.border_style == BorderStyle::Solid { BorderStyle::Dash } else { style.border_style };
             bar = bar.child(segmented(
                 "border-style",
                 &[
@@ -151,18 +150,12 @@ impl Editor {
                     (BorderStyle::DashDot, tr("Dash Dot")),
                     (BorderStyle::DashDotDot, tr("Dash Dot Dot")),
                 ],
-                &cur,
+                &style.border_style,
                 {
                     let ent = ent.clone();
                     move |v, cx| {
                         ent.update(cx, |e, cx| {
-                            e.apply(
-                                move |s| {
-                                    s.border_style = v;
-                                    s.dashed = false;
-                                },
-                                cx,
-                            )
+                            e.apply(move |s| s.border_style = v, cx)
                         })
                     }
                 },

@@ -163,7 +163,6 @@ pub fn to_command(a: &LegacyArgs) -> anyhow::Result<(Option<Command>, bool)> {
 pub fn only_for_running(cmd: &Command) -> bool {
     use captare_core::HotkeyAction as A;
     match cmd {
-        Command::Quit => true,
         Command::Run { action, .. } => {
             matches!(action, A::Exit | A::StopRecording | A::AbortRecording | A::RestartRecording | A::PauseRecording | A::StopUploads | A::StopAutoCapture | A::PinToScreenCloseAll | A::ToggleHotkeys)
         }

@@ -110,8 +110,7 @@ impl Preset {
     }
 }
 
-/// What to make, as Captare's `ConvertOptions` (without the VA-API switch: encoding is
-/// always in software).
+/// What to make, as Captare's `ConvertOptions`. Encoding is always in software.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     pub preset: Preset,
@@ -1787,7 +1786,7 @@ fn run(input: &Path, output: &Path, o: &Options, progress: &mut dyn FnMut(f64), 
         Preset::Mp3 => {
             let a = audio.as_ref().context("no sound")?;
             let delay = match aenc.as_ref().map(|a| &a.enc) {
-                Some(AudioEncoder::Mp3 { enc, .. }) => (enc.initial_padding().min(enc.frame_size() as u32)).saturating_sub(529),
+                Some(AudioEncoder::Mp3 { enc, .. }) => enc.encoder_delay(),
                 _ => 576,
             };
             Muxer::Mp3(Mp3Writer::new(create(output)?, a.out_rate, a.out_channels as u16, delay)?)
@@ -1903,8 +1902,8 @@ fn each_picture(input: &Path, plan: &Plan, t: &Timing, cancel: &AtomicBool, each
 /// `split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:
 /// bayer_scale=5:diff_mode=rectangle -loop 0`, the pictures read twice.
 fn gif(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mut dyn FnMut(f64), cancel: &AtomicBool) -> Result<()> {
-    use crate::gif::{DiffMode, Dither, GifWriter, PaletteGen, PaletteUse, StatsMode};
-    let mut gen_ = PaletteGen::new(StatsMode::Diff);
+    use crate::gif::{GifWriter, PaletteGen, PaletteUse};
+    let mut gen_ = PaletteGen::new();
     let mut size = None;
     let mut sar = Rational::new(0, 1);
     // `-t` trims the filter_complex's output, after paletteuse: palettegen saw every picture
@@ -1920,15 +1919,15 @@ fn gif(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mut dyn 
     })?;
     let (Some((w, h)), Some(pal)) = (size, gen_.palette()) else { bail!("no pictures in the chosen part of {}", input.display()) };
     drop(gen_);
-    let mut user = PaletteUse::new(pal, Dither::Bayer, 5, DiffMode::Rectangle);
-    let mut out = Some(GifWriter::new(create(output)?, w, h, 0)?);
+    let mut user = PaletteUse::new(pal);
+    let mut out = Some(GifWriter::new(create(output)?, w, h, *user.palette(), 0)?);
     let done = each_picture(input, plan, t, cancel, &mut |p, tb| {
         let indexed = user.map(&p.pic);
         if p.left_out {
             return Ok(());
         }
         let g = out.as_mut().context("no GIF writer")?;
-        g.write_frame(&indexed, user.palette(), p.pic.pts, p.duration, tb)?;
+        g.write_frame(&indexed, p.pic.pts, p.duration, tb)?;
         progress((p.pic.pts + p.duration) as f64 * tb.as_f64());
         Ok(())
     })?;
@@ -2010,13 +2009,13 @@ fn animation(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mu
         match &mut anim {
             Anim::Webp(e) => {
                 if e.is_none() {
-                    *e = Some(captare_codecs::webp::AnimEncoder::new(f.width, f.height, captare_codecs::webp::ffmpeg_quality(quality as f64), false, 0)?);
+                    *e = Some(captare_codecs::webp::AnimEncoder::new(f.width, f.height, quality as f32)?);
                 }
                 // libwebp_anim: timestamp_ms = tb.num * pts * 1000 / tb.den, in integers.
                 let ms = (tb.num * f.pts * 1000 / tb.den) as i32;
                 let e = e.as_mut().context("no WebP encoder")?;
                 if f.format == PixelFormat::Yuv420p {
-                    e.add_frame_yuv(&f.planes[0], &f.planes[1], &f.planes[2], f.strides[0], f.strides[1], None, ms)?;
+                    e.add_frame_yuv(&f.planes[0], &f.planes[1], &f.planes[2], f.strides[0], f.strides[1], ms)?;
                 } else {
                     e.add_frame(&f.planes[0], f.strides[0], ms)?;
                 }
@@ -2036,7 +2035,7 @@ fn animation(input: &Path, output: &Path, plan: &Plan, t: &Timing, progress: &mu
         bail!("no pictures in the chosen part of {}", input.display());
     }
     match anim {
-        Anim::Webp(Some(e)) => std::fs::write(output, e.finish(None)?).with_context(|| format!("writing {}", output.display()))?,
+        Anim::Webp(Some(e)) => std::fs::write(output, e.finish()?).with_context(|| format!("writing {}", output.display()))?,
         Anim::Apng(Some(w)) => {
             w.finish()?.flush()?;
             if let Some(s) = sar.filter(|s| s.num != 0 && s.num <= u32::MAX as i64 && s.den <= u32::MAX as i64) {

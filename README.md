@@ -150,7 +150,7 @@ own steps on its own shortcut, such as "region → blur → upload to S3 → cop
 
 | | |
 |---|---|
-| **Image and File Hosts** | Imgur, Catbox, Litterbox, 0x0.st, Uguu, ImgBB, Flickr, ImageShack, vgy.me, Chevereto, puush, s-ul.eu, img.fish, Pomf-compatible, Lambda, SendSpace, Streamable, transfer.sh, Plik, Pushbullet |
+| **Image and File Hosts** | Imgur, Catbox, Litterbox, 0x0.st, Uguu, ImgBB, Flickr, ImageShack, vgy.me, Chevereto, puush, s-ul.eu, img.fish, Pomf-compatible, Streamable, transfer.sh, Plik, Pushbullet |
 | **Cloud Storage** | Dropbox, Google Drive, OneDrive, Box, MEGA, MediaFire, YouTube, S3-compatible (AWS, R2, B2, MinIO, Wasabi), Google Cloud Storage, Azure Blob, Backblaze B2 |
 | **Your Own Server** | FTP / FTPS / SFTP, SMB, WebDAV / Nextcloud, Seafile, Immich, a local web folder, email (SMTP) |
 | **Text** | Pastebin, GitHub Gist, Paste.ee, PrivateBin, OneTimeSecret, paste.rs, dpaste, Hastebin-compatible and more |
@@ -323,7 +323,8 @@ Captare doesn't collect anything, and has nothing to collect it with.
   passwords at another server or proxy.
 - **Image Metadata:** when you bring in a photo with location, camera or date
   information, Captare asks whether to remove it before uploading (or always removes or
-  keeps it, as you choose).
+  keeps it, as you choose). This covers JPEG, PNG, WebP, HEIC, AVIF and TIFF. A photo it
+  can't clean, such as a DNG camera raw file, isn't uploaded when you choose to remove it.
 - **Redaction:** blur and pixelate tools in the editor and capture overlay hide secrets
   before you share.
 - **Screen Access Goes Through Your Desktop:** on Wayland, the desktop grants screen
@@ -368,7 +369,7 @@ On **Windows**, the packages are built for 64-bit (x64) systems and tested on Wi
 - **GStreamer** / **PipeWire** (Linux) and **Media Foundation** (Windows) for recording and
   decoding; **x264**, **x265**, **libvpx**, **SVT-AV1**, **Opus**, **LAME** and **libwebp**
   for encoding, and **libvpx**, **dav1d** and **libde265** for decoding, with parts of
-  **FFmpeg** and **OpenJPEG** (JPEG 2000 decoding) ported to Rust ([NOTICE](NOTICE));
+  **FFmpeg** ported to Rust ([NOTICE](NOTICE));
   **Tesseract** for text recognition.
 - Developed with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI
   coding assistant.
@@ -388,10 +389,11 @@ crates/
 ## Translations
 
 Translations are TOML files in [`assets/i18n/`](assets/i18n): copy `template.toml` to your
-language's code and translate the values. `scripts/update-i18n.sh` checks every
-translation for missing texts, placeholders and plural forms. Corrections from native
-speakers are very welcome: the current translations were machine-made and reviewed only
-lightly.
+language's code, translate the values and run `scripts/strip-i18n.sh`, which takes out
+the comments saying where each text appears (`template.toml` keeps them).
+`scripts/update-i18n.sh` checks every translation for missing texts, placeholders and
+plural forms. Corrections from native speakers are very welcome: the current translations
+were machine-made and reviewed only lightly.
 
 ## Status
 

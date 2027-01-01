@@ -2,11 +2,6 @@
 
 use super::*;
 
-/// A number of 0 to 1 for the `i`th thing's `k`th property.
-fn r(i: i32, k: i32, seed: i32) -> f32 {
-    hash(i, k, seed)
-}
-
 pub(super) fn apply(s: &Src, id: &str, p: &P) -> Option<RgbaImage> {
     let big = s.w.max(s.h);
     let small = s.w.min(s.h);
@@ -18,13 +13,13 @@ pub(super) fn apply(s: &Src, id: &str, p: &P) -> Option<RgbaImage> {
             let (lo, hi, a) = (p.f("min_size"), p.f("max_size"), p.pc("opacity"));
             let turned = !snow || p.on("random_angle");
             for i in 0..p.i("count") {
-                let (cx, cy) = (r(i, 0, 51) * s.w, r(i, 1, 51) * s.h);
-                let n = lo + r(i, 2, 51) * (hi - lo);
-                let ang = if turned { r(i, 3, 51) * TAU } else { 0.0 };
+                let (cx, cy) = (hash(i, 0, 51) * s.w, hash(i, 1, 51) * s.h);
+                let n = lo + hash(i, 2, 51) * (hi - lo);
+                let ang = if turned { hash(i, 3, 51) * TAU } else { 0.0 };
                 let (sn, cs) = ang.sin_cos();
-                let col = if snow { WHITE } else { hsv((r(i, 4, 51) * 8.0).floor() * 45.0, 0.85, 1.0) };
-                let round = r(i, 5, 51) < 0.25;
-                let thin = 0.35 + 0.65 * r(i, 6, 51);
+                let col = if snow { WHITE } else { hsv((hash(i, 4, 51) * 8.0).floor() * 45.0, 0.85, 1.0) };
+                let round = hash(i, 5, 51) < 0.25;
+                let thin = 0.35 + 0.65 * hash(i, 6, 51);
                 stamp(&mut layer, (cx - n, cy - n, cx + n + 1.0, cy + n + 1.0), |x, y| {
                     let (dx, dy) = (x - cx, y - cy);
                     let (u, v) = (dx * cs + dy * sn, dy * cs - dx * sn);
@@ -61,9 +56,9 @@ pub(super) fn apply(s: &Src, id: &str, p: &P) -> Option<RgbaImage> {
             let (fill, border) = (p.color("fill_color"), p.color("border_color"));
             let mut out = s.img.clone();
             for i in 0..p.i("count") {
-                let k = if p.on("random_size") { 0.5 + r(i, 2, 61) * p.f("size") * 1.5 } else { p.f("size") };
-                let (sn, cs) = if p.on("random_angle") { (r(i, 3, 61) * TAU).sin_cos() } else { (0.0, 1.0) };
-                let (cx, cy) = (s.w * (0.1 + 0.75 * r(i, 0, 61)), s.h * (0.1 + 0.7 * r(i, 1, 61)));
+                let k = if p.on("random_size") { 0.5 + hash(i, 2, 61) * p.f("size") * 1.5 } else { p.f("size") };
+                let (sn, cs) = if p.on("random_angle") { (hash(i, 3, 61) * TAU).sin_cos() } else { (0.0, 1.0) };
+                let (cx, cy) = (s.w * (0.1 + 0.75 * hash(i, 0, 61)), s.h * (0.1 + 0.7 * hash(i, 1, 61)));
                 let reach = 20.0 * k;
                 stamp(&mut out, (cx - reach, cy - reach, cx + reach, cy + reach), |x, y| {
                     let (dx, dy) = ((x - cx) / k, (y - cy) / k);
@@ -87,9 +82,9 @@ pub(super) fn apply(s: &Src, id: &str, p: &P) -> Option<RgbaImage> {
             let (col, a) = p.rgba("color");
             let mut out = s.img.clone();
             for i in 0..p.i("count") {
-                let mut at = (s.w * (0.2 + 0.6 * r(i, 0, 71)), s.h * (0.2 + 0.6 * r(i, 1, 71)));
-                let mut dir = r(i, 2, 71) * TAU;
-                let bend = (r(i, 3, 71) - 0.5) * 0.03;
+                let mut at = (s.w * (0.2 + 0.6 * hash(i, 0, 71)), s.h * (0.2 + 0.6 * hash(i, 1, 71)));
+                let mut dir = hash(i, 2, 71) * TAU;
+                let bend = (hash(i, 3, 71) - 0.5) * 0.03;
                 let mut points = vec![at];
                 let steps = (len / 5.0) as i32;
                 for k in 0..steps {
@@ -214,9 +209,9 @@ pub(super) fn apply(s: &Src, id: &str, p: &P) -> Option<RgbaImage> {
             s.shade(|x, y, c| {
                 let (mut hot, mut halo) = (0.0f32, 0.0);
                 for i in 0..n {
-                    let a = r(i, 0, 121) * PI;
+                    let a = hash(i, 0, 121) * PI;
                     let (sn, cs) = a.sin_cos();
-                    let (dx, dy) = (x - s.w * (0.2 + 0.6 * r(i, 1, 121)), y - s.h * (0.2 + 0.6 * r(i, 2, 121)));
+                    let (dx, dy) = (x - s.w * (0.2 + 0.6 * hash(i, 1, 121)), y - s.h * (0.2 + 0.6 * hash(i, 2, 121)));
                     let (u, v) = (dx * cs + dy * sn, dy * cs - dx * sn);
                     let q = small * 0.25;
                     let path = (cloud(u / q, i as f32 * 7.0, 5, 122) - 0.5) * q * 3.0 * tur;
@@ -321,13 +316,13 @@ fn splatter(s: &Src, blood: bool, p: &P) -> RgbaImage {
     let (k, len, spread) = (p.pc("amount"), p.pc("drip_length"), p.pc("spread"));
     let mut blots: Vec<(f32, f32, f32, f32)> = Vec::new();
     for i in 0..(k * 14.0).ceil() as i32 {
-        let (cx, cy) = (r(i, 0, 161) * s.w, r(i, 1, 161).powf(1.5) * s.h * 0.8);
-        let size = small * (0.02 + 0.07 * r(i, 2, 161)) * (0.5 + k);
-        blots.push((cx, cy, size, size * len * (3.0 + 9.0 * r(i, 3, 161))));
+        let (cx, cy) = (hash(i, 0, 161) * s.w, hash(i, 1, 161).powf(1.5) * s.h * 0.8);
+        let size = small * (0.02 + 0.07 * hash(i, 2, 161)) * (0.5 + k);
+        blots.push((cx, cy, size, size * len * (3.0 + 9.0 * hash(i, 3, 161))));
         for j in 0..(5.0 + spread * 14.0) as i32 {
-            let a = r(i * 97 + j, 4, 161) * TAU;
-            let d = size * (1.1 + r(i * 97 + j, 5, 161).powi(2) * (1.0 + spread * 5.0));
-            blots.push((cx + a.cos() * d, cy + a.sin() * d, size * (0.05 + 0.22 * r(i * 97 + j, 6, 161)), 0.0));
+            let a = hash(i * 97 + j, 4, 161) * TAU;
+            let d = size * (1.1 + hash(i * 97 + j, 5, 161).powi(2) * (1.0 + spread * 5.0));
+            blots.push((cx + a.cos() * d, cy + a.sin() * d, size * (0.05 + 0.22 * hash(i * 97 + j, 6, 161)), 0.0));
         }
     }
     // The wet surface as a height, to give it a rim and light.

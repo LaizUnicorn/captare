@@ -40,11 +40,26 @@ use wasapi::AudioMux;
 pub use finish::{Finished, Kept, list};
 use finish::{keep_beside, playable, replace_file, temp_id, wait_at_most, wait_writer};
 
-/// A sound source of a recording.
+/// A sound source of a recording. Where there is one value for each, they are in this
+/// order (`source as usize`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SoundSource {
     System,
     Microphone,
+}
+
+impl SoundSource {
+    /// Each source, in that order.
+    pub const ALL: [SoundSource; 2] = [SoundSource::System, SoundSource::Microphone];
+
+    /// Its name in the names of its raw files.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn file_name(self) -> &'static str {
+        match self {
+            SoundSource::System => "system",
+            SoundSource::Microphone => "mic",
+        }
+    }
 }
 
 /// Which devices the sound comes from, and how loud it is recorded.
@@ -206,17 +221,22 @@ impl Default for RecordingOptions {
 }
 
 impl RecordingOptions {
-    /// The sources [`Recorder::set_sound`] switches, as (system, microphone): those asked
-    /// for, or the system sound when none is.
+    /// Which sources are heard when the recording begins, as (system, microphone): those
+    /// asked for. Only the sound is never off, and records the system's when none is asked
+    /// for.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
-    pub(crate) fn sources(&self) -> (bool, bool) {
-        (self.system_audio || !self.microphone, self.microphone)
+    pub(crate) fn heard(&self) -> [bool; 2] {
+        if self.audio_only {
+            [self.system_audio || !self.microphone, self.microphone]
+        } else {
+            [self.system_audio && !self.sound_off, self.microphone && !self.sound_off]
+        }
     }
 
     /// Whether the recording begins with sound.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn sound_on(&self) -> bool {
-        !self.sound_off && (self.system_audio || self.microphone) || self.audio_only
+        self.heard() != [false; 2]
     }
 }
 
@@ -269,22 +289,10 @@ pub struct Recorder {
     /// The same for sound switched on while recording, until it is asked for.
     late_missing: Arc<Mutex<Vec<SoundSource>>>,
     /// Keeps platform session state (portal session/connection) alive.
-    #[allow(dead_code)]
     keepalive: Option<Box<dyn std::any::Any + Send>>,
-    /// How to request a graceful stop of `procs[0]`.
-    stop_mode: StopMode,
     /// Windows, Linux: sound recorded beside the video, muxed in when it stops.
     #[cfg(any(windows, target_os = "linux"))]
     audio: Option<AudioMux>,
-}
-
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(crate) enum StopMode {
-    /// Send SIGINT.
-    Interrupt,
-    /// Write `q` to the recorder's stdin (captare-media finishes its file).
-    Quit,
 }
 
 /// What a recording needs from the desktop before it can start: on Wayland the screen
@@ -337,18 +345,13 @@ pub fn prepare(opts: &RecordingOptions) -> Result<Prepared> {
 }
 
 impl Recorder {
-    pub fn start(opts: RecordingOptions) -> Result<Recorder> {
-        Recorder::start_prepared(opts, Prepared::none())
-    }
-
-    /// [`Recorder::start`] with what [`prepare`] got from the desktop.
+    /// Start recording, with what [`prepare`] got from the desktop.
     pub fn start_prepared(mut opts: RecordingOptions, prepared: Prepared) -> Result<Recorder> {
         if opts.audio_only {
             // The pictures are black, small and thrown away: only their number counts, which
             // keeps the sound in step across pauses.
             opts = RecordingOptions { region: None, monitor: None, window: false, format: VideoFormat::Mp4, encoder: VideoEncoder::Software, codec: VideoCodec::H264, fps: 10, quality: 51, upscale: Upscale::default(), sound_off: false, ..opts };
-            let (system, microphone) = opts.sources();
-            let wanted = system as usize + microphone as usize;
+            let wanted = opts.heard().into_iter().filter(|on| *on).count();
             let rec = Recorder::run(opts, prepared)?;
             if rec.missing_sound.len() == wanted {
                 rec.abort();
@@ -360,26 +363,6 @@ impl Recorder {
     }
 
     fn run(opts: RecordingOptions, prepared: Prepared) -> Result<Recorder> {
-        log::debug!(
-            "starting a recording: {}, {:?} ({:?}, encoder {:?}), {} fps, quality {}, cursor: {}, system sound: {}, microphone: {}, at most {} s (0: no limit), to {}",
-            match (&opts.region, &opts.monitor) {
-                _ if opts.audio_only => "only the sound".into(),
-                (Some(r), _) => format!("area {}", crate::util::rect_text(r)),
-                (None, _) if opts.window => "a window".into(),
-                (None, Some(m)) => format!("monitor {m}"),
-                (None, None) => "the screen".into(),
-            },
-            opts.format,
-            opts.codec,
-            opts.encoder,
-            opts.fps,
-            opts.quality,
-            opts.show_cursor,
-            opts.system_audio,
-            opts.microphone,
-            opts.max_duration_secs,
-            opts.output.display()
-        );
         if opts.fps == 0 || opts.fps > 240 {
             bail!("invalid frame rate {}", opts.fps);
         }
@@ -407,7 +390,6 @@ impl Recorder {
         opts: RecordingOptions,
         intermediate: Option<PathBuf>,
         keepalive: Option<Box<dyn std::any::Any + Send>>,
-        stop_mode: StopMode,
     ) -> Recorder {
         Recorder {
             id: temp_id(),
@@ -426,7 +408,6 @@ impl Recorder {
             missing_sound: Vec::new(),
             late_missing: Arc::default(),
             keepalive,
-            stop_mode,
             #[cfg(any(windows, target_os = "linux"))]
             audio: None,
         }
@@ -439,14 +420,12 @@ impl Recorder {
     }
 
     /// Allow pausing: `first` is the file the first run writes, `respawn` starts a run.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn set_respawn(&mut self, first: PathBuf, respawn: Respawn) {
         self.segments = vec![first];
         self.respawn = Some(respawn);
     }
 
     /// Remove `path` when the recording ends.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub(crate) fn remove_at_end(&mut self, path: PathBuf) {
         self.cleanup.push(path);
     }
@@ -456,13 +435,21 @@ impl Recorder {
         &self.missing_sound
     }
 
-    /// Sources that could not be started when the sound was switched on, since last asked.
-    pub fn take_late_missing(&self) -> Vec<SoundSource> {
-        self.late_missing.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default()
+    /// Sources that could not be started when they were switched on, since last asked. They
+    /// are switched off again, so switching one on tries it again.
+    pub fn take_late_missing(&mut self) -> Vec<SoundSource> {
+        let missing = self.late_missing.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default();
+        #[cfg(windows)]
+        let missing = [missing, self.audio.as_mut().map(|a| a.take_failed(false)).unwrap_or_default()].concat();
+        for &source in &missing {
+            self.set_sound(source, false);
+        }
+        missing
     }
 
-    /// Whether the sound is being recorded; `None` where it can't be switched (animations).
-    pub fn sound(&self) -> Option<bool> {
+    /// Which sources are switched on, as (system, microphone); `None` where there is no
+    /// sound to switch (animations, macOS).
+    pub fn sound(&self) -> Option<[bool; 2]> {
         #[cfg(any(windows, target_os = "linux"))]
         {
             self.audio.as_ref().map(|a| a.is_on())
@@ -473,23 +460,28 @@ impl Recorder {
         }
     }
 
-    /// Switch the sound on or off from here on; the video has silence where it is off.
-    pub fn set_sound(&mut self, on: bool) {
+    /// Switch one source on or off from here on; the video has silence from it where it is
+    /// off.
+    pub fn set_sound(&mut self, source: SoundSource, on: bool) {
         #[cfg(any(windows, target_os = "linux"))]
-        if let Some(a) = self.audio.as_mut().filter(|a| a.is_on() != on) {
-            log::info!("recording sound switched {}", if on { "on" } else { "off" });
+        if let Some(a) = self.audio.as_mut().filter(|a| a.is_on()[source as usize] != on) {
+            log::info!("recording {source:?} sound switched {}", if on { "on" } else { "off" });
+            // A report that it was missing, not yet read, is about an earlier try.
+            if on && let Ok(mut m) = self.late_missing.lock() {
+                m.retain(|&s| s != source);
+            }
             #[cfg(windows)]
             {
-                let missing = a.set_on(on);
+                let missing = a.set_on(source, on);
                 if let Ok(mut m) = self.late_missing.lock() {
                     m.extend(missing);
                 }
             }
             #[cfg(target_os = "linux")]
-            a.set_on(on, self.procs.last_mut().and_then(|c| c.stdin.as_mut()));
+            a.set_on(source, on, self.procs.last_mut().and_then(|c| c.stdin.as_mut()));
         }
         #[cfg(not(any(windows, target_os = "linux")))]
-        let _ = on;
+        let _ = (source, on);
     }
 
     /// Whether [`Recorder::pause`] works here.
@@ -575,10 +567,6 @@ impl Recorder {
         Ok(())
     }
 
-    pub fn options(&self) -> &RecordingOptions {
-        &self.opts
-    }
-
     /// `false` once the pipeline has exited (error, source closed, or max duration
     /// reached). Call [`Recorder::stop`] afterwards to finalize the file.
     pub fn is_running(&mut self) -> bool {
@@ -596,27 +584,15 @@ impl Recorder {
         self.procs.iter_mut().all(|c| matches!(c.try_wait(), Ok(None)))
     }
 
+    /// Write `q` to the first process's stdin: captare-media then finishes its file.
     fn request_stop(&mut self) {
+        use std::io::Write;
         let Some(first) = self.procs.first_mut() else { return };
-        match self.stop_mode {
-            StopMode::Interrupt => {
-                #[cfg(unix)]
-                // SAFETY: sending a signal to our own child's pid.
-                unsafe {
-                    libc::kill(first.id() as i32, libc::SIGINT);
-                }
-                #[cfg(not(unix))]
-                let _ = first.kill();
-            }
-            StopMode::Quit => {
-                use std::io::Write;
-                if let Some(stdin) = first.stdin.as_mut() {
-                    let _ = stdin.write_all(b"q");
-                    let _ = stdin.flush();
-                }
-                drop(first.stdin.take());
-            }
+        if let Some(stdin) = first.stdin.as_mut() {
+            let _ = stdin.write_all(b"q");
+            let _ = stdin.flush();
         }
+        drop(first.stdin.take());
     }
 
     /// Stop gracefully and return the finished file. When it can't be finished, what was
@@ -624,7 +600,6 @@ impl Recorder {
     pub fn stop(mut self) -> Result<Finished> {
         let recorded = self.elapsed().as_secs_f64();
         let stopped = Instant::now();
-        log::info!("stopping the recording after {recorded:.1} s");
         if !self.stopping && self.paused_at.is_none() {
             self.request_stop();
         }
@@ -991,7 +966,7 @@ mod tests {
 
     fn ended(output: &Path, format: VideoFormat, intermediate: Option<PathBuf>) -> Recorder {
         let opts = RecordingOptions { output: output.to_path_buf(), format, ..Default::default() };
-        let mut r = Recorder::from_parts(Vec::new(), opts, intermediate, None, StopMode::Quit);
+        let mut r = Recorder::from_parts(Vec::new(), opts, intermediate, None);
         r.stopping = true;
         r
     }

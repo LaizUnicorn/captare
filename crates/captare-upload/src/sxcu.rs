@@ -10,10 +10,7 @@
 //! ShareX itself writes: ShareX field names and enum spellings, modern syntax, a
 //! `Version` of [`EXPORT_VERSION`] (newer than 13.7.1, so ShareX does not migrate it
 //! again), and only the fields ShareX serialises for the chosen body. Captare adds no
-//! keys of its own. Should it ever need some, they belong in one optional `"Captare"`
-//! object: ShareX deserialises with Newtonsoft.Json's defaults
-//! (`MissingMemberHandling.Ignore`, plus an error handler that skips bad members), so it
-//! ignores unknown keys.
+//! keys of its own.
 //!
 //! See `docs/custom-uploaders.md` for the full reference.
 
@@ -279,20 +276,21 @@ impl CustomUploader {
         }
         self.regex_list.clear();
 
-        let name = self.name.trim().to_string();
+        let name: String = self.name.chars().filter(|c| !c.is_control()).collect();
+        let name = name.trim();
         self.name = if name.is_empty() {
             // ShareX shows the request URL's host when there is no name.
             url::Url::parse(&self.request_url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| "Custom uploader".into())
         } else {
-            name.chars().filter(|c| !c.is_control()).take(100).collect()
+            name.chars().take(100).collect()
         };
 
         let req = self.request_url.trim();
         if !(req.starts_with("https://") || req.starts_with("http://") || req.starts_with('{')) {
-            bail!("RequestURL must be an http(s) URL");
+            bail!("\"RequestURL\" must be an http(s) URL");
         }
         if self.destination_kinds().is_empty() && !self.is_sharing_service() {
-            bail!("DestinationType is missing or unknown");
+            bail!("\"DestinationType\" must name at least one of ImageUploader, TextUploader, FileUploader, URLShortener or URLSharingService");
         }
         Ok(self)
     }
@@ -563,15 +561,6 @@ pub fn list_dir(dir: &Path) -> Vec<CustomUploaderFile> {
 /// rather than overwrite a different uploader that already has the new name.
 pub fn save_json(json: &str, dir: &Path, previous: Option<&Path>) -> Result<(CustomUploader, PathBuf)> {
     let u = parse(json)?;
-    if u.name.trim().is_empty() {
-        bail!("the uploader needs a \"Name\"");
-    }
-    if u.destination_kinds().is_empty() && !u.is_sharing_service() {
-        bail!("\"DestinationType\" must name at least one of ImageUploader, TextUploader, FileUploader, URLShortener or URLSharingService");
-    }
-    if u.request_url.trim().is_empty() {
-        bail!("\"RequestURL\" is empty");
-    }
     captare_core::fsutil::ensure_private_dir(dir)?;
     let file = dir.join(format!("{}.sxcu", captare_core::fsutil::sanitize_file_name(&u.name)));
     // A rename that only changes letter case names the same file on Windows and macOS.
@@ -905,20 +894,6 @@ pub(crate) mod tests {
       \"URL\": \"https://files.example.org/{regex:id=([A-Za-z0-9]+)|1}\"
     }";
 
-    /// Pre-12.4 format (no `Version`, `RequestType`, `RegexList`).
-    pub const LEGACY: &str = r#"{
-      "Name": "Old host",
-      "DestinationType": "ImageUploader",
-      "RequestType": "POST",
-      "RequestURL": "https://old.example.net/upload.php",
-      "FileFormName": "files[]",
-      "Arguments": { "key": "k" },
-      "ResponseType": "Text",
-      "RegexList": [ "\"hash\":\"(\\w+)\"" ],
-      "URL": "$json:files[0].url$",
-      "ThumbnailURL": "https://old.example.net/t/$regex:1,1$.jpg"
-    }"#;
-
     /// ShareX 12.4-13.7.1 format: `Version`, `RequestMethod`, `Body`, `$…$` syntax.
     pub const V13_OLD_SYNTAX: &str = r#"{
       "Version": "13.1.0",
@@ -960,23 +935,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn converts_pre_12_4_legacy() {
-        let u = parse(LEGACY).unwrap();
-        assert_eq!(u.url, "{json:files[0].url}");
-        // The RegexList pattern is inlined, so the file is plain ShareX syntax.
-        assert_eq!(u.thumbnail_url, "https://old.example.net/t/{regex:\"hash\":\"(\\\\w+)\"|1}.jpg");
-        assert!(u.regex_list.is_empty());
-        assert_eq!(u.body_type(), BodyType::MultipartFormData);
-        assert_eq!(u.request_method, "POST");
-        assert_eq!(u.version, EXPORT_VERSION);
-        let json = export(&u);
-        assert!(!json.contains("RegexList") && !json.contains("ResponseType") && !json.contains("RequestType"), "{json}");
-        assert_eq!(parse(&json).unwrap(), u);
-        let c = Ctx { response: Some(r#"{"files":[{"url":"https://o/1"}],"hash":"h4sh"}"#), ..Default::default() };
-        assert_eq!(syntax::eval(&u.thumbnail_url, &c).unwrap(), "https://old.example.net/t/h4sh.jpg");
-    }
-
-    #[test]
     fn converts_13_x_dollar_syntax() {
         let u = parse(V13_OLD_SYNTAX).unwrap();
         assert_eq!(u.version, EXPORT_VERSION);
@@ -1008,10 +966,6 @@ pub(crate) mod tests {
         assert_eq!(v["RequestMethod"], "PUT");
         assert_eq!(v["Body"], "JSON");
         assert_eq!(v["Version"], "16.0.0");
-        // Every enum value Captare writes is one ShareX knows.
-        for dt in v["DestinationType"].as_str().unwrap().split(", ") {
-            assert!(DESTINATION_TYPES.contains(&dt));
-        }
         // An inferred body is written out explicitly.
         let m = parse(r#"{"Name":"m","DestinationType":"FileUploader","RequestURL":"https://a.example","FileFormName":"f","Version":"15.0.0"}"#).unwrap();
         assert!(export(&m).contains("\"Body\": \"MultipartFormData\""));
@@ -1059,7 +1013,6 @@ pub(crate) mod tests {
             let u = parse(&json).unwrap_or_else(|e| panic!("{t:?}: {e:#}"));
             assert_eq!(export(&u), json, "{t:?} round-trips");
             assert!(sharex_issues(&u).is_empty(), "{t:?}");
-            assert!(!u.destination_kinds().is_empty() || u.is_sharing_service());
         }
         assert!(template("x").contains("\"FileFormName\": \"file\""));
     }

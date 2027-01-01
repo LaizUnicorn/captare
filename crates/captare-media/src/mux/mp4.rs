@@ -42,16 +42,6 @@ pub struct ColorInfo {
     pub full_range: bool,
 }
 
-/// What an encoder reported as its coded picture buffer (FFmpeg's `AVCPBProperties`, written
-/// by encoders such as libx264 as stream side data). It changes the bit rates in esds / btrt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CpbProperties {
-    pub max_bitrate: u64,
-    pub avg_bitrate: u64,
-    /// In bits.
-    pub buffer_size: u64,
-}
-
 /// Field order (FFmpeg's `AVFieldOrder`), written as a `fiel` box for HEVC when known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldOrder {
@@ -80,7 +70,6 @@ pub struct Mp4TrackOptions {
     pub compressor_name: String,
     /// The codec's nominal bit rate (FFmpeg's `codecpar->bit_rate`), 0 when unknown.
     pub bit_rate: u64,
-    pub cpb: Option<CpbProperties>,
     /// ISO 639-2 code, "und" when empty.
     pub language: String,
     /// The hdlr name; "VideoHandler" / "SoundHandler" when empty.
@@ -244,34 +233,19 @@ impl MovTrack {
         e - s
     }
 
-    /// `calculate_mpeg4_bit_rates`: (buffer size, max, avg).
-    fn bit_rates(&self) -> (u32, u32, u32) {
+    /// `calculate_mpeg4_bit_rates`: (max, avg).
+    fn bit_rates(&self) -> (u32, u32) {
         let mut avg: u32 = if self.track_duration == 0 {
             0
         } else {
             let size: u64 = self.entries.iter().map(|e| e.size as u64).sum();
             ((size as u128 * 8 * self.timescale as u128) / self.track_duration as u128) as u32
         };
-        let props = self.opts.cpb;
         if avg == 0 {
-            if let Some(p) = props.filter(|p| p.avg_bitrate != 0) {
-                avg = p.avg_bitrate as u32;
-            } else if self.opts.bit_rate != 0 {
-                avg = self.opts.bit_rate as u32;
-            } else if let Some(p) = props.filter(|p| p.max_bitrate != 0) {
-                avg = p.max_bitrate as u32;
-            }
+            avg = self.opts.bit_rate as u32;
         }
-        let mut max = (self.opts.bit_rate.max(avg as u64)) as u32;
-        let mut buffer = 0;
-        if let Some(p) = props {
-            if p.avg_bitrate == 0 {
-                avg = 0;
-            }
-            max = (max as u64).max(p.max_bitrate) as u32;
-            buffer = (p.buffer_size / 8) as u32;
-        }
-        (buffer, max, avg)
+        let max = (self.opts.bit_rate.max(avg as u64)) as u32;
+        (max, avg)
     }
 }
 
@@ -1256,12 +1230,12 @@ fn hdlr(b: &mut Buf, t: &MovTrack) {
 
 /// `mov_write_btrt_tag`.
 fn btrt(b: &mut Buf, t: &MovTrack) {
-    let (buffer, max, avg) = t.bit_rates();
-    if max == 0 && avg == 0 && buffer == 0 {
+    let (max, avg) = t.bit_rates();
+    if max == 0 && avg == 0 {
         return;
     }
     let p = b.start(b"btrt");
-    b.u32(buffer);
+    b.u32(0); // bufferSizeDB
     b.u32(max);
     b.u32(avg);
     b.end(p);
@@ -1278,7 +1252,7 @@ fn put_descr(b: &mut Buf, tag: u8, size: u32) {
 
 /// `mov_write_esds_tag` for audio.
 fn esds(b: &mut Buf, t: &MovTrack) {
-    let (buffer, max, avg) = t.bit_rates();
+    let (max, avg) = t.bit_rates();
     let dsi = t.track.codec == Codec::Aac && !t.track.extradata.is_empty();
     let dsi_len = if dsi { 5 + t.track.extradata.len() as u32 } else { 0 };
     let p = b.start_full(b"esds", 0, 0);
@@ -1293,7 +1267,7 @@ fn esds(b: &mut Buf, t: &MovTrack) {
     };
     b.u8(oti);
     b.u8(0x15); // audio stream
-    b.u24(buffer);
+    b.u24(0); // bufferSizeDB
     b.u32(max);
     b.u32(avg);
     if dsi {

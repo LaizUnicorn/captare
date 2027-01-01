@@ -91,7 +91,7 @@ impl Tool {
         Some((Tool::TextBackground, "text", n_("Text (Background) (T)"), "t")),
         Some((Tool::Balloon, "balloon", n_("Speech Balloon (S)"), "s")),
         Some((Tool::Step, "step", n_("Step (I)"), "i")),
-        Some((Tool::Magnify, "magnify", n_("Magnify (G)"), "g")),
+        Some((Tool::Magnify, "zoom-in", n_("Magnify (G)"), "g")),
         None,
         Some((Tool::Sticker, "image", n_("Image (File) (N)"), "n")),
         Some((Tool::ScreenImage, "screen-image", n_("Image (Screen) (J)"), "j")),
@@ -143,7 +143,7 @@ impl Tool {
             Tool::Rectangle => ShapeKind::Rectangle,
             Tool::Ellipse => ShapeKind::Ellipse,
             Tool::Line => ShapeKind::Line,
-            Tool::Arrow => ShapeKind::Arrow { head, curved: false },
+            Tool::Arrow => ShapeKind::Arrow { head },
             Tool::Freehand => ShapeKind::Freehand { points: vec![] },
             Tool::FreehandArrow => ShapeKind::FreehandArrow { points: vec![] },
             Tool::Highlighter => ShapeKind::Highlighter { points: vec![] },
@@ -511,7 +511,7 @@ impl Editor {
             e.doc.shapes.push(s);
         };
         add(self, ShapeKind::Rectangle, p(0.08, 0.1), p(0.35, 0.4));
-        let mut arrow = self.new_shape(ShapeKind::Arrow { head: ArrowHead::End, curved: false }, p(0.4, 0.75));
+        let mut arrow = self.new_shape(ShapeKind::Arrow { head: ArrowHead::End }, p(0.4, 0.75));
         arrow.end = p(0.7, 0.45);
         arrow.bend = Some(IPoint::new(0.5, 0.18));
         self.doc.shapes.push(arrow);
@@ -547,11 +547,7 @@ impl Editor {
 
     /// Offset (image px) of the rendered output's top-left within base coordinates.
     fn view_origin(&self) -> (f32, f32) {
-        let pad = self.doc.canvas_padding as f32;
-        match self.doc.crop {
-            Some(r) => (r.x as f32 - pad, r.y as f32 - pad),
-            None => (-pad, -pad),
-        }
+        self.doc.crop.map_or((0.0, 0.0), |r| (r.x as f32, r.y as f32))
     }
 
     fn view_size(&self) -> (f32, f32) {

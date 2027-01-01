@@ -130,7 +130,6 @@ impl TrayHandle {
     }
 
     /// Which protocol shows the icon (for logs and diagnostics).
-    #[allow(dead_code)]
     pub fn kind(&self) -> &'static str {
         #[cfg(target_os = "linux")]
         return match &self.imp {
@@ -155,7 +154,6 @@ pub fn spawn(commands: Commands, menu: Vec<Entry>, mono: Option<[u8; 3]>) -> any
         // waiting for one, so the XEmbed fallback can take over.
         let sni_err = match tray.disable_dbus_name(sandboxed).spawn() {
             Ok(handle) => {
-                log::info!("tray icon: StatusNotifierItem");
                 return Ok(TrayHandle { imp: LinuxTray::Sni(handle) });
             }
             Err(e) => e,
@@ -431,7 +429,11 @@ mod other {
             let icon = tray_icon::Icon::from_rgba(icon.0, icon.1, icon.2)?;
             // Windows: right-click opens Captare's own themed menu (ui::tray_menu) instead of
             // the plain system one.
-            let tray = TrayIconBuilder::new().with_tooltip("Captare").with_icon(icon).with_menu_on_left_click(false).build()?;
+            let tray = TrayIconBuilder::new().with_tooltip("Captare").with_icon(icon).with_menu_on_left_click(false);
+            // The menu bar is light or dark; macOS colors a template image to match it.
+            #[cfg(target_os = "macos")]
+            let tray = tray.with_icon_as_template(mono.is_some());
+            let tray = tray.build()?;
             let (c2, t2) = (commands.clone(), targets.clone());
             MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
                 let cmd = t2.lock().ok().and_then(|t| t.get(&ev.id.0).cloned());
@@ -471,10 +473,16 @@ mod other {
 
         pub fn refresh_icon(&self) {
             let mono = self.mono.lock().map(|m| *m).unwrap_or(None);
-            let (rgba, w, h) = crate::icon::tray_rgba(self.recording.load(std::sync::atomic::Ordering::Relaxed), mono);
+            let recording = self.recording.load(std::sync::atomic::Ordering::Relaxed);
+            let (rgba, w, h) = crate::icon::tray_rgba(recording, mono);
             match tray_icon::Icon::from_rgba(rgba, w, h) {
                 Ok(i) => {
-                    if let Err(e) = self._icon.set_icon(Some(i)) {
+                    #[cfg(target_os = "macos")]
+                    // Red while recording, which a template image would lose.
+                    let set = self._icon.set_icon_with_as_template(Some(i), mono.is_some() && !recording);
+                    #[cfg(not(target_os = "macos"))]
+                    let set = self._icon.set_icon(Some(i));
+                    if let Err(e) = set {
                         log::warn!("cannot update the tray icon: {e}");
                     }
                 }
@@ -508,6 +516,7 @@ mod other {
 /// bars are dark).
 pub fn mono_color() -> [u8; 3] {
     const LIGHT: [u8; 3] = [0xfc, 0xfc, 0xfc];
+    #[cfg(any(target_os = "linux", windows))]
     const DARK: [u8; 3] = [0x23, 0x26, 0x29];
     #[cfg(target_os = "linux")]
     {

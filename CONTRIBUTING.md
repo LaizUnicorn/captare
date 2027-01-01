@@ -22,8 +22,9 @@ or parts of your screen.
 ## Translating
 
 Translations are TOML files in [`assets/i18n/`](assets/i18n). Copy `template.toml` to
-your language's code, translate the values, and run `scripts/update-i18n.sh` to check
-it. Corrections to the existing translations are especially welcome: they were
+your language's code, translate the values, run `scripts/strip-i18n.sh` to take out the
+comments saying where each text appears (`template.toml` keeps them), and run
+`scripts/update-i18n.sh` to check it. Corrections to the existing translations are especially welcome: they were
 machine-made and reviewed only lightly.
 
 ## Changing the code

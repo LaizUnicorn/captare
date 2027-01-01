@@ -41,16 +41,9 @@ pub fn tls_config() -> ureq::tls::TlsConfig {
 
 pub const USER_AGENT: &str = concat!("Captare/", env!("CARGO_PKG_VERSION"), " (+https://github.com/LaizUnicorn/captare)");
 
-/// Headers whose values must never appear in logs or errors.
-const SENSITIVE_HEADERS: &[&str] = &[
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "x-api-key",
-    "api-key",
-    "x-auth-token",
-    "token",
-];
+/// Headers whose values must never appear in logs or errors, besides those with "token",
+/// "secret" or "key" in their name.
+const SENSITIVE_HEADERS: &[&str] = &["authorization", "proxy-authorization", "cookie"];
 
 pub fn is_sensitive_header(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
@@ -122,7 +115,7 @@ pub fn is_loopback_host(host: &str) -> bool {
     h == "localhost" || h.ends_with(".localhost") || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.to_canonical().is_loopback())
 }
 
-/// Test copies (debug build + `CAPTARE_TEST_HOME`) connect only to this machine; anything
+/// Test copies (`captare_core::paths::test_home`) connect only to this machine; anything
 /// else is refused unless `CAPTARE_TEST_ALLOW_NET=1` says the test means it.
 pub fn guard_test_host(host: &str) -> Result<()> {
     if captare_core::paths::is_test_copy() && !is_loopback_host(host) && std::env::var("CAPTARE_TEST_ALLOW_NET").as_deref() != Ok("1") {
@@ -860,11 +853,12 @@ impl Http {
 /// other control characters can't be sent: refused, as another try can't fix them.
 fn header_value(name: &str, v: &str) -> Result<http::HeaderValue> {
     let v = v.trim();
-    if v.chars().any(|c| c.is_control() && c != '\t') {
+    let json = (v.starts_with('{') || v.starts_with('[')) && serde_json::from_str::<serde::de::IgnoredAny>(v).is_ok();
+    // In JSON, a control character above ASCII goes as `\uXXXX` like any other.
+    if v.chars().any(|c| c.is_control() && c != '\t' && (c.is_ascii() || !json)) {
         return Err(crate::Refused(format!("the value of header {name:?} has a line break or another control character")).into());
     }
     let mut out = String::with_capacity(v.len());
-    let json = v.starts_with('{') || v.starts_with('[');
     for c in v.chars() {
         if c.is_ascii() {
             out.push(c);
@@ -1240,26 +1234,6 @@ mod tests {
         assert!(groups.contains(&rustls::NamedGroup::X25519), "classic fallback kept: {groups:?}");
     }
 
-    /// Network: a real handshake with a server that supports it settles on the hybrid
-    /// post-quantum group. `cargo test -p captare-upload -- --ignored post_quantum`
-    #[test]
-    #[ignore]
-    fn post_quantum_handshake() {
-        use std::io::Write as _;
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let cfg = rustls::ClientConfig::builder_with_provider(tls_provider()).with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
-        for host in ["cloudflare.com", "www.google.com"] {
-            let mut conn = rustls::ClientConnection::new(std::sync::Arc::new(cfg.clone()), host.to_string().try_into().unwrap()).unwrap();
-            let mut tcp = std::net::TcpStream::connect((host, 443)).unwrap();
-            let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
-            tls.write_all(format!("HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
-            let group = conn.negotiated_key_exchange_group().map(|g| g.name());
-            eprintln!("{host}: {group:?}");
-            assert_eq!(group, Some(rustls::NamedGroup::X25519MLKEM768), "{host}");
-        }
-    }
-
     #[test]
     fn url_validation() {
         // The rules without the test-copy guard (tests run as one: see .cargo/config.toml).
@@ -1364,6 +1338,10 @@ mod tests {
         let e = v("a\r\nX-Evil: 1").unwrap_err();
         assert!(crate::is_refused(&e) && !crate::is_retryable(&e));
         assert!(v("tab\there").is_ok());
+        assert_eq!(v("{\"a\":\"\u{92}\"}").unwrap(), r#"{"a":"\u0092"}"#);
+        // A bracket alone doesn't make it JSON.
+        assert_eq!(v("[1] é.png").unwrap(), "[1] %C3%A9.png");
+        assert!(v("[1] a\u{92}").is_err());
     }
 
     #[test]

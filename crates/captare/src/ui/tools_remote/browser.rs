@@ -445,7 +445,6 @@ impl Browser {
         AppState::update_config(cx, |c| {
             c.uploaders.entry(id).or_default().insert(key.to_string(), toml::Value::String(value));
         });
-        cx.refresh_windows();
         window.remove_window();
     }
 

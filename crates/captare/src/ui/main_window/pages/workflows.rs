@@ -85,7 +85,7 @@ pub(crate) fn action_icon(a: &HotkeyAction) -> &'static str {
         A::Capture(C::WindowPick) => "select",
         A::Capture(C::RegionFreehand) => "freehand",
         A::Capture(C::CustomRegion) => "crop",
-        A::Capture(C::LastRegion) => "last",
+        A::Capture(C::LastRegion) => "history",
         A::Capture(_) => "region",
         A::StartAutoCapture | A::StopAutoCapture | A::AutoCapture => "timer",
         A::ScrollingCapture => "scroll",
@@ -154,12 +154,13 @@ pub(crate) fn is_tool(a: &HotkeyAction) -> bool {
 /// chosen one.
 pub(crate) fn action_menu(current: Option<&HotkeyAction>, workflows: Vec<String>, pick: impl Fn(HotkeyAction, &mut App) + Clone + 'static) -> Vec<MenuItem> {
     let all = HotkeyAction::all();
+    let window_tools = crate::ui::tools_more::window_tools_work();
     let mut menu: Vec<MenuItem> = Group::ALL
         .into_iter()
         .map(|g| {
             let items = all
                 .iter()
-                .filter(|a| Group::of(a) == g)
+                .filter(|a| Group::of(a) == g && (a.offered(window_tools) || current == Some(a)))
                 .map(|a| {
                     let (a2, pick) = (a.clone(), pick.clone());
                     let item = MenuItem::action(crate::i18n::action_label(a), move |_, cx| pick(a2.clone(), cx)).icon(action_icon(a));
@@ -367,7 +368,6 @@ impl MainWindow {
                         switch("hk-enabled", general.hotkeys_enabled, t).on_click(|_, _, cx| {
                             let on = !AppState::config(cx).general.hotkeys_enabled;
                             crate::app::set_hotkeys_enabled(on, cx);
-                            cx.refresh_windows();
                         }),
                         t,
                     )),

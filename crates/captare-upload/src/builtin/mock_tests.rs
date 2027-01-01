@@ -75,6 +75,29 @@ fn serve_self(n: usize, handler: impl Fn(&Received, &str) -> Reply + Send + 'sta
     (base, rx)
 }
 
+/// Settings that name a destination Captare doesn't have load as before, and an upload to
+/// it, or to one of its accounts, says what to do.
+fn settings_keep_loading_without(id: &str) {
+    let account = format!("{id}@Work");
+    let toml = format!("[task]\nimage_destination = {id:?}\ntext_destination = {id:?}\n[uploaders.{id}]\nauthor = \"me\"\n[uploaders.{account:?}]\nauthor = \"me\"\n");
+    let config = captare_core::config::Config::parse(&toml).unwrap();
+    assert_eq!((config.task.image_destination.as_str(), config.task.text_destination.as_str()), (id, id));
+    let mut registry = Registry::new(vec![]);
+    registry.add_accounts(config.uploaders.keys().map(String::as_str));
+    for dest in [id, &account] {
+        // Checked first: an uploader that came back would reach its real site.
+        assert!(registry.get(dest).is_none(), "{dest}");
+        let e = upload(&registry, dest, &Env::new().ctx(), &text()).unwrap_err();
+        assert!(crate::is_refused(&e), "{e:#}");
+        assert!(e.to_string().contains(&format!("no destination {dest:?}")) && e.to_string().contains("choose another one"), "{e}");
+    }
+}
+
+#[test]
+fn settings_naming_an_unknown_destination_still_load() {
+    settings_keep_loading_without("some_old_host");
+}
+
 // ------------------------------------------------------------------------------ image / file hosts
 
 #[test]
@@ -347,18 +370,11 @@ fn pushbullet_three_steps() {
 }
 
 #[test]
-fn lambda_imgfish_sul() {
-    let (base, rx) = serve(3, |r| match r.path.as_str() {
-        "/api/upload" => Reply::ok(r#"{"url":"abc.png"}"#),
+fn imgfish_sul() {
+    let (base, rx) = serve(2, |r| match r.path.as_str() {
         "/up" => Reply::ok(r#"{"link":"https://img.fish/abc.png","destroy":"https://img.fish/d/abc"}"#),
         _ => Reply::ok(r#"{"protocol":"https://","domain":"s-ul.eu","filename":"AbC","extension":".png"}"#),
     });
-    let env = env_with(&base, &[("url", "https://lambda.sx/")], &[("lambda.api_key", "LK")]);
-    assert_eq!(run("lambda", &env, &png()).unwrap().url.as_deref(), Some("https://lambda.sx/abc.png"));
-    let req = rx.recv().unwrap();
-    assert_eq!(req.method, "PUT");
-    assert_eq!(text_part(&parts(&req), "api_key"), "LK");
-
     let env = env_with(&base, &[], &[("imgfish.api_key", "FK")]);
     let r = run("imgfish", &env, &png()).unwrap();
     assert_eq!(r.deletion_url.as_deref(), Some("https://img.fish/d/abc"));
@@ -370,6 +386,16 @@ fn lambda_imgfish_sul() {
     let p = parts(&rx.recv().unwrap());
     assert_eq!(text_part(&p, "key"), "SK");
     assert_eq!(text_part(&p, "wizard"), "true");
+}
+
+#[test]
+fn lambda_is_gone() {
+    settings_keep_loading_without("lambda");
+}
+
+#[test]
+fn sendspace_is_gone() {
+    settings_keep_loading_without("sendspace");
 }
 
 #[test]
@@ -616,14 +642,17 @@ fn seafile_login_upload_share() {
 fn plik_sends_files_array() {
     let (base, rx) = serve(2, |r| if r.path == "/upload" { Reply::ok(r#"{"id":"U1","uploadToken":"TOK","files":[{"id":"F1","fileName":"shot.png"}]}"#) } else { Reply::ok("{}") });
     let env = env_with(&base, &[("url", &base)], &[("plik.token", "PT")]);
-    let r = run("plik", &env, &png()).unwrap();
-    assert_eq!(r.url, Some(format!("{base}/file/U1/F1/shot.png")));
+    let data = UploadData::Bytes { data: Arc::new(b"PNGDATA".to_vec()), name: "a b.png".into(), mime: "image/png".into() };
+    let r = run("plik", &env, &data).unwrap();
+    assert_eq!(r.url, Some(format!("{base}/file/U1/F1/a%20b.png")));
     let create = rx.recv().unwrap();
     assert_eq!(create.header("x-pliktoken"), Some("PT"));
     let v = json(&create);
-    assert_eq!(v["files"][0]["fileName"], "shot.png");
+    assert_eq!(v["files"][0]["fileName"], "a b.png");
     assert_eq!(v["files"][0]["fileSize"], 7);
-    assert_eq!(part(&parts(&rx.recv().unwrap()), "file").3, b"PNGDATA");
+    let up = rx.recv().unwrap();
+    assert_eq!(up.header("x-uploadtoken"), Some("TOK"));
+    assert_eq!(part(&parts(&up), "file").3, b"PNGDATA");
 }
 
 // ------------------------------------------------------------------------------ text
@@ -692,18 +721,20 @@ fn paste_rs_dpaste_hastebin() {
 }
 
 #[test]
-fn paste2_and_slexy_follow_the_redirect() {
-    let (base, rx) = serve(4, |r| match (r.method.as_str(), r.path.as_str()) {
+fn paste2_follows_the_redirect() {
+    let (base, rx) = serve(2, |r| match (r.method.as_str(), r.path.as_str()) {
         ("POST", "/") => Reply::redirect(302, "/p/123"),
-        ("POST", _) => Reply::redirect(302, "/view/s2abc"),
         _ => Reply::ok("<html>paste</html>"),
     });
     let env = env_with(&base, &[], &[]);
     assert_eq!(run("paste2", &env, &text()).unwrap().url, Some(format!("{base}/p/123")));
     assert_eq!(get(&form(&rx.recv().unwrap()), "code").as_deref(), Some("hello paste"));
     assert_eq!(rx.recv().unwrap().method, "GET");
-    assert_eq!(run("slexy", &env, &text()).unwrap().url, Some(format!("{base}/view/s2abc")));
-    assert_eq!(get(&form(&rx.recv().unwrap()), "raw_paste").as_deref(), Some("hello paste"));
+}
+
+#[test]
+fn slexy_is_gone() {
+    settings_keep_loading_without("slexy");
 }
 
 #[test]
@@ -812,8 +843,8 @@ fn api_key_shorteners() {
 #[test]
 fn shorten_rejects_non_web_urls() {
     let env = env_with("http://127.0.0.1:9", &[], &[]);
-    assert!(crate::shorten(&Registry::new(vec![]), "is_gd", &env.ctx(), "file:///etc/passwd").is_err());
-    assert!(crate::shorten(&Registry::new(vec![]), "is_gd", &env.ctx(), "javascript:alert(1)").is_err());
+    assert!(crate::shorten_link(&Registry::new(vec![]), "is_gd", &env.ctx(), "file:///etc/passwd").is_err());
+    assert!(crate::shorten_link(&Registry::new(vec![]), "is_gd", &env.ctx(), "javascript:alert(1)").is_err());
 }
 
 // ------------------------------------------------------------------------------ email

@@ -45,7 +45,7 @@ pub fn apply(img: RgbaImage, effects: &[ImageEffect]) -> RgbaImage {
         let one = std::time::Instant::now();
         let out = apply_one(img, e);
         // The name only: the values can hold text.
-        log::trace!("effect {}: now {}×{} ({} ms)", effect_name(e), out.width(), out.height(), one.elapsed().as_millis());
+        log::trace!("effect {}: now {}×{} ({} ms)", e.name(), out.width(), out.height(), one.elapsed().as_millis());
         out
     });
     // The effects window's preview applies them while a slider moves.
@@ -55,19 +55,12 @@ pub fn apply(img: RgbaImage, effects: &[ImageEffect]) -> RgbaImage {
             if ms >= 100 { log::Level::Debug } else { log::Level::Trace },
             "{} effects applied ({}): {w}×{h} became {}×{} ({ms} ms)",
             effects.len(),
-            effects.iter().map(effect_name).collect::<Vec<_>>().join(", "),
+            effects.iter().map(ImageEffect::name).collect::<Vec<_>>().join(", "),
             out.width(),
             out.height()
         );
     }
     out
-}
-
-fn effect_name(e: &ImageEffect) -> String {
-    if let ImageEffect::More { .. } = e {
-        return e.name().into();
-    }
-    format!("{e:?}").chars().take_while(|c| c.is_alphanumeric()).collect()
 }
 
 /// Apply a single effect. Never panics; effects that cannot apply return the input.
@@ -104,8 +97,7 @@ pub fn apply_one(img: RgbaImage, e: &ImageEffect) -> RgbaImage {
         }
         Skew { horizontally, vertically } => skew(&img, *horizontally, *vertically),
         // ---- Drawings
-        Border { width, color } => expand(&img, *width, *color, 0.0),
-        Padding { size, color } => expand(&img, *size, *color, 0.0),
+        Border { width: size, color } | Padding { size, color } => expand(&img, *size, *color),
         DrawBorder { border_type, size, dash_style, color, use_gradient, gradient } => {
             draw_border(&img, *border_type, *size, *dash_style, *color, use_gradient.then_some(gradient))
         }

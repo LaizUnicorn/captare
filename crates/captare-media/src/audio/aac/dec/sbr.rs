@@ -135,7 +135,6 @@ struct SpectrumParameters {
 
 /// `SBRData`: the state of one channel.
 struct SbrData {
-    bs_frame_class: u32,
     bs_add_harmonic_flag: bool,
     bs_num_env: usize,
     bs_freq_res: [u8; 9],
@@ -174,7 +173,6 @@ struct SbrData {
 impl SbrData {
     fn new() -> SbrData {
         SbrData {
-            bs_frame_class: 0,
             bs_add_harmonic_flag: false,
             bs_num_env: 0,
             bs_freq_res: [0; 9],
@@ -783,7 +781,6 @@ impl SbrContext {
                 }
             }
         }
-        d.bs_frame_class = bs_frame_class;
         let n = d.bs_num_env;
         if bs_pointer > n as i32 + 1 {
             // "Invalid bitstream, bs_pointer points to a middle noise border outside the time
@@ -800,9 +797,9 @@ impl SbrContext {
         d.t_q[0] = d.t_env[0];
         d.t_q[d.bs_num_noise] = d.t_env[n];
         if d.bs_num_noise > 1 {
-            let idx = if d.bs_frame_class == FIXFIX {
+            let idx = if bs_frame_class == FIXFIX {
                 n >> 1
-            } else if d.bs_frame_class & 1 != 0 {
+            } else if bs_frame_class & 1 != 0 {
                 // FIXVAR or VARVAR
                 n - (bs_pointer - 1).max(1) as usize
             } else if bs_pointer == 0 {
@@ -818,10 +815,10 @@ impl SbrContext {
         // l_APrev; e_a[1] is compared with the unsigned bs_num_env_old
         d.e_a[0] = -((d.e_a[1] as i64 != bs_num_env_old as i64) as i32);
         d.e_a[1] = -1;
-        if d.bs_frame_class & 1 != 0 && bs_pointer != 0 {
+        if bs_frame_class & 1 != 0 && bs_pointer != 0 {
             // FIXVAR or VARVAR and bs_pointer != 0
             d.e_a[1] = n as i32 + 1 - bs_pointer;
-        } else if d.bs_frame_class == VARFIX && bs_pointer > 1 {
+        } else if bs_frame_class == VARFIX && bs_pointer > 1 {
             d.e_a[1] = bs_pointer - 1;
         }
         Ok(())
@@ -841,7 +838,6 @@ impl SbrContext {
         dst.bs_num_env = src.bs_num_env;
         dst.bs_amp_res = src.bs_amp_res;
         dst.bs_num_noise = src.bs_num_noise;
-        dst.bs_frame_class = src.bs_frame_class;
         dst.e_a[1] = src.e_a[1];
     }
 

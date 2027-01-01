@@ -116,6 +116,8 @@ pub struct MainWindow {
     /// A result or error of a background action, shown at the top of its page
     /// (notifications may be turned off): page, text, is an error.
     notice: Option<(Page, String, bool)>,
+    /// Failures shown by [`page_failure`] so far.
+    failures: usize,
     /// The custom uploader settings page.
     custom: pages::custom_uploaders::CustomState,
     /// Settings → Archive: a public key being pasted, and why it was refused.
@@ -287,6 +289,7 @@ pub fn show(page: Option<Page>, cx: &mut App) {
                 marked: vec![],
                 effects_rename: None,
                 notice: None,
+                failures: 0,
                 custom: Default::default(),
                 archive_key_draft: String::new(),
                 custom_log_days: false,
@@ -455,16 +458,34 @@ pub fn redraw(cx: &mut App) {
     }
 }
 
-/// Show a result or error at the top of `page` in the main window (and as a
-/// notification when those are on).
+/// Show a result or error at the top of `page` in the main window, if the window is open.
 pub(super) fn page_notice(page: Page, text: String, error: bool, cx: &mut App) {
     // Deferred, so it is safe to call while the main window is being updated.
     cx.defer(move |cx| {
-        if let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) {
-            let _ = h.update(cx, |mw, _, cx| {
-                mw.notice = Some((page, text, error));
-                cx.notify();
-            });
+        set_page_notice(page, text, error, false, cx);
+    });
+}
+
+/// Put the line at the top of `page`. True when the user sees it: the window has the focus
+/// and is on that page. `to_top`: scroll the page back to where the line is.
+fn set_page_notice(page: Page, text: String, error: bool, to_top: bool, cx: &mut App) -> bool {
+    let Some(h) = cx.try_global::<MainHandle>().and_then(|m| m.0) else { return false };
+    h.update(cx, |mw, window, cx| {
+        mw.notice = Some((page, text, error));
+        mw.failures += usize::from(to_top);
+        cx.notify();
+        window.is_window_active() && mw.page == page
+    })
+    .unwrap_or(false)
+}
+
+/// [`page_notice`] for a failure: where its line can't be seen (the window is closed or in
+/// the background, or on another page), a notification says it too.
+pub(super) fn page_failure(page: Page, text: String, cx: &mut App) {
+    // Deferred, like `page_notice`.
+    cx.defer(move |cx| {
+        if !set_page_notice(page, text.clone(), true, true, cx) {
+            crate::pipeline::show_unseen(text, cx);
         }
     });
 }
@@ -903,8 +924,7 @@ impl MainWindow {
                     }
                 }
                 #[cfg(debug_assertions)]
-                if let Some((name, sub)) = mw.test_menu.clone().filter(|(n, _)| n == "history-context") {
-                    let _ = name;
+                if let Some((_, sub)) = mw.test_menu.clone().filter(|(n, _)| n == "history-context") {
                     let pick = mw.history.in_range(0..mw.history.len()).find(|e| e.best_url().is_some() && e.file_path.as_ref().is_some_and(|p| p.exists())).or(mw.history.get(0)).map(|e| e.id);
                     if let Some(id) = pick {
                         mw.menu.show(MenuKey::History(id), Anchor::Point(gpui::point(px(240.0), px(60.0))));
@@ -1022,10 +1042,7 @@ impl MainWindow {
     }
 
     fn toggle(&self, id: &str, on: bool, f: impl Fn(&mut Config) + 'static, t: &Theme) -> gpui::Stateful<gpui::Div> {
-        switch(ElementId::Name(id.to_string().into()), on, t).on_click(move |_, _, cx| {
-            AppState::update_config(cx, |c| f(c));
-            cx.refresh_windows();
-        })
+        switch(ElementId::Name(id.to_string().into()), on, t).on_click(move |_, _, cx| AppState::update_config(cx, |c| f(c)))
     }
 }
 
@@ -1122,9 +1139,10 @@ impl Render for MainWindow {
             div().id("page").flex_1().min_w_0().child(page)
         } else {
             // An id per page: each one opens at its top, not where the last was scrolled to.
-            let id = ("page", self.page as usize);
+            // A new one after a failure, too: its line is at the top.
+            let id = ElementId::Name(format!("page-{}-{}", self.page as usize, self.failures).into());
             let content = div().w_full().p_6().when(own_bar, |d| d.pt(px(PAGE_TOP))).max_w(px(1100.0)).child(page);
-            div().id("page").flex_1().min_w_0().child(crate::ui::scroll::scrolls(id, div().id(id).size_full().child(content)))
+            div().id("page").flex_1().min_w_0().child(crate::ui::scroll::scrolls(id.clone(), div().id(id).size_full().child(content)))
         };
         let page = match csd_bar {
             Some(bar) => div().flex_1().min_w_0().h_full().flex().flex_col().child(bar).child(page.min_h_0()).into_any_element(),

@@ -44,7 +44,7 @@ fn os_lines(t: &Target) -> Vec<(&'static str, &'static str)> {
 /// Which group of compiler flags a libvpx C file needs, from its name.
 fn isa_group(file: &str) -> &'static str {
     let stem = file.trim_end_matches(".c");
-    for suffix in ["_sse2", "_sse3", "_ssse3", "_sse4", "_avx2", "_avx512", "_avx", "_neon_dotprod", "_neon_i8mm", "_sve2", "_sve"] {
+    for suffix in ["_sse2", "_sse3", "_ssse3", "_sse4", "_avx2", "_avx512", "_avx", "_neon_dotprod", "_neon_i8mm"] {
         if stem.ends_with(suffix) {
             return suffix;
         }
@@ -75,8 +75,6 @@ fn isa_flags(t: &Target, group: &str) -> &'static [&'static str] {
         "_avx512" => &["-mavx512f", "-mavx512cd", "-mavx512bw", "-mavx512dq", "-mavx512vl"],
         "_neon_dotprod" => &["-march=armv8.2-a+dotprod"],
         "_neon_i8mm" => &["-march=armv8.2-a+dotprod+i8mm"],
-        "_sve" => &["-march=armv8.2-a+dotprod+i8mm+sve"],
-        "_sve2" => &["-march=armv9-a+i8mm+sve2"],
         _ => &[],
     }
 }

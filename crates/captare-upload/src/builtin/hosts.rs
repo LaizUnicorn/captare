@@ -56,13 +56,12 @@ impl Uploader for Imgur {
         } else {
             format!("Client-ID {}", need(ctx.secret("imgur", "client_id"), "Imgur client ID")?)
         };
-        let field = if data.mime().starts_with("video/") { "video" } else { "image" };
         let mut m = Multipart::new().text("type", "file");
         // Only an account has albums; anonymous uploads go on without.
         if let Some(album) = imgur_album(&ctx.opt("album"))?.filter(|_| ctx.account_secret("imgur", "access_token").is_some()) {
             m = m.text("album", &album);
         }
-        let m = m.data(field, data);
+        let m = m.data("image", data);
         let resp = ctx.send(Request::post(format!("{}/3/image", ctx.api("https://api.imgur.com"))).header("Authorization", auth).multipart(m))?;
         let v = resp.json()?;
         if !resp.is_success() || v.get("success").and_then(|s| s.as_bool()) == Some(false) {
@@ -86,7 +85,7 @@ impl Uploader for Imgur {
             captare_core::logs::hide_values(Some(h));
             r.handle = crate::remote::handle([("deletehash", Some(h.to_string()))]);
         }
-        if !id.is_empty() && field == "image" {
+        if !id.is_empty() {
             // "m" = medium thumbnail (320x320).
             let ext = link.rsplit('.').next().unwrap_or("jpg");
             r.thumbnail_url = Some(format!("https://i.imgur.com/{id}m.{ext}"));

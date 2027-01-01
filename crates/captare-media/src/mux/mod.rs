@@ -1,4 +1,4 @@
-//! mux (filled in by the ports).
+//! Writers for media files.
 pub mod wav;
 pub mod ogg;
 pub mod mp3;

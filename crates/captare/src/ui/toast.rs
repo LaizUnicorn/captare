@@ -750,7 +750,7 @@ impl Render for Toast {
             let mut row = div().flex().flex_none().w_full().min_w_0().mt(px(8.0)).h(px(BUTTONS_H)).gap_2();
             for (i, a) in self.spec.picks.iter().copied().enumerate() {
                 let kind = if i == 0 { ButtonKind::Primary } else { ButtonKind::Normal };
-                row = row.child(button(("toast-pick", i), "", kind, &t).gap_0().flex_shrink(1.0).min_w_0().child(div().min_w_0().truncate().child(action_label(a))).h(px(BUTTONS_H)).on_mouse_down(
+                row = row.child(button(("toast-pick", i), "", kind, &t).gap_0().flex_shrink(1.0).min_w_0().child(div().min_w_0().truncate().child(tr(a.label()))).h(px(BUTTONS_H)).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -780,11 +780,6 @@ impl Render for Toast {
         }
         root
     }
-}
-
-/// Title of a choice in the settings.
-pub fn action_label(a: ToastClickAction) -> &'static str {
-    tr(a.label())
 }
 
 /// Labels of the placements, in the settings' order.

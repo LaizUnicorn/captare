@@ -317,7 +317,7 @@ impl ExtraView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(muted(tr("Removes EXIF, GPS, camera and text metadata. JPEG, PNG and WebP keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>."), &t))
+                .child(muted(tr("Removes EXIF, GPS, camera and text metadata. JPEG, PNG, WebP, HEIC, AVIF and TIFF keep their exact picture; other types are re-encoded. Clean copies are saved as <name>_clean.<ext>."), &t))
                 .child(self.files_header(tr("Add Images…"), &t, cx))
                 .child(self.file_list(false, &t, cx))
                 .child(card(None, &t).child(self.output_row(&t, cx)))
@@ -346,7 +346,6 @@ impl ExtraView {
                 .child(self.run_button("run", tr("Create GIF…"), &t, cx, |v, cx| v.make_gif(cx)))
                 .into_any_element(),
             ExtraTool::VideoTrimmer => self.trimmer_ui(&t, cx),
-            ExtraTool::ClassicRuler => div().into_any_element(),
         }
     }
 

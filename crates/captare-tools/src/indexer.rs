@@ -1,8 +1,7 @@
 //! Directory indexer: render a folder tree as HTML, text, JSON or XML.
 
-use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -35,7 +34,6 @@ pub struct IndexOptions {
     pub include_hidden: bool,
     pub include_files: bool,
     pub show_sizes: bool,
-    pub follow_symlinks: bool,
     /// Name the folder by its whole path.
     pub full_path: bool,
     /// Text: indent with spaces instead of drawing lines.
@@ -58,7 +56,6 @@ impl Default for IndexOptions {
             include_hidden: false,
             include_files: true,
             show_sizes: true,
-            follow_symlinks: false,
             full_path: false,
             plain: false,
             compact: false,
@@ -88,20 +85,12 @@ pub struct Node {
 
 struct Walker<'a> {
     opts: &'a IndexOptions,
-    visited: HashSet<PathBuf>,
     count: usize,
 }
 
 impl Walker<'_> {
     fn walk(&mut self, path: &Path, name: String, depth: u32) -> Result<Node> {
         let mut node = Node { name, is_dir: true, size: Some(0), children: Vec::new(), file_count: 0, dir_count: 0 };
-        if let Ok(c) = path.canonicalize()
-            && !self.visited.insert(c)
-        {
-            node.name.push_str(" (symlink loop)");
-            log::debug!("{} was listed already; not going into it again", path.display());
-            return Ok(node);
-        }
         if self.opts.max_depth != 0 && depth >= self.opts.max_depth {
             return Ok(node);
         }
@@ -131,15 +120,8 @@ impl Walker<'_> {
             let Ok(ft) = e.file_type() else { continue };
             let p = e.path();
             let (is_dir, len) = if ft.is_symlink() {
-                if !self.opts.follow_symlinks {
-                    // Listed as a file entry but never traversed.
-                    (false, None)
-                } else {
-                    match std::fs::metadata(&p) {
-                        Ok(m) => (m.is_dir(), Some(m.len())),
-                        Err(_) => (false, None),
-                    }
-                }
+                // Listed as a file entry but never traversed.
+                (false, None)
             } else {
                 (ft.is_dir(), e.metadata().ok().map(|m| m.len()))
             };
@@ -188,7 +170,7 @@ pub fn build_tree(root: &Path, opts: &IndexOptions) -> Result<Node> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| root.display().to_string());
-    let mut w = Walker { opts, visited: HashSet::new(), count: 0 };
+    let mut w = Walker { opts, count: 0 };
     w.walk(root, name, 0)
 }
 
@@ -443,11 +425,9 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn symlink_loops_terminate() {
+    fn links_are_listed_not_entered() {
         let d = fixture();
-        let t = index(d.path(), &IndexOptions { format: IndexFormat::Text, follow_symlinks: true, ..Default::default() }).unwrap();
-        assert!(t.contains("symlink loop"));
         let t = index(d.path(), &IndexOptions { format: IndexFormat::Text, ..Default::default() }).unwrap();
-        assert!(t.contains("loop") && !t.contains("symlink loop"));
+        assert!(t.contains("loop") && t.matches("a.txt").count() == 1, "{t}");
     }
 }

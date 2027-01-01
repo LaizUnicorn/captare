@@ -72,11 +72,6 @@ cx265 *cx265_open(int width, int height, int fps_num, int fps_den, const char *p
     c->p->bOpenGOP = 1; /* !AV_CODEC_FLAG_CLOSED_GOP */
     if (width < 64 || height < 64) c->p->maxCUSize = 32;
     if (width < 32 || height < 32) c->p->maxCUSize = 16;
-    if (width < 16 || height < 16) {
-        snprintf(err, errlen, "x265: picture too small (%dx%d)", width, height);
-        fail(c);
-        return NULL;
-    }
     c->p->vui.bEnableVideoSignalTypePresentFlag = 1;
     c->p->vui.bEnableVideoFullRangeFlag = 0; /* yuv420p, range unspecified */
     c->p->vui.bEnableChromaLocInfoPresentFlag = 0;
@@ -109,22 +104,16 @@ cx265 *cx265_open(int width, int height, int fps_num, int fps_den, const char *p
 }
 
 /* What x265_encoder_headers gives (VPS, SPS, PPS and the info SEI, Annex B), as FFmpeg's
- * extradata: into a malloc'd buffer. */
-int cx265_headers(cx265 *c, uint8_t **out, int *len)
+ * extradata. Returns the byte count at *out (x265's, valid until the next call), -1 on error. */
+int cx265_headers(cx265 *c, uint8_t **out)
 {
     x265_nal *nal;
     uint32_t nnal;
     int size = x265_encoder_headers(c->enc, &nal, &nnal);
     if (size <= 0 || nnal == 0) return -1;
-    uint8_t *a = malloc(size);
-    if (!a) return -1;
-    memcpy(a, nal[0].payload, size); /* x265 keeps the payloads contiguous */
-    *out = a;
-    *len = size;
-    return 0;
+    *out = nal[0].payload; /* x265 keeps the payloads contiguous */
+    return size;
 }
-
-void cx265_free_buf(uint8_t *p) { free(p); }
 
 /* Encode one I420 picture (planes NULL: flush). Returns the byte count at *out (Annex B,
  * valid until the next call), 0 when nothing came out, < 0 on error. */
@@ -159,16 +148,6 @@ int cx265_encode(cx265 *c, const uint8_t *const *planes, const int *strides, int
     return size;
 }
 
-/* The settings asked of x265 (0 threads: automatic), for the log. */
-void cx265_describe(cx265 *c, char *buf, int len)
-{
-    snprintf(buf, len, "x265 %s %dx%d frame-threads=%d pools=%s bframes=%d keyint=%d open-gop=%d rc=%d crf=%.2f qp=%d ctu=%d", x265_version_str,
-             c->p->sourceWidth, c->p->sourceHeight, c->p->frameNumThreads, c->p->numaPools && *c->p->numaPools ? c->p->numaPools : "auto", c->p->bframes,
-             c->p->keyframeMax, c->p->bOpenGOP, c->p->rc.rateControlMode, c->p->rc.rfConstant, c->p->rc.qp, c->p->maxCUSize);
-}
-
-int cx265_bframes(cx265 *c) { return c->p->bframes; }
-
 /* How many pictures come before it knows how much earlier than shown they are decoded
  * (Encoder::m_bframeDelay). */
 int cx265_delay(cx265 *c)
@@ -182,8 +161,6 @@ int cx265_delay(cx265 *c)
     }
     return n;
 }
-
-const char *cx265_version(void) { return x265_version_str; }
 
 void cx265_close(cx265 *c)
 {

@@ -14,10 +14,10 @@ typedef struct cwebp_anim {
     int width, height;
 } cwebp_anim;
 
-/* ff_libwebp_encode_init_common() with preset none (-1): WebPConfigInit, then lossless,
+/* ff_libwebp_encode_init_common() with preset none (-1): WebPConfigInit, then
  * quality and method (compression_level) and WebPValidateConfig; then
  * libwebp_anim_encode_init(): WebPAnimEncoderOptionsInit defaults (verbose off). */
-cwebp_anim *cwebp_anim_open(int width, int height, float quality, int lossless, int method, char *err, int errlen)
+cwebp_anim *cwebp_anim_open(int width, int height, float quality, int method, char *err, int errlen)
 {
     WebPAnimEncoderOptions opts;
     cwebp_anim *c;
@@ -32,7 +32,6 @@ cwebp_anim *cwebp_anim_open(int width, int height, float quality, int lossless, 
         free(c);
         return NULL;
     }
-    c->config.lossless = lossless;
     c->config.quality = quality;
     c->config.method = method;
     if (!WebPValidateConfig(&c->config)) {
@@ -77,11 +76,10 @@ int cwebp_anim_add(cwebp_anim *c, const uint8_t *bgra, int stride, int timestamp
     return code;
 }
 
-/* ff_libwebp_get_frame() for AV_PIX_FMT_YUV420P / YUVA420P (alpha NULL: plain 4:2:0):
- * use_argb 0 with the frame's planes, colorspace WEBP_YUV420 / WEBP_YUV420A; then
- * WebPAnimEncoderAdd. Returns as cwebp_anim_add. */
-int cwebp_anim_add_yuv(cwebp_anim *c, const uint8_t *y, const uint8_t *u, const uint8_t *v, const uint8_t *a,
-                       int y_stride, int uv_stride, int a_stride, int timestamp_ms)
+/* ff_libwebp_get_frame() for AV_PIX_FMT_YUV420P: use_argb 0 with the frame's planes,
+ * colorspace WEBP_YUV420; then WebPAnimEncoderAdd. Returns as cwebp_anim_add. */
+int cwebp_anim_add_yuv(cwebp_anim *c, const uint8_t *y, const uint8_t *u, const uint8_t *v,
+                       int y_stride, int uv_stride, int timestamp_ms)
 {
     WebPPicture pic;
     int ok, code;
@@ -94,24 +92,11 @@ int cwebp_anim_add_yuv(cwebp_anim *c, const uint8_t *y, const uint8_t *u, const 
     pic.v = (uint8_t *)v;
     pic.y_stride = y_stride;
     pic.uv_stride = uv_stride;
-    if (a) {
-        pic.colorspace = WEBP_YUV420A;
-        pic.a = (uint8_t *)a;
-        pic.a_stride = a_stride;
-    } else {
-        pic.colorspace = WEBP_YUV420;
-    }
+    pic.colorspace = WEBP_YUV420;
     ok = WebPAnimEncoderAdd(c->enc, &pic, timestamp_ms, &c->config);
     code = ok ? 0 : (pic.error_code ? (int)pic.error_code : -1);
     WebPPictureFree(&pic); /* owns nothing */
     return code;
-}
-
-/* A last WebPAnimEncoderAdd(NULL, timestamp) that ends the last frame at that time (FFmpeg
- * does not call it). */
-int cwebp_anim_end(cwebp_anim *c, int timestamp_ms)
-{
-    return WebPAnimEncoderAdd(c->enc, NULL, timestamp_ms, NULL) ? 0 : -1;
 }
 
 /* WebPAnimEncoderAssemble: the whole file into *out (free with cwebp_free). */

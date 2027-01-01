@@ -25,6 +25,7 @@ use crate::ui::main_window::setting_rows::block;
 
 /// The video encoders offered here (each system has its own).
 fn encoders() -> Vec<(VideoEncoder, &'static str)> {
+    #[cfg_attr(target_os = "macos", allow(unused_mut))]
     let mut v = vec![(VideoEncoder::Auto, tr("Auto")), (VideoEncoder::Software, tr("Software"))];
     #[cfg(windows)]
     v.extend([(VideoEncoder::Nvenc, "NVIDIA"), (VideoEncoder::Amf, "AMD"), (VideoEncoder::Qsv, "Intel")]);
@@ -646,7 +647,7 @@ impl TaskWindow {
                     } else {
                         tr("Captare's pop-up shows a preview and acts on clicks; the system's follows your desktop")
                     }),
-                    self.choose("notif-style", &[(NotificationStyle::Captare, tr("Captare")), (NotificationStyle::System, tr("System"))], &n.style, G, |c, v| c.notifications.style = v, t),
+                    self.choose("notif-style", &[(NotificationStyle::Captare, "Captare"), (NotificationStyle::System, tr("System"))], &n.style, G, |c, v| c.notifications.style = v, t),
                     t,
                 ))
                 .group(own_fold, false, |g| {
@@ -673,13 +674,13 @@ impl TaskWindow {
                             ))
                         })
                         .child(row(tr("Width"), None, self.step("notif-width", format!("{} px", n.width), 64.0, G, |c, dir, _| c.notifications.width = stepped(c.notifications.width, dir, 20, 260, 720), t, cx), t))
-                        .child(row(tr("Left Click"), None, self.pick(Pick::Click(0), crate::ui::toast::action_label(n.left_click), t, cx), t))
-                        .child(row(tr("Right Click"), None, self.pick(Pick::Click(1), crate::ui::toast::action_label(n.right_click), t, cx), t))
-                        .child(row(tr("Middle Click"), None, self.pick(Pick::Click(2), crate::ui::toast::action_label(n.middle_click), t, cx), t))
+                        .child(row(tr("Left Click"), None, self.pick(Pick::Click(0), tr(n.left_click.label()), t, cx), t))
+                        .child(row(tr("Right Click"), None, self.pick(Pick::Click(1), tr(n.right_click.label()), t, cx), t))
+                        .child(row(tr("Middle Click"), None, self.pick(Pick::Click(2), tr(n.middle_click.label()), t, cx), t))
                         .child(row(
                             tr("Buttons"),
                             Some(tr("On pop-ups about a capture or an upload, in the order you tick them")),
-                            self.pick(Pick::Buttons, if n.buttons.is_empty() { tr("Automatic").to_string() } else { n.buttons.iter().map(|a| crate::ui::toast::action_label(*a)).collect::<Vec<_>>().join(", ") }, t, cx),
+                            self.pick(Pick::Buttons, if n.buttons.is_empty() { tr("Automatic").to_string() } else { n.buttons.iter().map(|a| tr(a.label())).collect::<Vec<_>>().join(", ") }, t, cx),
                             t,
                         ))
                 })
@@ -811,13 +812,7 @@ impl TaskWindow {
                     self.choose("img-large-fmt", &[(ImageFormat::Jpeg, "JPEG"), (ImageFormat::Webp, "WebP"), (ImageFormat::Png, "PNG")], &o.large_image_format, G, |c, v| c.output.large_image_format = v, t),
                     t,
                 ))
-            })
-            .child(row(
-                tr("Remove Private Metadata"),
-                Some(tr("Save images without details such as place, camera and program")),
-                self.toggle("img-meta", o.strip_metadata, G, |c| c.output.strip_metadata = !c.output.strip_metadata, t),
-                t,
-            ))];
+            })];
         if self.defaults() {
             let width = self.step("thumb-w", size(o.thumbnail_width), 72.0, G, |c, dir, shift| c.output.thumbnail_width = thumb(c.output.thumbnail_width, c.output.thumbnail_height, dir, shift), t, cx);
             let height = self.step("thumb-h", size(o.thumbnail_height), 72.0, G, |c, dir, shift| c.output.thumbnail_height = thumb(c.output.thumbnail_height, c.output.thumbnail_width, dir, shift), t, cx);
@@ -856,6 +851,9 @@ impl TaskWindow {
         use TaskGroup::Capture as G;
         let k = &c.capture;
         let delay = c.task.capture_delay.round() as u32;
+        // macOS captures neither the pointer nor a window's shadow or title bar by choice, and
+        // has no capture animation yet.
+        let mac = cfg!(target_os = "macos");
         let mut cards = vec![card(Some(tr("Screenshot")), t)
             .child(row(
                 tr("Capture Delay"),
@@ -863,8 +861,10 @@ impl TaskWindow {
                 self.choose("delay", &[(0u32, tr("None")), (1, tr("1 s")), (3, tr("3 s")), (5, tr("5 s")), (10, tr("10 s"))], &delay, G, |c, v| c.task.capture_delay = v as f32, t),
                 t,
             ))
-            .child(row(tr("Show Mouse Cursor"), None, self.toggle("cursor", k.show_cursor, G, |c| c.capture.show_cursor = !c.capture.show_cursor, t), t))
-            .child(row(tr("Window Decorations"), Some(tr("Include the title bar when capturing windows")), self.toggle("deco", k.window_decorations, G, |c| c.capture.window_decorations = !c.capture.window_decorations, t), t))
+            .when(!mac, |d| {
+                d.child(row(tr("Show Mouse Cursor"), None, self.toggle("cursor", k.show_cursor, G, |c| c.capture.show_cursor = !c.capture.show_cursor, t), t))
+                    .child(row(tr("Window Decorations"), Some(tr("Include the title bar when capturing windows")), self.toggle("deco", k.window_decorations, G, |c| c.capture.window_decorations = !c.capture.window_decorations, t), t))
+            })
             .when(cfg!(windows), |d| {
                 d.child(row(
                     tr("Transparent Windows"),
@@ -873,24 +873,28 @@ impl TaskWindow {
                     t,
                 ))
             })
-            .child(row(
-                tr("Window Shadow"),
-                Some(if cfg!(windows) { tr("Include the window's drop shadow, when Transparent Windows is on") } else { tr("Include the window's drop shadow in window captures (KDE Plasma)") }),
-                self.toggle("shadow", k.window_shadow, G, |c| c.capture.window_shadow = !c.capture.window_shadow, t),
-                t,
-            ))
+            .when(!mac, |d| {
+                d.child(row(
+                    tr("Window Shadow"),
+                    Some(if cfg!(windows) { tr("Include the window's drop shadow, when Transparent Windows is on") } else { tr("Include the window's drop shadow in window captures (KDE Plasma)") }),
+                    self.toggle("shadow", k.window_shadow, G, |c| c.capture.window_shadow = !c.capture.window_shadow, t),
+                    t,
+                ))
+            })
             .child(row(
                 tr("Shutter Sound"),
                 Some(tr("Play a camera sound after each capture (when Sounds is on)")),
                 self.toggle("shutter", k.play_shutter_sound, G, |c| c.capture.play_shutter_sound = !c.capture.play_shutter_sound, t),
                 t,
             ))
-            .child(row(
-                tr("Capture Animation"),
-                Some(tr("Briefly flash what was captured (full screen, monitor and window captures)")),
-                self.toggle("capture-anim", k.capture_animation, G, |c| c.capture.capture_animation = !c.capture.capture_animation, t),
-                t,
-            ))
+            .when(!mac, |d| {
+                d.child(row(
+                    tr("Capture Animation"),
+                    Some(tr("Briefly flash what was captured (full screen, monitor and window captures)")),
+                    self.toggle("capture-anim", k.capture_animation, G, |c| c.capture.capture_animation = !c.capture.capture_animation, t),
+                    t,
+                ))
+            })
             .child(row(
                 tr("Resolution"),
                 Some(tr("Pixels kept for each screen pixel. Screen keeps every pixel as it is; the larger sizes keep small captures sharp where they are shown big, in bigger files")),
@@ -1040,7 +1044,7 @@ impl TaskWindow {
                 ))
                 .child(row(tr("Annotation Toolbar"), Some(tr("Show drawing tools while selecting a region")), self.toggle("annot", r.annotation_toolbar, G, |c| c.region.annotation_toolbar = !c.region.annotation_toolbar, t), t))
                 .child(row(tr("Quick Action Toolbar"), Some(tr("Show copy / save / upload / annotate buttons under the selection")), self.toggle("quick", r.quick_annotate, G, |c| c.region.quick_annotate = !c.region.quick_annotate, t), t))
-                .child(row(tr("Multiple Regions"), Some(tr("Hold Ctrl to add regions; they are combined")), self.toggle("multi", r.multi_region, G, |c| c.region.multi_region = !c.region.multi_region, t), t))
+                .child(row(tr("Multiple Regions"), Some(if cfg!(target_os = "macos") { tr("Hold Cmd to add regions; they are combined") } else { tr("Hold Ctrl to add regions; they are combined") }), self.toggle("multi", r.multi_region, G, |c| c.region.multi_region = !c.region.multi_region, t), t))
                 .child(row(tr("Preset Sizes"), Some(tr("Hold Alt while selecting a region to snap to the nearest of these sizes (in pixels)")), chips, t))
                 .child(row(tr("Dim the Screen"), Some(tr("How dark the area outside the selection gets")), self.step("dim", format!("{dim} %"), 52.0, G, dimmer, t, cx), t))
                 .child(row(tr("Dim Outside Selection Only"), Some(tr("Turn off to clear dimming once a selection box is active")), self.toggle("dimsel", r.dim_all_except_selection, G, |c| c.region.dim_all_except_selection = !c.region.dim_all_except_selection, t), t))
@@ -1076,12 +1080,6 @@ impl TaskWindow {
                         tr("Magnifier Zoom"),
                         None,
                         self.choose("magzoom", &[(6u32, "6×"), (8, "8×"), (10, "10×"), (14, "14×"), (20, "20×")], &r.magnifier_zoom, G, |c, v| c.region.magnifier_zoom = v, t),
-                        t,
-                    ))
-                    .child(row(
-                        tr("Magnifier Size"),
-                        Some(tr("0 sizes automatically from pixels × zoom")),
-                        self.step("magsize", if r.magnifier_size == 0 { tr("Auto").into() } else { format!("{} px", r.magnifier_size) }, 60.0, G, |c, dir, shift| c.region.magnifier_size = stepped(c.region.magnifier_size, dir, if shift { 50 } else { 10 }, 0, 500), t, cx),
                         t,
                     ))
                     .child(row(
@@ -1151,7 +1149,6 @@ impl TaskWindow {
                     .child(row(tr("Size"), None, self.step("camsize", format!("{} px", w.size), 60.0, G, |c, dir, shift| c.recording.webcam.size = stepped(c.recording.webcam.size, dir, if shift { 100 } else { 20 }, 80, 800), t, cx), t))
                     .child(row(tr("Width (%)"), Some(tr("0 uses fixed Size above")), self.step("campct", if w.width_percent == 0 { tr("Off").into() } else { format!("{} %", w.width_percent) }, 56.0, G, |c, dir, shift| c.recording.webcam.width_percent = stepped(c.recording.webcam.width_percent, dir, if shift { 10 } else { 1 }, 0, 50), t, cx), t))
                     .child(row(tr("Margin"), None, self.step("cammargin", format!("{} px", w.margin), 56.0, G, |c, dir, shift| c.recording.webcam.margin = stepped(c.recording.webcam.margin, dir, if shift { 16 } else { 4 }, 0, 200), t, cx), t))
-                    .child(row(tr("Frame Rate"), Some(tr("0 uses the camera default")), self.step("camfps", if w.fps == 0 { tr("Auto").into() } else { format!("{} fps", w.fps) }, 60.0, G, |c, dir, shift| c.recording.webcam.fps = stepped(c.recording.webcam.fps, dir, if shift { 10 } else { 5 }, 0, 60), t, cx), t))
                     .child(row(tr("Corner"), None, self.choose("camcorner", &corners, &w.corner, G, |c, v| c.recording.webcam.corner = v, t), t))
                     .child(row(tr("Shape"), None, self.choose("camshape", &[(true, tr("Round")), (false, tr("Rectangle"))], &w.round, G, |c, v| c.recording.webcam.round = v, t), t))
             });

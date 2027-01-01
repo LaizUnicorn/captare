@@ -8,8 +8,9 @@
   <key>CFBundleExecutable</key><string>captare</string>
   <key>CFBundleIconFile</key><string>captare.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.4</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <!-- bundle.sh puts Cargo.toml's version here. -->
+  <key>CFBundleShortVersionString</key><string>0</string>
+  <key>CFBundleVersion</key><string>0</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <!-- Menu-bar app: no Dock icon, like ShareX's tray-only mode. -->
   <key>LSUIElement</key><true/>

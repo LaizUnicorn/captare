@@ -244,9 +244,6 @@ impl<'a> Client<'a> {
         if self.settings.provider == providers::MICROSOFT {
             // Claude is only at the resource's newer address (rewrite only the host suffix).
             let res = self.azure_resource();
-            if let Some(prefix) = res.strip_suffix(".openai.azure.com") {
-                return format!("{prefix}.services.ai.azure.com/anthropic");
-            }
             if let Ok(mut u) = Url::parse(res)
                 && let Some(h) = u.host_str().and_then(|h| h.strip_suffix(".openai.azure.com")).map(|p| format!("{p}.services.ai.azure.com"))
                 && u.set_host(Some(&h)).is_ok()

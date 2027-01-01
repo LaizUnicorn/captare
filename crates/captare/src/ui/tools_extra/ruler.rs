@@ -18,7 +18,7 @@ fn turned(length: f32, shortened: Option<(f32, f32)>, room: f32) -> f32 {
     full.min(room.max(200.0))
 }
 
-pub(super) fn open_ruler(cx: &mut App) {
+pub fn open_ruler(cx: &mut App) {
     let origin = crate::ui::window::primary_area(cx).map(|b| b.center()).unwrap_or(point(px(400.0), px(300.0)));
     let bounds = Bounds::centered_at(origin, size(px(800.0), px(64.0)));
     let opts = WindowOptions {

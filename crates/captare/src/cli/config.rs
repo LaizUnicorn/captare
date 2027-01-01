@@ -350,22 +350,6 @@ fn editor_command(editor: &str) -> Option<(String, Vec<String>)> {
     (!all.is_empty()).then(|| (all.remove(0), all))
 }
 
-/// The program to start for `program`. Windows starts only `.exe` files found by a bare
-/// name, so `code` (code.cmd) would not be found: look along PATH with PATHEXT, as a shell
-/// does. Elsewhere, and for a name with a folder or an extension, as given.
-fn resolve_program(program: &str, path: Option<std::ffi::OsString>, pathext: Option<String>) -> std::path::PathBuf {
-    let p = std::path::Path::new(program);
-    if !cfg!(windows) || p.extension().is_some() || p.components().count() != 1 {
-        return p.to_path_buf();
-    }
-    let exts = pathext.filter(|e| !e.trim().is_empty()).unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
-    let dirs = path.map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default();
-    dirs.iter()
-        .flat_map(|d| exts.split(';').filter(|e| !e.is_empty()).map(move |e| d.join(format!("{program}{}", e.to_ascii_lowercase()))))
-        .find(|c| c.is_file())
-        .unwrap_or_else(|| p.to_path_buf())
-}
-
 /// An editor that hands the file to a window and ends at once (Windows 11's Notepad, `code`
 /// without `-w`): wait until the file is saved. `None` after an hour without a change.
 fn wait_for_save(file: &std::path::Path, before: &str) -> anyhow::Result<Option<String>> {
@@ -413,7 +397,8 @@ fn edit(out: Out) -> anyhow::Result<()> {
     // No shell: the editor setting is split into a program and its arguments.
     let (program, args) = editor_command(&editor).ok_or_else(|| anyhow!("$EDITOR is empty"))?;
     let program = program.as_str();
-    let resolved = resolve_program(program, std::env::var_os("PATH"), std::env::var("PATHEXT").ok());
+    // Looked up first: Windows starts only `.exe` files by a bare name, so not `code` (code.cmd).
+    let resolved = captare_tools::proc::find_executable(program).unwrap_or_else(|| program.into());
     let mut refused = String::new();
     loop {
         let before = std::fs::read_to_string(&tmp)?;
@@ -542,18 +527,6 @@ mod tests {
         std::fs::write(&exe, b"x").unwrap();
         let s = exe.display().to_string();
         assert_eq!(c(&s), Some((s.clone(), vec![])));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn editors_are_found_like_a_shell_finds_them() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("code.cmd"), b"@echo off").unwrap();
-        let path = Some(dir.path().as_os_str().to_owned());
-        assert_eq!(resolve_program("code", path.clone(), Some(".EXE;.CMD".into())), dir.path().join("code.cmd"));
-        assert_eq!(resolve_program("code", path.clone(), None), dir.path().join("code.cmd"));
-        assert_eq!(resolve_program("nothere", path.clone(), None), std::path::PathBuf::from("nothere"));
-        assert_eq!(resolve_program("code.exe", path, None), std::path::PathBuf::from("code.exe"));
     }
 
     #[test]

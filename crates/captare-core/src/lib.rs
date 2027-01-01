@@ -32,6 +32,4 @@ pub use task::{
 pub const APP_ID: &str = "io.github.captare.Captare";
 /// Human readable application name.
 pub const APP_NAME: &str = "Captare";
-/// D-Bus object path for the single-instance control interface.
-pub const DBUS_PATH: &str = "/io/github/captare/Captare";
 pub use geometry::{Layout, Monitor, Rect};

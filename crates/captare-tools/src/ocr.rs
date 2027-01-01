@@ -10,24 +10,6 @@ pub fn is_available() -> bool {
     proc::has("tesseract")
 }
 
-/// Installed language packs (`tesseract --list-langs`).
-pub fn languages() -> Result<Vec<String>> {
-    let mut c = proc::tool_command(proc::find_executable("tesseract").ok_or_else(|| anyhow::anyhow!("tesseract is not installed"))?);
-    c.arg("--list-langs");
-    let out = proc::run(c, None, Duration::from_secs(15), None, None)?;
-    // Older versions print the list on stderr.
-    let text = if out.stdout.is_empty() { out.stderr } else { out.stdout };
-    let found: Vec<String> = String::from_utf8_lossy(&text)
-        .lines()
-        .skip_while(|l| l.starts_with("List of"))
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && valid_languages(l))
-        .map(str::to_string)
-        .collect();
-    log::debug!("Tesseract's languages: {}", found.join(", "));
-    Ok(found)
-}
-
 /// Language strings may only contain `[a-z0-9_]` codes joined with `+` (e.g. `chi_sim+eng`).
 pub fn valid_languages(s: &str) -> bool {
     !s.is_empty()
@@ -212,7 +194,6 @@ mod tests {
             eprintln!("tesseract or reference ffmpeg missing, skipping");
             return;
         };
-        assert!(languages().unwrap().iter().any(|l| l == "eng"));
         let out = std::process::Command::new(ff)
             .args(["-hide_banner", "-v", "error", "-f", "lavfi", "-i", "color=white:s=700x120", "-vf",
                 "drawtext=text='Hello Captare 2026':fontsize=56:fontcolor=black:x=20:y=30",

@@ -49,8 +49,6 @@ pub fn rescale(a: i64, b: i64, c: i64) -> i64 {
 /// Rounding of [`rescale_rnd`], as FFmpeg's `AVRounding`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Round {
-    Zero,
-    Inf,
     Down,
     Up,
     NearInf,
@@ -64,8 +62,6 @@ pub fn rescale_rnd(a: i64, b: i64, c: i64, rnd: Round) -> i64 {
     let neg = p < 0;
     let ap = p.abs();
     let r = match rnd {
-        Round::Zero => ap / c,
-        Round::Inf => (ap + c - 1) / c,
         Round::NearInf => (ap + c / 2) / c,
         Round::Down => {
             if neg {
@@ -276,27 +272,6 @@ impl VideoFrame {
     pub fn bgra(width: u32, height: u32, pixels: Vec<u8>, pts: i64) -> VideoFrame {
         debug_assert_eq!(pixels.len(), width as usize * height as usize * 4);
         VideoFrame { format: PixelFormat::Bgra, width, height, planes: vec![pixels], strides: vec![width as usize * 4], pts }
-    }
-}
-
-/// Raw sound: interleaved 32-bit float samples.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AudioFrame {
-    pub sample_rate: u32,
-    pub channels: u16,
-    pub samples: Vec<f32>,
-    /// In samples (1 / sample_rate), from the start of the stream.
-    pub pts: i64,
-}
-
-impl AudioFrame {
-    /// Samples per channel.
-    pub fn len(&self) -> usize {
-        self.samples.len() / self.channels.max(1) as usize
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.samples.is_empty()
     }
 }
 

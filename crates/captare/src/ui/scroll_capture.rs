@@ -537,7 +537,7 @@ impl Render for ResultView {
                     .p_3()
                     .border_t_1()
                     .border_color(t.border)
-                    .child(muted(trf!("{w} × {h} px", w, h), &t))
+                    .child(muted(format!("{w} × {h} px"), &t))
                     .child(div().flex_1())
                     .child(button("sr-cancel", tr("Cancel"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, _| v.finish(None, w))))
                     .child(button("sr-edit", tr("Open in Editor"), ButtonKind::Normal, &t).on_click(cx.listener(|v, _, w, _| v.finish(Some(true), w))))
@@ -571,11 +571,6 @@ fn result_window(image: RgbaImage, cx: &mut App) -> oneshot::Receiver<Choice> {
         let view = cx.new(|cx| ResultView { image: Some(image), render, done: Some(tx), focus: cx.focus_handle() });
         let fh = view.read(cx).focus.clone();
         fh.focus(window, cx);
-        let v2 = view.clone();
-        crate::ui::csd::on_close(window, cx, move |_, cx| {
-            v2.update(cx, |v, _| v.done = None);
-            true
-        });
         view
     });
     if let Err(e) = res {

@@ -18,12 +18,6 @@ unsafe extern "C" {
     fn cde265_next(c: *mut RawDec, p: *mut Raw, err: *mut c_char, errlen: c_int) -> c_int;
     fn cde265_reset(c: *mut RawDec) -> c_int;
     fn cde265_close(c: *mut RawDec);
-    fn cde265_version() -> *const c_char;
-}
-
-pub fn version() -> String {
-    // SAFETY: a static NUL-terminated string.
-    unsafe { CStr::from_ptr(cde265_version()) }.to_string_lossy().into_owned()
 }
 
 pub struct Decoder {

@@ -78,6 +78,10 @@ pub enum QuickAction {
     Qr,
 }
 
+/// A rectangle to capture and, for a shape inside it, the outline it is cut to (global
+/// logical coordinates).
+pub type Area = (Rect, Option<Vec<(f32, f32)>>);
+
 pub struct OverlayResult {
     pub region: Rect,
     pub polygon: Option<Vec<(f32, f32)>>,
@@ -85,8 +89,8 @@ pub struct OverlayResult {
     pub action: QuickAction,
     pub color: Option<[u8; 4]>,
     pub shots: Arc<Vec<MonitorShot>>,
-    /// Additional rectangles for multi-region capture.
-    pub extra_regions: Vec<Rect>,
+    /// Additional areas for multi-region capture.
+    pub extra_regions: Vec<Area>,
     /// Annotations drawn in the overlay, in global logical coordinates. Render them onto
     /// a stitched region with [`render_annotations`].
     pub annotations: Vec<Shape>,
@@ -157,7 +161,7 @@ impl ATool {
         (ATool::Eraser, "eraser", n_("Smart Eraser (Z)"), "z"),
         (ATool::Blur, "blur", n_("Blur (U)"), "u"),
         (ATool::Pixelate, "pixelate", n_("Pixelate (X)"), "x"),
-        (ATool::Magnify, "magnify", n_("Magnify (G)"), "g"),
+        (ATool::Magnify, "zoom-in", n_("Magnify (G)"), "g"),
         (ATool::Spotlight, "spotlight", n_("Spotlight (S)"), "s"),
     ];
 
@@ -171,7 +175,7 @@ impl ATool {
             ATool::Rectangle => ShapeKind::Rectangle,
             ATool::Ellipse => ShapeKind::Ellipse,
             ATool::Line => ShapeKind::Line,
-            ATool::Arrow => ShapeKind::Arrow { head: ArrowHead::End, curved: false },
+            ATool::Arrow => ShapeKind::Arrow { head: ArrowHead::End },
             ATool::Freehand => ShapeKind::Freehand { points: vec![] },
             ATool::Highlight => ShapeKind::Highlight,
             ATool::Eraser => ShapeKind::SmartEraser,

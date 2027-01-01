@@ -775,7 +775,7 @@ impl Session {
         let mut r = self.new_shape(ShapeKind::Rectangle, p(130.0, 130.0));
         r.end = p(300.0, 220.0);
         self.add_shape(r, cx);
-        let mut a = self.new_shape(ShapeKind::Arrow { head: ArrowHead::End, curved: false }, p(330.0, 340.0));
+        let mut a = self.new_shape(ShapeKind::Arrow { head: ArrowHead::End }, p(330.0, 340.0));
         a.end = p(240.0, 245.0);
         self.add_shape(a, cx);
         let text = "Hello Captare";

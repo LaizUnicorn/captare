@@ -203,13 +203,11 @@ pub fn set(on: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A debug build with a test home uses a scratch key and folder (see `shell_integration`).
+/// A test copy uses a scratch key and folder (see `shell_integration`).
 #[cfg(windows)]
 pub fn startup() -> captare_capture::shell::Startup {
-    if cfg!(debug_assertions)
-        && let Some(home) = std::env::var_os("CAPTARE_TEST_HOME").filter(|d| !d.is_empty())
-    {
-        return captare_capture::shell::Startup { run: "Software\\CaptareTest\\Run".into(), link: std::path::PathBuf::from(home).join("Startup").join("Captare.lnk") };
+    if let Some(home) = captare_core::paths::test_home() {
+        return captare_capture::shell::Startup { run: "Software\\CaptareTest\\Run".into(), link: home.join("Startup").join("Captare.lnk") };
     }
     Default::default()
 }

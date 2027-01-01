@@ -58,18 +58,6 @@ Window manager notes:
   `GetImage` (Captare's screenshots, and `x11grab` / `ximagesrc` recording) returns a blank screen there; not reproducible on
   real hardware, where the frame is read back normally.
 
-**Checked in nested Xephyr sessions** (private D-Bus, `xdotool` input): no window manager,
-i3 + i3bar, Openbox + tint2, bspwm + sxhkd + polybar, xfwm4 (compositor on/off, picom) +
-stalonetray, Marco + stalonetray, Muffin + stalonetray (+ snixembed), Qtile (X11) with its
-Systray, two monitors (RandR monitors and Xinerama), `Xft.dpi` 144 and `GDK_SCALE=2`:
-detection (About; bspwm/Openbox/Qtile from `_NET_WM_NAME`), full-screen and per-monitor
-capture, overlay per monitor with focus, Escape, drag + Enter, the auto-confirm hook,
-window list, Pick Window, Active Window with frames, `%pn` from `WM_CLASS`, transparent
-region with and without a compositor, x11grab recording (region, window, full screen).
-At 1.5× a selection can be 1 px off (integer logical pixels). Xephyr's own `+xinerama`
-mode with two `-screen`s delivers no pointer input to the second screen, so test
-multi-monitor input with `xrandr --setmonitor` on one large screen instead.
-
 ## Scaling
 
 - **Wayland**: per-output logical geometry from `xdg-output` (logical position and size)
@@ -83,7 +71,8 @@ multi-monitor input with `xrandr --setmonitor` on one large screen instead.
   or `randr`), else `Xft.dpi / 96`, else the primary monitor's RandR DPI (quantised to
   twelfths, ≥ 1). `GDK_SCALE` is not read by gpui; desktops that scale with `GDK_SCALE`
   alone (no `Xft.dpi`) should also set `Xft.dpi` (most do: Xfce, Cinnamon and MATE write
-  it when the scaling setting changes) or `GPUI_X11_SCALE_FACTOR`.
+  it when the scaling setting changes) or `GPUI_X11_SCALE_FACTOR`. At 1.5× a selection can
+  be 1 px off (integer logical pixels).
 
 ## Environment Overrides
 
@@ -158,34 +147,11 @@ multi-monitor input with `xrandr --setmonitor` on one large screen instead.
   error names the package for the detected desktop.
 - `ext-image-copy-capture`, the Hyprland/sway/niri/Wayfire IPC readers, foreign-toplevel
   lists (COSMIC's geometry and workspace filter included) and the GNOME fallback are covered by unit tests against recorded replies and by
-  the detection tests. niri 26.04, cosmic-comp 1.0 and GNOME Shell 51 were run nested
-  (see [desktop-testing.md](desktop-testing.md), "Verified nested"), and so were sway
-  1.12, Wayfire 0.11, labwc 0.20 and Hyprland 0.57 (headless, below).
+  the detection tests.
 - **xdg-desktop-portal-hyprland** reports ScreenCast stream sizes in pixels (the spec and
   the other portals use logical sizes); Captare maps a stream whose size is a scaled
   monitor's pixel size back to that monitor, so recordings on a 1.25× monitor are
   1920×1080, not 2400×1350.
-
-**Checked in nested headless wlroots / Hyprland sessions** (private D-Bus and runtime
-dir; sway 1.12, Wayfire 0.11 with and without `ipc ipc-rules`, labwc 0.20 under
-`WLR_BACKENDS=headless`; Hyprland 0.57 nested in a headless `kwin_wayland --virtual`
-with two `hyprctl output create headless` outputs; keys and pointer from
-`examples/wlinput.rs`): About shows the right desktop and backend; full screen and per
-monitor capture with a 1.25× output and a 90°-rotated one (exact sizes, rotation
-undone, `monitor-N` numbered left to right); one layer-shell overlay per output with the
-exact geometry (`hyprctl layers`), keyboard focus (Escape cancels, Enter confirms), drag
-+ Enter gives drag × scale, the auto-confirm and select-only hooks; Pick Window snapping
-from sway / Wayfire / Hyprland IPC; Active Window (sway, Wayfire with ipc, Hyprland;
-labwc and Wayfire without ipc explain why not); `%pn` from the app id; SNI in waybar's
-tray and its dbusmenu (items run), no-tray fallback (main window + hint after 30 s, icon
-when a bar appears later); notifications with mako, dunst and swaync, and the in-app
-message window without a daemon; the helper's lines pasted into each compositor's config
-(`sway -C` and a start with them, wayfire.ini reloaded on save, labwc
-`--reconfigure`, `hyprctl reload` + `hyprctl binds`) and the keys run Captare; FileChooser
-through portal-gtk (Escape cancels without an error) and the zenity fallback; Open folder
-returns at once; clipboard (CLI and after-capture task) read back with data-control;
-2 s recordings through xdg-desktop-portal-wlr and -hyprland (a private PipeWire +
-`wireplumber -p policy`).
 
 ## Tray, Shortcuts, Notifications, Dialogs, Clipboard, Autostart
 
@@ -260,16 +226,3 @@ Notes:
 - The XEmbed popup menu is an override-redirect window without keyboard focus: it closes
   when the pointer has been outside it for ~1 s, after an item runs, or on another click on
   the icon. Submenus open in place with a back row.
-- **Checked nested (X11)**: XEmbed docking into i3bar, tint2, polybar, stalonetray and
-  Qtile's Systray, also when the tray starts after Captare (even after the 30 s probe: the
-  icon appears when a tray shows up) and when the tray restarts; SNI through snixembed
-  (one icon); left click = region, middle = main window, right = popup menu (flips up at
-  the bottom edge, submenus, closes on leaving); monochrome icon. XGrabKey shortcuts fire
-  and keys already grabbed are named (i3 `Print`, Marco `Print`/`Alt+Print`, sxhkd);
-  pasted helper lines were checked with `i3 -C` + a keypress, Openbox `rc.xml` + a
-  keypress, sxhkd + a keypress, Qtile `py_compile` + a keypress, `xfconf-query`
-  (accepted; the keys are run by xfsettingsd, not installed here) and the Cinnamon
-  GSettings script against a private dconf (idempotent, keeps existing entries). The MATE
-  lines were not run (`mate-control-center` schemas not installed). dunst notifications,
-  the no-daemon error window, the zenity file dialog without a portal, xfconf theme →
-  dark/light, and the clipboard (read back with `xclip` after the CLI exited).

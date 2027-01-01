@@ -35,24 +35,18 @@ flate2 = "1"
 bzip2 = "0.6"
 lz4_flex = { version = "0.13", default-features = false, features = ["std", "safe-encode", "safe-decode", "frame"] }
 brotli = "9"
-zeroize = "1"
 chrono.workspace = true
 
 [dev-dependencies]
+captare-core = { workspace = true, features = ["test-home"] }
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
     "Win32_Media",
     "Win32_Media_Audio",
-    "Win32_Media_Audio_Endpoints",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Foundation",
-    "Win32_Devices_FunctionDiscovery",
-    "Win32_UI_Shell_PropertiesSystem",
-    "Win32_System_Com",
-    "Win32_System_Com_StructuredStorage",
-    "Win32_System_Variant",
     "Win32_System_WinRT",
     "Foundation",
     "Foundation_Collections",

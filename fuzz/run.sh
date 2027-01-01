@@ -19,7 +19,6 @@ export CAPTARE_CODECS_NO_ASM=${CAPTARE_CODECS_NO_ASM:-1}
 seeds() {
   case $1 in
     demux | streams | pictures | sound) echo fuzz/seeds/media ;;
-    jpeg2000) echo crates/captare-media/src/jpeg2000/testdata ;;
     heif) echo crates/captare-media/src/still-probes ;;
     *) echo "fuzz/seeds/$1" ;;
   esac

@@ -14,6 +14,7 @@ use captare_core::config::{ImageFormat, Secrets, UploadSettings};
 use captare_core::history::{EntryKind, HistoryEntry};
 use captare_core::naming::{self, NameContext};
 use captare_core::{AfterCaptureTask, AfterUploadTask, CaptureKind, Config, Rect, TaskSettings, fsutil, paths};
+use captare_image::annotate::Shape;
 use captare_upload::{DataKind, Registry, UploadContext, UploadData, UploadResult};
 use gpui::{App, AsyncApp};
 use image::RgbaImage;
@@ -78,6 +79,7 @@ pub fn window_in(windows: &[WindowInfo], area: Rect, skip: Option<u32>) -> Optio
 }
 
 /// The focused window, if the desktop says which it is.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub async fn active_window(cx: &mut AsyncApp) -> Option<WindowInfo> {
     let t = trail::current();
     let (cap, backend) = cx.update(|cx| (AppState::get(cx).capturer.clone(), AppState::config(cx).capture.backend));
@@ -218,6 +220,12 @@ pub fn notify_text(summary: impl Into<String>, body: impl Into<String>, cx: &App
     notify(summary, body, None, vec![], cx);
 }
 
+/// The answer to something asked for that can't happen here: it shows with notifications
+/// turned off too, or nothing would answer at all.
+pub fn notify_refused(summary: impl Into<String>, cx: &App) {
+    show_notification(summary, "", None, None, vec![], true, None, cx);
+}
+
 /// Whether "Disable Uploads" is on. When it is, a notification says so: call it where
 /// the user asked for an upload, before starting one.
 pub fn uploads_off(cx: &App) -> bool {
@@ -296,6 +304,12 @@ pub fn alert_unsent(id: &str, body: String, pop: u64, own: Option<&captare_core:
     play(captare_tools::sound::Sound::Error, cx);
     let actions = vec![(Command::RetryUpload { id: id.to_string() }, tr("Try Again")), (Command::DiscardUpload { id: id.to_string() }, tr("Discard"))];
     show_notification_busy(tr("Upload failed").to_string(), body, None, None, actions, true, own, Some(pop), None, cx);
+}
+
+/// A failure whose line in a window the user can't see (the window is closed or in the
+/// background, or on another page): the line, as a notification. In the log already.
+pub fn show_unseen(line: String, cx: &App) {
+    show_error("Captare", &anyhow::anyhow!(line), cx);
 }
 
 /// Show an error that is in the log already.
@@ -423,14 +437,6 @@ pub(crate) async fn grab_with(cx: &mut AsyncApp, want_windows: bool, hide_own: b
             });
             log::debug!(target: "captare::timing", "{task}screen grab{} in {:.1} ms", if want_windows { " + window list" } else { "" }, t.elapsed().as_secs_f64() * 1000.0);
             let shots = shots?;
-            log::debug!(
-                "{task}screen captured with {}: {}{}{}{}",
-                c.backend_name(),
-                shots.iter().map(|s| format!("{} {}×{}", s.monitor.name, s.image.width(), s.image.height())).collect::<Vec<_>>().join(", "),
-                if cursor { ", with the cursor" } else { "" },
-                if hide_own { ", without Captare's windows" } else { "" },
-                if want_windows { format!(", {} windows to snap to", windows.len()) } else { String::new() }
-            );
             // Keep the remembered layout current (monitors may have changed since start).
             crate::ui::window::remember_layout(&captare_core::Layout { monitors: shots.iter().map(|s| s.monitor.clone()).collect() });
             Ok((Arc::new(shots), windows))
@@ -535,7 +541,6 @@ pub fn capture_with(kind: CaptureKind, workflow: Option<String>, ov: CaptureOver
                     let own = c.workflows.iter().position(|w| Some(&w.name) == workflow.as_ref()).is_some_and(|i| c.workflow_has_own(i, captare_core::task::TaskGroup::Capture));
                     if c.capture.delay_once && !own {
                         AppState::update_config(cx, |c| c.task.capture_delay = 0.0);
-                        cx.refresh_windows();
                     }
                 });
             }
@@ -694,31 +699,7 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
     // A whole window was picked: its transparency comes from the live screen.
     let picked = window.clone().filter(|w| see_through && !w.part && w.logical == region && polygon.is_none() && extra.is_empty());
     let annotations = res.annotations.clone();
-    let image = cx
-        .background_spawn(async move {
-            // Annotations drawn in the overlay are burnt in before masking, so a
-            // freehand shape clips them like the screenshot.
-            let mut img = overlay::render_annotations(captare_capture::stitch(&shots, region), &annotations, region);
-            if let Some(poly) = polygon {
-                let sx = img.width() as f32 / region.w.max(1) as f32;
-                let sy = img.height() as f32 / region.h.max(1) as f32;
-                let pts: Vec<(f32, f32)> = poly.iter().map(|(x, y)| ((x - region.x as f32) * sx, (y - region.y as f32) * sy)).collect();
-                crate::images::mask_polygon(&mut img, &pts);
-            }
-            if !extra.is_empty() {
-                let mut parts = vec![img];
-                parts.extend(extra.iter().map(|r| overlay::render_annotations(captare_capture::stitch(&shots, *r), &annotations, *r)));
-                img = captare_image::tools::combine(
-                    &parts,
-                    captare_image::tools::Orientation::Vertical,
-                    captare_image::tools::Align::Start,
-                    8,
-                    captare_core::effects::Rgba::TRANSPARENT,
-                )?;
-            }
-            anyhow::Ok(img)
-        })
-        .await?;
+    let image = cx.background_spawn(async move { overlay_image(&shots, &annotations, region, polygon.as_deref(), &extra) }).await?;
     let image = match picked {
         Some(w) => {
             // The overlay goes first.
@@ -734,6 +715,36 @@ async fn select_region(kind: CaptureKind, cursor_on: bool, task: Option<&TaskSet
         None => image,
     };
     Ok(Some(Selected { image, meta: CaptureMeta { window, area: Some(region), ..Default::default() }, action: res.action }))
+}
+
+/// The picture of what was selected in the overlay: `region`, cut to `polygon` for a freehand
+/// or ellipse capture, with the areas of `extra` below it.
+fn overlay_image(shots: &[MonitorShot], annotations: &[Shape], region: Rect, polygon: Option<&[(f32, f32)]>, extra: &[overlay::Area]) -> anyhow::Result<RgbaImage> {
+    // Annotations drawn in the overlay are burnt in before masking, so a freehand shape clips
+    // them like the screenshot.
+    let area = |r: Rect, polygon: Option<&[(f32, f32)]>| {
+        let mut img = overlay::render_annotations(captare_capture::stitch(shots, r), annotations, r);
+        if let Some(poly) = polygon {
+            let sx = img.width() as f32 / r.w.max(1) as f32;
+            let sy = img.height() as f32 / r.h.max(1) as f32;
+            let pts: Vec<(f32, f32)> = poly.iter().map(|(x, y)| ((x - r.x as f32) * sx, (y - r.y as f32) * sy)).collect();
+            crate::images::mask_polygon(&mut img, &pts);
+        }
+        img
+    };
+    let mut img = area(region, polygon);
+    if !extra.is_empty() {
+        let mut parts = vec![img];
+        parts.extend(extra.iter().map(|(r, polygon)| area(*r, polygon.as_deref())));
+        img = captare_image::tools::combine(
+            &parts,
+            captare_image::tools::Orientation::Vertical,
+            captare_image::tools::Align::Start,
+            8,
+            captare_core::effects::Rgba::TRANSPARENT,
+        )?;
+    }
+    Ok(img)
 }
 
 /// The last or custom region, captured without interaction; `Ok(None)` when none is stored.
@@ -1681,7 +1692,7 @@ async fn after_capture(image: RgbaImage, meta: CaptureMeta, task: TaskSettings, 
     if has(T::AnalyzeImage) {
         let img = image.clone();
         let png = cx.background_spawn(async move { captare_image::encode::encode_png(&img) }).await?;
-        let r = crate::ui::tools_more::analyze_image(png, cx).await;
+        let r = crate::ui::tools_remote::analyze_image(png, cx).await;
         match r {
             Ok(text) => {
                 log::info!("{t}image analyzed: {} characters", text.chars().count());
@@ -2362,7 +2373,7 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
         }
         if has(U::ShareUrl)
             && !cx.update(|cx| AppState::config(cx).share_service.is_empty())
-            && let Err(e) = share(url.clone(), cx).await
+            && let Err(e) = share_with(None, url.clone(), cx).await
         {
             cx.update(|cx| error(tr("Sharing the link failed"), &e, cx));
         }
@@ -2415,12 +2426,6 @@ pub async fn after_upload(mut r: UploadResult, task: &TaskSettings, mut entry: H
     r
 }
 
-/// Share `url` with the configured service: Pushbullet pushes it through the API with
-/// the Pushbullet destination's token; the others open a share page in the browser.
-async fn share(url: String, cx: &mut AsyncApp) -> anyhow::Result<()> {
-    share_with(None, url, cx).await
-}
-
 /// Share `url` with `service` (or the configured share service): Pushbullet pushes it,
 /// the others open their share page in the browser.
 pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp) -> anyhow::Result<()> {
@@ -2441,9 +2446,9 @@ pub async fn share_with(service: Option<String>, url: String, cx: &mut AsyncApp)
     log::info!("{}sharing the link with {svc}", trail::current());
     if svc.starts_with("custom:") {
         // A custom uploader's URL sharing service: the request is the share.
-        let (registry, options, secrets, settings) = cx.update(|cx| {
+        let (registry, options, secrets) = cx.update(|cx| {
             let st = AppState::get(cx);
-            (st.registry.clone(), st.config.uploader_options(&svc), st.secrets.clone(), st.config.upload.clone())
+            (st.registry.clone(), st.config.uploader_options(&svc), st.secrets.clone())
         });
         let interactor = crate::ui::uploader_prompt::Interactor::new(cx);
         let name = registry.get(&svc).map(|u| u.name()).unwrap_or_else(|| svc.clone());
@@ -2509,8 +2514,6 @@ pub(crate) async fn keep_recognized_text(id: i64, text: String, cx: &mut AsyncAp
         Err(e) => log::warn!("{t}the recognized text is not in the history: {e:#}"),
     }
 }
-
-pub use crate::headless::url_entry;
 
 /// Whether a capture with these tasks is only read, and the picture itself goes nowhere.
 fn only_reads(tasks: &[AfterCaptureTask]) -> bool {
@@ -2586,7 +2589,7 @@ pub async fn record_short_link(long: &str, short: &captare_upload::ShortLink, ta
     // Named like uploads are: by the shortener's name, for display.
     let id = if short.uploader.is_empty() { task.url_shortener.clone() } else { short.uploader.clone() };
     let name = cx.update(|cx| AppState::get(cx).registry.get(&id).map(|u| u.name())).unwrap_or(id);
-    let mut entry = url_entry(long, short, &name);
+    let mut entry = headless::url_entry(long, short, &name);
     let (config, hist) = cx.update(|cx| (AppState::config(cx).with_task(task), AppState::get(cx).history.clone()));
     let (task, url) = (task.clone(), short.url.clone());
     let (entry, failed) = cx
@@ -3024,7 +3027,7 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
                         Err(e) => error(tr("Download failed"), &e, cx),
                     });
                 } else if is_url && share_links {
-                    if let Err(e) = share(trimmed, cx).await {
+                    if let Err(e) = share_with(None, trimmed, cx).await {
                         cx.update(|cx| error(tr("Sharing the link failed"), &e, cx));
                     }
                 } else if index_folders && folder_path(&trimmed) {
@@ -3219,6 +3222,25 @@ mod tests {
     }
 
     #[test]
+    fn every_area_of_a_multi_region_capture_is_cut_to_its_shape() {
+        let screen = image::Rgba([200, 30, 90, 255]);
+        let logical = Rect::new(0, 0, 100, 40);
+        let monitor = captare_core::Monitor { name: "A".into(), description: String::new(), logical, physical_width: 100, physical_height: 40, scale: 1.0, refresh_mhz: 0, primary: true };
+        let shots = [MonitorShot { monitor, image: RgbaImage::from_pixel(100, 40, screen) }];
+        // A diamond in each of two areas, the second away from the screen's corner.
+        let diamond = |x: f32, y: f32| Some(vec![(x + 10.0, y), (x + 20.0, y + 10.0), (x + 10.0, y + 20.0), (x, y + 10.0)]);
+        let extra = [(Rect::new(40, 10, 20, 20), diamond(40.0, 10.0))];
+        let img = overlay_image(&shots, &[], Rect::new(0, 0, 20, 20), diamond(0.0, 0.0).as_deref(), &extra).unwrap();
+        assert_eq!(img.dimensions(), (20, 48));
+        for top in [0, 28] {
+            assert_eq!(*img.get_pixel(10, top + 10), screen, "inside the area at {top}");
+            for (x, y) in [(0, 0), (19, 0), (0, 19), (19, 19)] {
+                assert_eq!(img.get_pixel(x, top + y)[3], 0, "corner {x},{y} of the area at {top}");
+            }
+        }
+    }
+
+    #[test]
     fn only_the_latest_unsaved_captures_are_kept() {
         let make = || Unsaved { entry: 0, task: TaskSettings::default(), ctx: NameContext::default(), ext: "png", bytes: Arc::new(vec![1]), dir: PathBuf::new() };
         let ids: Vec<u64> = (0..UNSAVED_KEPT + 2).map(|_| keep_unsaved(make())).collect();
@@ -3244,7 +3266,7 @@ mod tests {
     #[test]
     fn a_shortened_link_is_a_urls_entry() {
         let short = captare_upload::ShortLink { url: "https://is.gd/abc".into(), uploader: "is_gd".into(), handle: Default::default() };
-        let e = url_entry("https://www.wikipedia.org/", &short, "is_gd");
+        let e = headless::url_entry("https://www.wikipedia.org/", &short, "is_gd");
         assert_eq!(e.uploader.as_deref(), Some("is_gd"));
         assert_eq!(e.kind, EntryKind::Url);
         // Found by the original link, copied and opened as the short one.

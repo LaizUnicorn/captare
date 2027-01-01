@@ -30,6 +30,11 @@ fn tree(root: &Path) {
     file(&root.join("old.7z"), b"an archive already", 900 * DAY);
 }
 
+/// [`plan_known`] with every file known.
+fn plan(roots: &[PathBuf], older_than_days: u32) -> Vec<Group> {
+    plan_known(roots, older_than_days, &|_| true)
+}
+
 #[test]
 fn plan_follows_the_folders() {
     let dir = tempfile::tempdir().unwrap();

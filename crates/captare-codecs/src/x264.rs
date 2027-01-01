@@ -44,8 +44,6 @@ unsafe extern "C" {
         key: *mut c_int,
     ) -> c_int;
     fn cx264_delayed(c: *mut Raw) -> c_int;
-    fn cx264_describe(c: *mut Raw, buf: *mut c_char, len: c_int);
-    fn cx264_bframes(c: *mut Raw) -> c_int;
     fn cx264_close(c: *mut Raw);
 }
 
@@ -171,22 +169,6 @@ impl Encoder {
     /// SPS and PPS (Annex B), for the avcC record.
     pub fn headers(&self) -> &[u8] {
         &self.headers
-    }
-
-    /// How many B-frames it may use (0: pts == dts).
-    pub fn bframes(&self) -> u32 {
-        // SAFETY: valid handle.
-        unsafe { cx264_bframes(self.raw) }.max(0) as u32
-    }
-
-    /// The settings x264 ended up with, for the log.
-    pub fn describe(&self) -> String {
-        let mut buf = [0 as c_char; 256];
-        // SAFETY: valid handle; the shim NUL-terminates within the length.
-        unsafe {
-            cx264_describe(self.raw, buf.as_mut_ptr(), buf.len() as c_int);
-            CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
-        }
     }
 
     /// Encode one picture: `planes`/`strides` in the layout of [`Settings::csp`].

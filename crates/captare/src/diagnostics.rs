@@ -39,7 +39,19 @@ fn os_name() -> String {
     format!("{name} {} (build {build}.{patch})", text("DisplayVersion").unwrap_or_default())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn os_name() -> String {
+    let ask = |what: &str| {
+        let out = std::process::Command::new("/usr/bin/sw_vers").arg(what).output().ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
+    };
+    match (ask("-productVersion"), ask("-buildVersion")) {
+        (Some(v), Some(b)) => format!("macOS {v} (build {b})"),
+        (v, _) => format!("macOS {}", v.unwrap_or_default()),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn os_name() -> String {
     let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let name = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string()).unwrap_or_else(|| std::env::consts::OS.into());

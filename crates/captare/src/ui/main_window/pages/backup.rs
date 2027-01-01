@@ -77,8 +77,6 @@ impl MainWindow {
 
     pub(in crate::ui::main_window) fn backup_settings(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Rows {
         let b = AppState::config(cx).backup.clone();
-        let ent = cx.entity();
-        let refresh = move |cx: &mut App| ent.update(cx, |_, cx| cx.notify());
         let on = crate::ui::motion::fold("set-backup", b.enabled, window, cx);
         let target = {
             let st = AppState::get(cx);
@@ -140,13 +138,7 @@ impl MainWindow {
                         "backup-every",
                         &BackupInterval::ALL.map(|i| (i, interval_label(i))),
                         &b.interval,
-                        {
-                            let r = refresh.clone();
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.backup.interval = v);
-                                r(cx);
-                            }
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.backup.interval = v),
                         t,
                     ),
                     t,
@@ -164,13 +156,7 @@ impl MainWindow {
                         "backup-mode",
                         &[(BackupMode::Archives, tr("Archives")), (BackupMode::Mirror, tr("Copy Each File"))],
                         &b.mode,
-                        {
-                            let r = refresh.clone();
-                            move |v, cx| {
-                                AppState::update_config(cx, |c| c.backup.mode = v);
-                                r(cx);
-                            }
-                        },
+                        |v, cx| AppState::update_config(cx, |c| c.backup.mode = v),
                         t,
                     ),
                     t,
@@ -214,19 +200,13 @@ impl MainWindow {
                 .when(!mirror && !upload_only, |g| g.child(row(
                     tr("Backups to Keep"),
                     Some(tr("Older ones are deleted, never a full backup that newer ones need")),
-                    stepper("backup-keep", b.keep.to_string(), 36.0, false, t, cx, |_, d, shift, cx| {
-                        AppState::update_config(cx, |c| c.backup.keep = (c.backup.keep as i64 + d * if shift { 10 } else { 1 }).clamp(1, 1000) as u32);
-                        cx.notify();
-                    }),
+                    stepper("backup-keep", b.keep.to_string(), 36.0, false, t, cx, |_, d, shift, cx| AppState::update_config(cx, |c| c.backup.keep = (c.backup.keep as i64 + d * if shift { 10 } else { 1 }).clamp(1, 1000) as u32)),
                     t,
                 )))
                 .when(!mirror, |g| g.child(row(
                     tr("Full Backup Every"),
                     Some(tr("Backups in between hold only what changed since the last full one, with the history and settings whole. 1: every backup is full")),
-                    stepper("backup-full", trn!("{n} backup", "{n} backups", b.full_every), 96.0, false, t, cx, |_, d, _, cx| {
-                        AppState::update_config(cx, |c| c.backup.full_every = (c.backup.full_every as i64 + d).clamp(1, 100) as u32);
-                        cx.notify();
-                    }),
+                    stepper("backup-full", trn!("{n} backup", "{n} backups", b.full_every), 96.0, false, t, cx, |_, d, _, cx| AppState::update_config(cx, |c| c.backup.full_every = (c.backup.full_every as i64 + d).clamp(1, 100) as u32)),
                     t,
                 )))
                 .child(row(
@@ -289,7 +269,6 @@ impl MainWindow {
                     // Public hosts take only encrypted backups.
                     c.backup.encrypt |= public;
                 });
-                cx.refresh_windows();
             }
         };
         let item = |t: crate::backup::Target| {
@@ -301,10 +280,7 @@ impl MainWindow {
             m
         };
         let mut items = vec![
-            MenuItem::action(tr("A Folder"), |_, cx| {
-                AppState::update_config(cx, |c| c.backup.destination = None);
-                cx.refresh_windows();
-            })
+            MenuItem::action(tr("A Folder"), |_, cx| AppState::update_config(cx, |c| c.backup.destination = None))
             .checked(now.is_none()),
         ];
         let (browse, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|t| t.reach == crate::backup::Reach::Browse);

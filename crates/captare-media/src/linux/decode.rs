@@ -363,9 +363,6 @@ impl FileReader {
     pub fn open(path: &Path, video: bool, audio: bool) -> Result<FileReader> {
         let g = gst()?;
         let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        if !abs.is_file() {
-            bail!("{} does not exist", path.display());
-        }
         let mut err = std::ptr::null_mut();
         // SAFETY: valid path string; the URI is freed below.
         let uri = unsafe {
@@ -657,9 +654,6 @@ struct StreamDec {
     /// FFmpeg's start and end trimming of the sound.
     trim: Option<AudioTrim>,
     samples: Option<PacketSamples>,
-    /// Of sound that GStreamer gives a block for every packet of: the times and lengths of the
-    /// packets in the decoder.
-    each: Option<std::collections::VecDeque<(f64, usize)>>,
     /// For pictures whose times go back.
     forward: Option<Forward>,
     /// The times of the pictures in the decoder, when the file only has those they are stored
@@ -879,7 +873,6 @@ impl StreamDec {
                 decoder: parts.then_some("openh264dec"),
                 trim,
                 forward: None,
-                each: None,
                 samples: None,
                 stored,
                 stream: None,
@@ -924,24 +917,22 @@ impl StreamDec {
         // column of VP9 and AV1 black. The software decoders here match FFmpeg's pictures.
         let odd = matches!(t.kind, TrackKind::Video { width, height, .. } if width % 2 == 1 || height % 2 == 1);
         let software = |names: &[&'static str]| names.iter().copied().find(|n| has_element(g, n));
-        let (decoder, delay) = match t.codec {
-            Codec::H264 if parts => (Some("openh264dec"), 0),
-            Codec::Vp8 if odd => (software(&["vp8dec"]), 0),
-            Codec::Vp9 if odd => (software(&["vp9dec"]), 0),
-            Codec::Av1 if odd => (software(&["av1dec", "dav1ddec"]), 0),
-            _ => (None, 0),
+        let decoder = match t.codec {
+            Codec::H264 if parts => Some("openh264dec"),
+            Codec::Vp8 if odd => software(&["vp8dec"]),
+            Codec::Vp9 if odd => software(&["vp9dec"]),
+            Codec::Av1 if odd => software(&["av1dec", "dav1ddec"]),
+            _ => None,
         };
         let trim = match t.kind {
             TrackKind::Audio { .. } => {
                 let (sample_rate, channels) = if own.is_some() { crate::decode::audio_output_probed(path, track).map(|a| (a.sample_rate, a.channels))? } else { crate::decode::audio_output(&t) };
-                Some(AudioTrim::new(sample_rate, channels, demux.start_padding(track), delay + crate::decode::first_packets(&t), demux.is_matroska()))
+                Some(AudioTrim::new(sample_rate, channels, demux.start_padding(track), crate::decode::first_packets(&t), demux.is_matroska()))
             }
             _ => None,
         };
         let samples = trim.is_some().then(|| PacketSamples::new(&t));
         let forward = if trim.is_none() { demux.stored_pictures(track).and_then(|s| Forward::new(&s)) } else { None };
-        // (Blocks of GStreamer's opusdec, one for every packet: libopus here takes it.)
-        let each = (t.codec == Codec::Opus && own.is_none()).then(Default::default);
         let mut d = StreamDec {
             g,
             demux: Source::File(demux),
@@ -970,7 +961,6 @@ impl StreamDec {
             samples,
             trim,
             forward,
-            each,
             stored: None,
             stream,
             parts,
@@ -1023,9 +1013,6 @@ impl StreamDec {
         self.hidden.clear();
         if let Some(n) = &mut self.from_zero {
             n.restart();
-        }
-        if let Some(e) = &mut self.each {
-            e.clear();
         }
         if let Some(s) = &mut self.stored {
             s.clear();
@@ -1185,9 +1172,6 @@ impl StreamDec {
                 trim.on_packet(time, samples, discard);
                 if self.pcm.is_some() {
                     trim.follow(time, samples as usize, self.tb.as_f64());
-                }
-                if let Some(each) = &mut self.each {
-                    each.push_back((time, samples as usize));
                 }
             }
             if let (Some(trim), Source::Stream(f, ..)) = (&mut self.trim, &self.demux) {
@@ -1386,9 +1370,6 @@ impl StreamDec {
                             continue;
                         }
                         self.leading = None;
-                    }
-                    if let (Some(trim), Some((time, samples))) = (&mut self.trim, self.each.as_mut().and_then(|e| e.pop_front())) {
-                        trim.follow(time, samples, self.tb.as_f64());
                     }
                     return Ok(Some((d, self.own_time(t), Some(c))));
                 }

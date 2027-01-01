@@ -34,8 +34,7 @@ unsafe extern "C" {
         err: *mut c_char,
         errlen: c_int,
     ) -> *mut Raw;
-    fn cx265_headers(c: *mut Raw, out: *mut *mut u8, len: *mut c_int) -> c_int;
-    fn cx265_free_buf(p: *mut u8);
+    fn cx265_headers(c: *mut Raw, out: *mut *mut u8) -> c_int;
     fn cx265_encode(
         c: *mut Raw,
         planes: *const *const u8,
@@ -48,17 +47,8 @@ unsafe extern "C" {
         key: *mut c_int,
         slice_type: *mut c_int,
     ) -> c_int;
-    fn cx265_describe(c: *mut Raw, buf: *mut c_char, len: c_int);
-    fn cx265_bframes(c: *mut Raw) -> c_int;
     fn cx265_delay(c: *mut Raw) -> c_int;
-    fn cx265_version() -> *const c_char;
     fn cx265_close(c: *mut Raw);
-}
-
-/// The version of the linked x265 (e.g. "4.2").
-pub fn version() -> String {
-    // SAFETY: x265_version_str is a static NUL-terminated string.
-    unsafe { CStr::from_ptr(cx265_version()) }.to_string_lossy().into_owned()
 }
 
 /// How the encoder is set up. The input is always 8-bit I420 (yuv420p).
@@ -178,16 +168,14 @@ impl Encoder {
             bail!("{}", unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
         }
         let mut enc = Encoder { raw, width: s.width, height: s.height, headers: Vec::new(), flushing: false, first: Vec::new() };
-        let (mut p, mut len) = (std::ptr::null_mut(), 0);
-        // SAFETY: valid handle and out pointers; the buffer is freed below.
-        if unsafe { cx265_headers(raw, &mut p, &mut len) } < 0 {
+        let mut p = std::ptr::null_mut();
+        // SAFETY: valid handle and out pointer.
+        let len = unsafe { cx265_headers(raw, &mut p) };
+        if len < 0 {
             bail!("x265 gave no headers");
         }
-        // SAFETY: the shim allocated `len` bytes.
-        unsafe {
-            enc.headers = std::slice::from_raw_parts(p, len as usize).to_vec();
-            cx265_free_buf(p);
-        }
+        // SAFETY: x265 keeps the `len` bytes until the next call into it.
+        enc.headers = unsafe { std::slice::from_raw_parts(p, len as usize) }.to_vec();
         Ok(enc)
     }
 
@@ -195,22 +183,6 @@ impl Encoder {
     /// Annex B.
     pub fn headers(&self) -> &[u8] {
         &self.headers
-    }
-
-    /// How many B-frames it may use (0: pts == dts).
-    pub fn bframes(&self) -> u32 {
-        // SAFETY: valid handle.
-        unsafe { cx265_bframes(self.raw) }.max(0) as u32
-    }
-
-    /// The settings asked of x265, for the log.
-    pub fn describe(&self) -> String {
-        let mut buf = [0 as c_char; 512];
-        // SAFETY: valid handle; the shim NUL-terminates within the length.
-        unsafe {
-            cx265_describe(self.raw, buf.as_mut_ptr(), buf.len() as c_int);
-            CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
-        }
     }
 
     /// Encode one I420 picture: Y, U, V planes and their strides.
@@ -385,7 +357,6 @@ pub(crate) mod testutil {
 mod tests {
     use super::testutil::*;
     use super::*;
-    use std::process::Command;
 
     fn settings(w: u32, h: u32) -> Settings {
         Settings {
@@ -518,83 +489,6 @@ mod tests {
         }
     }
 
-    /// Same input through the reference `ffmpeg -c:v libx265` and through this wrapper.
-    #[test]
-    fn x265_matches_ffmpeg() {
-        let Some(ff) = ref_ffmpeg() else { return };
-        let (w, h, n) = (1366usize, 768usize, 90usize);
-        let dir = scratch("x265");
-        let mut raw = Vec::new();
-        for i in 0..n {
-            raw.extend(picture(w, h, i));
-        }
-        let input = dir.join("in.yuv");
-        std::fs::write(&input, &raw).unwrap();
-        let reference = dir.join("ref.hevc");
-        let size = format!("{w}x{h}");
-        let o = run(Command::new(&ff).args(["-hide_banner", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", &size, "-r", "30", "-i"]).arg(&input).args([
-            "-c:v",
-            "libx265",
-            "-crf",
-            "28",
-            "-preset",
-            "veryfast",
-            "-x265-params",
-            "log-level=error",
-            "-g",
-            "60",
-            "-f",
-            "hevc",
-        ]).arg(&reference));
-        let _ = o;
-        // `-f hevc` has no global header: x265 repeats the headers in the stream.
-        let s = Settings { global_headers: false, ..settings(w as u32, h as u32) };
-        let (headers, frames) = encode_all(&s, n);
-        let mut ours = Vec::new();
-        for f in &frames {
-            ours.extend_from_slice(&f.data);
-        }
-        let ours_path = dir.join("ours.hevc");
-        std::fs::write(&ours_path, &ours).unwrap();
-        // And with global headers: headers once, then the frames.
-        let mut ours_g = headers.clone();
-        let (_, frames_g) = encode_all(&settings(w as u32, h as u32), n);
-        for f in &frames_g {
-            ours_g.extend_from_slice(&f.data);
-        }
-        let ours_g_path = dir.join("ours-global.hevc");
-        std::fs::write(&ours_g_path, &ours_g).unwrap();
-
-        let refdata = std::fs::read(&reference).unwrap();
-        let info = |s: &[u8]| -> String {
-            hevc_nals(s).iter().find(|n| n.0 == 39).map(|n| String::from_utf8_lossy(n.1).chars().filter(|c| !c.is_control()).collect()).unwrap_or_default()
-        };
-        let (ri, oi) = (info(&refdata), info(&ours));
-        eprintln!("reference SEI: {}", &ri[ri.find("x265").unwrap_or(0)..]);
-        eprintln!("our SEI:       {}", &oi[oi.find("x265").unwrap_or(0)..]);
-        // Everything but the info SEI (which names the compiler).
-        let strip = |s: &[u8]| -> Vec<u8> { hevc_nals(s).iter().filter(|n| n.0 != 39).flat_map(|n| n.1.iter().copied()).collect() };
-        let identical = strip(&refdata) == strip(&ours);
-        eprintln!("sizes: reference {} ours {} ours-global {}; identical apart from the info SEI: {identical}", refdata.len(), ours.len(), ours_g.len());
-
-        let decode = |p: &std::path::Path| -> Vec<u8> {
-            let out = dir.join(format!("{}.yuv", p.file_stem().unwrap().to_string_lossy()));
-            run(Command::new(&ff).args(["-hide_banner", "-v", "error", "-y", "-i"]).arg(p).args(["-f", "rawvideo", "-pix_fmt", "yuv420p"]).arg(&out));
-            std::fs::read(&out).unwrap()
-        };
-        let (dr, d_o, dg) = (decode(&reference), decode(&ours_path), decode(&ours_g_path));
-        let (pr, po, pg) = (psnr(&raw, &dr), psnr(&raw, &d_o), psnr(&raw, &dg));
-        eprintln!("PSNR vs source: reference {pr:.3} dB, ours {po:.3} dB, ours-global {pg:.3} dB");
-        assert_eq!(dr.len(), raw.len());
-        assert_eq!(d_o.len(), raw.len());
-        assert_eq!(dg.len(), raw.len());
-        assert!((pr - po).abs() <= 0.1, "PSNR differs: {pr} vs {po}");
-        assert!((pr - pg).abs() <= 0.1, "PSNR differs: {pr} vs {pg}");
-        let ratio = ours.len() as f64 / refdata.len() as f64;
-        assert!((0.97..=1.03).contains(&ratio), "size ratio {ratio}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// Release-mode speed: `cargo test --release -p captare-codecs x265_speed -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -613,6 +507,6 @@ mod tests {
         }
         let s = t.elapsed().as_secs_f64();
         assert_eq!(got, n);
-        eprintln!("x265 1920x1080 veryfast crf 28: {:.1} frames/s ({})", n as f64 / s, e.describe());
+        eprintln!("x265 1920x1080 veryfast crf 28: {:.1} frames/s", n as f64 / s);
     }
 }

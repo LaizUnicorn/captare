@@ -198,14 +198,14 @@ impl Backend for KwinBackend {
             .ok()
             .flatten();
         let (image, meta) = self.call_capture("CaptureActiveWindow", &(), show_cursor, decorations, false)?;
-        Ok(WindowShot { info, scale: meta_scale(&meta, &image), image })
+        Ok(WindowShot { info, scale: meta_scale(&meta), image })
     }
 
     fn capture_window_interactive(&self, show_cursor: bool, decorations: bool) -> Result<WindowShot> {
         // kind 0 = window, 1 = screen
         let conn = session_bus(PICK_TIMEOUT)?;
         let (image, meta) = self.call_capture_on(&conn, "CaptureInteractive", &(0u32,), show_cursor, decorations, false)?;
-        Ok(WindowShot { info: None, scale: meta_scale(&meta, &image), image })
+        Ok(WindowShot { info: None, scale: meta_scale(&meta), image })
     }
 
     // KWin scripts on Wayland; EWMH on X11 (KWin scripts report device pixels there,
@@ -223,7 +223,7 @@ impl Backend for KwinBackend {
     }
 }
 
-fn meta_scale(meta: &HashMap<String, OwnedValue>, _img: &RgbaImage) -> f64 {
+fn meta_scale(meta: &HashMap<String, OwnedValue>) -> f64 {
     meta.get("scale").and_then(|v| f64::try_from(v).ok()).unwrap_or(1.0)
 }
 

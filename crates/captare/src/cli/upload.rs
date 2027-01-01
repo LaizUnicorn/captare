@@ -152,10 +152,10 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
                 entry.file_path = None;
             }
             // Text is saved as a file, as in the app.
-            let to = opts.destination.clone().unwrap_or_else(|| headless::destination_of(&env.task, kind, data.name()));
+            let dest = opts.destination.clone().unwrap_or_else(|| headless::destination_of(&env.task, kind, data.name()));
             if opts.text
                 && input == "-"
-                && !headless::secret_text(&to)
+                && !headless::secret_text(&dest)
                 && let Some(text) = &typed_text
                 && let Some(e) = headless::save_text(&env.config, &env.task, &headless::next_name(&env.config), &env.history, text, &mut entry)
             {
@@ -163,7 +163,6 @@ pub fn upload_files(env: &Env, files: &[(String, Prepared, bool)], opts: &Upload
             }
             // An explicit --destination is used alone; the workflow's own gets its fallbacks.
             let explicit = opts.destination.is_some();
-            let dest = opts.destination.clone().unwrap_or_else(|| headless::destination_of(&env.task, kind, data.name()));
             anyhow::ensure!(!dest.is_empty(), captare_upload::NoUploader);
             res.destination = dest.clone();
             out.info(format!("Uploading {input} to {dest}…"));
@@ -349,7 +348,12 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
     for ((_, r), n) in scanned.iter().zip(&names) {
         if let Some(r) = r {
             if strip {
-                out.info(format!("Removing {} from {n} before uploading (the original is not changed; --keep-metadata keeps it)", r.summary()));
+                // One that couldn't be checked is not uploaded, and reported below.
+                if !r.unchecked {
+                    out.info(format!("Removing {} from {n} before uploading (the original is not changed; --keep-metadata keeps it)", r.summary()));
+                }
+            } else if r.only_unchecked() {
+                out.info(format!("Note: {n} could not be checked for metadata and is uploaded as it is"));
             } else {
                 out.info(format!("Note: {n} contains {} and is uploaded with it", r.summary()));
             }
@@ -384,7 +388,7 @@ pub fn upload(cli: &Cli, a: &UploadArgs, out: Out) -> anyhow::Result<()> {
     drop(stdin_dir);
     for f in failed {
         let (input, e) = split_failed(&f, &given);
-        results.push(Uploaded { input, error: Some(format!("could not remove metadata, not uploaded: {e}")), ..Uploaded::default() });
+        results.push(Uploaded { input, error: Some(format!("could not remove metadata, not uploaded (--keep-metadata uploads it as it is): {e}")), ..Uploaded::default() });
     }
 
     // The links are printed also when they can't be copied.

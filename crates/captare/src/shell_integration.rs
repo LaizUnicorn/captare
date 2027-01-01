@@ -1,19 +1,15 @@
 //! Explorer integration switches (Windows): see `captare_capture::shell`.
 
-use std::path::PathBuf;
-
 use captare_capture::shell::{self, Integration, Labels, Places};
 use gpui::{App, AppContext};
 
 use crate::i18n::tr;
 
-/// Where the integration goes. A debug build with a test home writes to a scratch key
+/// Where the integration goes. A test copy (see `paths::test_home`) writes to a scratch key
 /// and folder instead, so development copies never touch the real Explorer menus.
 pub fn places() -> Places {
-    if cfg!(debug_assertions)
-        && let Some(home) = std::env::var_os("CAPTARE_TEST_HOME").filter(|d| !d.is_empty())
-    {
-        return Places { classes: "Software\\CaptareTest\\Classes".into(), send_to: PathBuf::from(home).join("SendTo") };
+    if let Some(home) = captare_core::paths::test_home() {
+        return Places { classes: "Software\\CaptareTest\\Classes".into(), send_to: home.join("SendTo") };
     }
     Places::default()
 }
@@ -44,12 +40,13 @@ pub fn set(which: Integration, on: bool, cx: &mut App) {
         let r = cx
             .background_spawn(async move {
                 let exe = std::env::current_exe()?;
-                shell::set(which, on, &exe, &labels(), &places())
+                shell::set(which, on, &exe, &labels(), &places())?;
+                anyhow::Ok(exe)
             })
             .await;
         cx.update(|cx| {
             match r {
-                Ok(_) => log::info!("Explorer integration {which:?} turned {}", if on { "on" } else { "off" }),
+                Ok(exe) => log::info!("Explorer integration {which:?} turned {} for {}", if on { "on" } else { "off" }, exe.display()),
                 Err(e) => crate::pipeline::error(tr("Cannot change the Explorer integration"), &e, cx),
             }
             cx.refresh_windows();

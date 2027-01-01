@@ -3,7 +3,6 @@
 //!
 //! The reference FFmpeg comes from the CAPTARE_REF_FFMPEG environment variable, else `ffmpeg`
 //! on PATH; without one the comparison tests print why and pass.
-//! Rust port of FFmpeg (LGPL-2.1-or-later), see NOTICE.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -30,14 +29,6 @@ fn run(ff: &Path, args: &[&str]) -> (bool, String) {
 fn read_f32(p: &Path) -> Vec<f32> {
     let b = std::fs::read(p).unwrap();
     b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
-}
-
-fn write_f32(p: &Path, v: &[f32]) {
-    let mut b = Vec::with_capacity(v.len() * 4);
-    for x in v {
-        b.extend_from_slice(&x.to_le_bytes());
-    }
-    std::fs::write(p, b).unwrap();
 }
 
 /// ADTS header (no CRC) in front of a raw AAC-LC frame.
@@ -334,7 +325,6 @@ fn packet_timing_without_ffmpeg() {
     assert_eq!(p.iter().map(|x| x.duration).collect::<Vec<_>>(), vec![1024, 1024, 1024, 512]);
     assert_eq!(enc.extradata(), &[0x11, 0x90, 0x56, 0xE5, 0x00]);
     assert_eq!(enc.initial_padding(), 1024);
-    let _ = write_f32;
 }
 
 #[test]

@@ -397,7 +397,7 @@ Code: `crates/captare-capture/src/record/` (`mod.rs`, `linux.rs`, `native.rs`, `
 
 Invariants:
 
-- macOS `NativeHotkeys` unregisters all hotkeys and sets `stop` on `Drop`, stopping its listener thread from misrouting future presses.
+- macOS `NativeHotkeys` releases its hotkeys on `Drop`. One listener thread, started once, runs the actions of the current manager only, so no older thread takes its presses.
 - KDE `KGlobalAccelHotkeys` serializes `register()` with `op_lock` and re-checks `stop` immediately after receiving each D-Bus signal or owner-change event.
 - Linux `AudioMux::joined()` preserves an intact non-empty first sound part even when appending a later part fails.
 - Audio-only recordings attempt to save captured sound even if the blank intermediate video file is empty or missing.
@@ -513,7 +513,7 @@ taken out, except those marked with a star: they test a part that the old code d
 
 | Wrong state | How it is reached | Evidence | Status |
 | --- | --- | --- | --- |
-| macOS hotkeys stay registered and leaked listener thread steals presses | `Drop` was Windows-only; listener thread had no stop flag | `hotkeys/native.rs:107-111, 238-255, 277-287` | Fixed: added macOS `Drop` and `stop` flag |
+| macOS hotkeys stay registered and leaked listener thread steals presses | `Drop` was Windows-only; listener thread had no stop flag | `hotkeys/native.rs:107-111, 238-255, 277-287` | Fixed: a macOS `Drop`, and one listener thread for all managers |
 | KDE `KGlobalAccelHotkeys` threads handle signals or re-register after `Drop` | Threads checked `stop` only before blocking, never after receiving | `hotkeys/kglobalaccel.rs:176-186, 407-446` | Fixed: re-checks `stop` immediately after each received message |
 | KDE `register()` race between `rebind()` and owner-change thread | `allActionsForComponent` and reading `bindings` were unsynchronized | `hotkeys/kglobalaccel.rs:212-298, 438-441` | Fixed with `op_lock` and `reregister_current()` |
 

@@ -7,7 +7,7 @@
 #
 # If you are reading this file be aware that the original Cargo.toml
 # will likely look very different (and much more reasonable).
-# See Cargo.toml.orig for the original contents.
+# Captare changed this manifest and leaves Cargo.toml.orig out: see ../README.md.
 
 [package]
 edition = "2024"
@@ -40,21 +40,6 @@ wgpu-surfaces = ["gpui/wgpu-surfaces"]
 [lib]
 name = "gpui_ce_wgpu"
 path = "src/gpui_wgpu.rs"
-
-[[example]]
-name = "custom_gpu"
-path = "examples/custom_gpu.rs"
-required-features = ["custom-gpu"]
-
-[[test]]
-name = "headless_primitives"
-path = "tests/headless_primitives.rs"
-
-[[bench]]
-name = "renderer"
-path = "benches/renderer.rs"
-harness = false
-required-features = ["test-support"]
 
 [dependencies.anyhow]
 version = "1.0.86"
@@ -118,17 +103,6 @@ version = "29.0.3"
 version = "=0.1.0-beta.1"
 features = ["validation"]
 default-features = false
-
-[dev-dependencies.bytemuck]
-version = "1"
-features = ["derive"]
-
-[dev-dependencies.criterion]
-version = "0.8.2"
-features = ["html_reports"]
-
-[dev-dependencies.env_logger]
-version = "0.11"
 
 [dev-dependencies.naga]
 version = "29.0.4"

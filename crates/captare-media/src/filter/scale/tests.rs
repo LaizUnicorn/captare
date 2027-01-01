@@ -127,7 +127,7 @@ fn check(
 #[test]
 fn filter_banks_are_sane() {
     for (s, d) in [(1920, 320), (320, 1920), (97, 54), (1080, 1080), (100, 99)] {
-        for f in [Filter::Bicubic, Filter::Lanczos, Filter::Bilinear, Filter::Point] {
+        for f in [Filter::Bicubic, Filter::Lanczos, Filter::Point] {
             let inc = (((s as i64) << 16) + (d as i64 >> 1)) / d as i64;
             let b = init::init_filter(inc, s, d, 4, 1 << 14, f, 128, 128).unwrap();
             for i in 0..d as usize {
@@ -147,7 +147,6 @@ fn sizes_follow_vf_scale() {
     assert_eq!(scaled_size(1000, 333, 320, -2), (320, 106));
     assert_eq!(scaled_size(1000, 333, 320, -1), (320, 107));
     assert_eq!(scaled_size(1920, 1080, -2, 720), (1280, 720));
-    assert_eq!(even_size(173, 97), (172, 96));
 }
 
 #[test]
@@ -167,7 +166,6 @@ fn filter_bgra_scaled() {
     let s = source(&ff, "testsrc2", PixelFormat::Bgra, 1920, 1080);
     check(&ff, &s, 320, 180, PixelFormat::Bgra, Filter::Bicubic, ScaleOptions::default(), Some("scale=320:-2:flags=bicubic"), 0);
     check(&ff, &s, 1280, 720, PixelFormat::Bgra, Filter::Lanczos, ScaleOptions::default(), Some("scale=1280:-2:flags=lanczos"), 0);
-    check(&ff, &s, 640, 360, PixelFormat::Bgra, Filter::Bilinear, ScaleOptions::default(), Some("scale=640:360:flags=bilinear"), 0);
     check(&ff, &s, 333, 187, PixelFormat::Bgra, Filter::Point, ScaleOptions::default(), Some("scale=333:187:flags=neighbor"), 0);
     check(&ff, &s, 1280, 720, PixelFormat::Yuv420p, Filter::Lanczos, ScaleOptions::default(), Some("scale=1280:-2:flags=lanczos"), 0);
     check(&ff, &s, 320, 180, PixelFormat::Yuv420p, Filter::Bicubic, ScaleOptions::default(), Some("scale=320:-2:flags=bicubic"), 0);

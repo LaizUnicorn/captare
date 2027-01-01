@@ -17,7 +17,7 @@ const USAGE: &str = "captare-media - Captare's media helper
 Usage:
   captare-media pictures --from SECS --size WxH --fps F INPUT   BGRA pictures to stdout
   captare-media picture --at SECS --width W INPUT               one RGBA picture to stdout (8-byte size header)
-  captare-media still --max-pixels N INPUT                      an AVIF/HEIF/JPEG XL/JPEG 2000 picture as BGRA to stdout (8-byte size header)
+  captare-media still --max-pixels N INPUT                      an AVIF/HEIF/JPEG XL picture as BGRA to stdout (8-byte size header)
   captare-media probe INPUT                                     key=value lines: duration, width, height, fps, codec, audio
   captare-media sound --from SECS INPUT                         48 kHz stereo s16le to stdout
                        Linux: --play 1 plays it on the default output instead
@@ -27,8 +27,8 @@ Usage:
                                                                 stops on q or the end of stdin
                        Linux: --source x11 [--display D] --rect X,Y,W,H, or --source pipewire
                        --pipewire-fd N --pipewire-node N --frame WxH [--rect X,Y,W,H]; encoders
-                       x264|x265|vp9; [--sound-system RAW] [--sound-mic RAW] [--sound-off 1]: f32le 48 kHz stereo;
-                       [--sound-system-device NAME] [--sound-system-volume 0-4], the same for --sound-mic-;
+                       x264|x265|vp9; [--sound-system RAW] [--sound-mic RAW]: f32le 48 kHz stereo; [--sound-system-device NAME]
+                       [--sound-system-volume 0-4] [--sound-system-off 1], the same for --sound-mic-;
                        --source blank records the sound with black pictures
   captare-media animate --format gif|apng|webp --fps F [--scale 1-4] [--scale-filter sharp|smooth] --output OUTPUT INPUT
                                                                 a lossless recording to an animation
@@ -110,9 +110,11 @@ fn gone(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::BrokenPipe))
 }
 
-/// Stop when Captare sends `q` (as it did to ffmpeg) or closes standard input; `s` and `m`
-/// switch the `sound` on and off.
-fn on_keys(stop: &'static AtomicBool, sound: Option<&'static AtomicBool>) {
+/// Stop when Captare sends `q` (as it did to ffmpeg) or closes standard input; a digit
+/// switches the `sound` sources (system, microphone): bit 0 and bit 1 say which are on.
+/// `s` and `m` switch both on and off: an app still running after a package update sends
+/// them to the newer helper.
+fn on_keys(stop: &'static AtomicBool, sound: Option<&'static [AtomicBool; 2]>) {
     std::thread::spawn(move || {
         use std::io::Read;
         let mut b = [0u8; 1];
@@ -120,8 +122,14 @@ fn on_keys(stop: &'static AtomicBool, sound: Option<&'static AtomicBool>) {
         loop {
             match input.read(&mut b) {
                 Ok(1) if b[0] != b'q' => {
-                    if let (Some(sound), b's' | b'm') = (sound, b[0]) {
-                        sound.store(b[0] == b's', std::sync::atomic::Ordering::SeqCst);
+                    let bits = match b[0] {
+                        b'0'..=b'3' => b[0] - b'0',
+                        b's' => 3,
+                        b'm' => 0,
+                        _ => continue,
+                    };
+                    for (i, on) in sound.into_iter().flatten().enumerate() {
+                        on.store(bits & (1 << i) != 0, std::sync::atomic::Ordering::SeqCst);
                     }
                 }
                 _ => break,
@@ -217,16 +225,12 @@ fn record(args: &Args) -> Result<()> {
         let mut o = std::io::stdout();
         let _ = writeln!(o, "recording {now}").and_then(|()| o.flush());
     };
-    match captare_media::capture::record(&source, args.get("cursor") != Some("0"), fps, out, &STOP, &mut started) {
-        Ok(n) => {
-            eprintln!("captare-media: {n} pictures recorded");
-            Ok(())
-        }
-        Err(e) => {
-            // Nothing half-made is left behind.
-            let _ = std::fs::remove_file(&output);
-            Err(e)
-        }
+    let (n, failed) = captare_media::capture::record(&source, args.get("cursor") != Some("0"), out, &STOP, &mut started)?;
+    // Told also before an error: after a pause, Captare makes this part's sound this long.
+    eprintln!("captare-media: {n} pictures recorded");
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(()),
     }
 }
 
@@ -235,8 +239,10 @@ fn record(args: &Args) -> Result<()> {
     let cli = captare_media::linux::capture::Cli::parse(&|n| args.get(n).map(str::to_string))?;
     let output = args.input.clone().context("no output file")?;
     static STOP: AtomicBool = AtomicBool::new(false);
-    static SOUND: AtomicBool = AtomicBool::new(true);
-    SOUND.store(!cli.sound_off, std::sync::atomic::Ordering::SeqCst);
+    static SOUND: [AtomicBool; 2] = [AtomicBool::new(true), AtomicBool::new(true)];
+    for s in &cli.sound {
+        SOUND[s.sound as usize].store(!s.off, std::sync::atomic::Ordering::SeqCst);
+    }
     on_keys(&STOP, Some(&SOUND));
     let n = captare_media::linux::capture::record(&cli, &output, &STOP, &SOUND)?;
     eprintln!("captare-media: {n} pictures recorded");

@@ -415,53 +415,6 @@ impl Uploader for Paste2 {
     }
 }
 
-// ------------------------------------------------------------------------------ Slexy
-
-pub struct Slexy;
-
-impl Uploader for Slexy {
-    fn id(&self) -> String {
-        "slexy".into()
-    }
-    fn name(&self) -> String {
-        "Slexy (legacy)".into()
-    }
-    fn kinds(&self) -> Vec<DataKind> {
-        vec![DataKind::Text]
-    }
-    fn category(&self) -> Category {
-        Category::Paste
-    }
-    fn fields(&self) -> Vec<SettingField> {
-        vec![
-            SettingField::new("author", "Author", Text),
-            SettingField::new("language", "Language", Text).default("text"),
-            SettingField::new("expire", "Expire (seconds, 0 = never)", Number).default("0"),
-            SettingField::new("private", "Private", Bool).default("false"),
-        ]
-    }
-    fn upload(&self, ctx: &UploadContext, data: &UploadData) -> Result<UploadResult> {
-        let text = text_of(data)?;
-        let resp = ctx.send(Request::post(format!("{}/index.php/submit", ctx.api("https://slexy.org"))).form(&[
-            ("raw_paste", text.as_str()),
-            ("author", &ctx.opt("author")),
-            ("comment", ""),
-            ("desc", ""),
-            ("expire", &ctx.opt_or("expire", "0")),
-            ("language", &ctx.opt_or("language", "text")),
-            ("linenumbers", "1"),
-            ("permissions", if ctx.opt_bool("private", false) { "1" } else { "0" }),
-            ("submit", "Submit Paste"),
-            ("tabbing", "true"),
-            ("tabtype", "real"),
-        ]))?;
-        if !resp.is_success() || !resp.url.contains("/view/") {
-            bail!("Slexy did not create a paste (HTTP {}) - the service may be discontinued", resp.status);
-        }
-        Ok(UploadResult::with_url("Slexy", resp.url.clone(), ""))
-    }
-}
-
 // ------------------------------------------------------------------------------ Paste.ee
 
 pub struct PasteEe;

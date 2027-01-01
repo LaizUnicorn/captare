@@ -57,6 +57,10 @@ const BLOCKED: &str = "the webcam is blocked in Captare's settings";
 
 /// The cameras there are now.
 pub fn list() -> Result<Vec<Camera>> {
+    // Before the helper is looked for, and again below once nothing can change it.
+    if blocked() {
+        bail!(BLOCKED);
+    }
     let mut c = Command::new(media()?);
     c.arg("cameras").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     no_window(&mut c);
@@ -118,6 +122,9 @@ pub struct Webcam {
 impl Webcam {
     /// Open the camera `id` (empty: the first one) for pictures about `width` wide.
     pub fn open(id: &str, width: u32) -> Result<Webcam> {
+        if blocked() {
+            bail!(BLOCKED);
+        }
         let mut c = Command::new(media()?);
         c.args(["camera", "--width", &width.to_string()]);
         if !id.is_empty() {

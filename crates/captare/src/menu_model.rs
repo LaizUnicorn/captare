@@ -10,6 +10,7 @@ use gpui::{App, AppContext as _};
 
 use crate::command::{Command, Page, Setting};
 use crate::ui::task_settings::TaskPage;
+use crate::ui::tools_more::window_tools_work;
 use crate::i18n::tr;
 use crate::state::AppState;
 use crate::ui::entry_menu::{self, Key};
@@ -223,7 +224,7 @@ pub fn capture(cx: &App) -> Vec<Entry> {
     let mut delays: Vec<Entry> =
         [0u32, 1, 2, 3, 4, 5, 10].into_iter().map(|d| Item::new(format!("{d} s"), "timer").set(Setting::Delay(d)).checked((delay - d as f32).abs() < 0.01).into()).collect();
     delays.push(Entry::Separator);
-    delays.push(Item::new(tr("Just Once"), "last").set(Setting::DelayOnce).checked(c.capture.delay_once).into());
+    delays.push(Item::new(tr("Just Once"), "history").set(Setting::DelayOnce).checked(c.capture.delay_once).into());
 
     let mut items = vec![
         run(tr("Fullscreen"), A::Capture(C::Fullscreen), cx),
@@ -257,9 +258,12 @@ pub fn capture(cx: &App) -> Vec<Entry> {
         run(tr("Auto Capture…"), A::AutoCapture, cx),
         run(tr("Text Capture (OCR)…"), A::Ocr, cx),
         Entry::Separator,
-        Item::new(tr("Show Cursor"), "cursor").set(Setting::ShowCursor).checked(c.capture.show_cursor).into(),
         Item::new(trf!("Screenshot Delay: {delay} s", delay), "timer").sub(delays).into(),
     ]);
+    // A screenshot on a Mac never has the pointer in it.
+    if !cfg!(target_os = "macos") {
+        items.insert(items.len() - 1, Item::new(tr("Show Cursor"), "cursor").set(Setting::ShowCursor).checked(c.capture.show_cursor).into());
+    }
     items
 }
 
@@ -306,7 +310,7 @@ pub struct ToolGroup {
 
 pub fn tool_groups() -> [ToolGroup; 5] {
     use HotkeyAction as A;
-    [
+    let groups = [
         ToolGroup {
             name: tr("Screen & Color"),
             icon: "color",
@@ -382,7 +386,12 @@ pub fn tool_groups() -> [ToolGroup; 5] {
                 (tr("Remote Storage Browser…"), A::RemoteStorageBrowser),
             ],
         },
-    ]
+    ];
+    let window_tools = window_tools_work();
+    groups.map(|mut g| {
+        g.tools.retain(|(_, a)| a.offered(window_tools));
+        g
+    })
 }
 
 /// A group's tools as menu entries.
@@ -562,7 +571,7 @@ pub fn tray(cx: &App) -> Vec<Entry> {
     }
     let recent = recent(cx);
     if !recent.is_empty() {
-        v.push(sub(tr("Recent Items"), "last", recent));
+        v.push(sub(tr("Recent Items"), "history", recent));
     }
     v.push(Entry::Separator);
     if cfg!(windows) && !elevated() {
@@ -599,11 +608,17 @@ fn elevated() -> bool {
     false
 }
 
-/// The actions of a row of buttons as they are now: while a recording runs, the ones that
-/// start one stop it.
+/// The saved actions of a row of buttons that work here; the others stay saved.
+pub fn offered_here(actions: &[HotkeyAction]) -> Vec<HotkeyAction> {
+    let window_tools = window_tools_work();
+    actions.iter().filter(|a| a.offered(window_tools)).cloned().collect()
+}
+
+/// The actions of a row of buttons as they are now: those that work here, and while a
+/// recording runs, the ones that start one stop it.
 pub fn buttons(actions: &[HotkeyAction], cx: &App) -> Vec<HotkeyAction> {
     let recording = crate::ui::recording::is_recording(cx);
-    actions.iter().map(|a| if recording && starts_recording(a) { HotkeyAction::StopRecording } else { a.clone() }).collect()
+    offered_here(actions).into_iter().map(|a| if recording && starts_recording(&a) { HotkeyAction::StopRecording } else { a }).collect()
 }
 
 fn starts_recording(a: &HotkeyAction) -> bool {
@@ -624,7 +639,6 @@ fn starts_recording(a: &HotkeyAction) -> bool {
 }
 
 /// The tray menu's buttons as entries, for menus the desktop draws (they have no buttons).
-#[cfg_attr(windows, allow(dead_code))]
 pub fn button_entries(cx: &App) -> Vec<Entry> {
     let mut v: Vec<Entry> = buttons(&AppState::config(cx).general.tray_buttons, cx).into_iter().map(|a| run(crate::i18n::action_label(&a), a, cx)).collect();
     if !v.is_empty() {
@@ -801,7 +815,7 @@ mod tests {
     #[test]
     fn every_icon_exists() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/ui");
-        let mut icons = vec!["grid", "timer", "last", "shield", "cloud", "archive", "keyboard", "open", "copy"];
+        let mut icons = vec!["grid", "timer", "history", "shield", "cloud", "archive", "keyboard", "open", "copy"];
         icons.extend(AfterCaptureTask::all().iter().map(|t| after_capture_icon(*t)));
         icons.extend(AfterUploadTask::all().iter().map(|t| after_upload_icon(*t)));
         icons.extend(tool_groups().iter().map(|g| g.icon));
@@ -816,8 +830,13 @@ mod tests {
     #[test]
     fn every_tool_is_offered() {
         let offered: Vec<HotkeyAction> = tool_groups().into_iter().flat_map(|g| g.tools.into_iter().map(|(_, a)| a)).collect();
-        for a in HotkeyAction::all().iter().filter(|a| crate::ui::main_window::is_tool(a)) {
+        for a in HotkeyAction::all().iter().filter(|a| crate::ui::main_window::is_tool(a) && a.offered(window_tools_work())) {
             assert!(offered.contains(a), "{} is missing from Tools", a.id());
+        }
+        // The window tools are there only where they work, in Tools and in saved rows of buttons.
+        for a in [HotkeyAction::BorderlessWindow, HotkeyAction::MouseHighlighter] {
+            assert_eq!(offered.contains(&a), window_tools_work(), "{}", a.id());
+            assert_eq!(offered_here(std::slice::from_ref(&a)).contains(&a), window_tools_work(), "{}", a.id());
         }
     }
 

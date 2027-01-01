@@ -10,7 +10,7 @@ without bounds or, in the C and C++ libraries, an access outside of their memory
 | `hevc` `av1` `vpx` | libde265 with Captare's patch, threads and AVX2 code; dav1d; libvpx. With AddressSanitizer, also in the C and C++ code |
 | `demux` `streams` | The MP4, MOV, Matroska and WebM readers; the MPEG stream, AVI, FLV, Ogg and bare sound readers |
 | `pictures` `sound` | A whole file as the player reads it: the container, then the decoder |
-| `mpeg12` `mpeg4` `aac` `ac3` `flac` `vorbis` `jpeg2000` | One decoder each |
+| `mpeg12` `mpeg4` `aac` `ac3` `flac` `vorbis` | One decoder each |
 | `heif` | The color boxes of HEIC and AVIF pictures |
 | `sxcu` `syntax` `json_path` `xml_path` `xml_listing` | Custom uploaders, their syntax, and server replies |
 
@@ -43,8 +43,8 @@ A bug that could be used to attack someone is reported privately, see
 
 ## Samples
 
-The inputs in `seeds` are made from test patterns, tones and made-up uploaders; `jpeg2000` and
-`heif` start from the samples of their own tests. The targets for one decoder take packets, which
+The inputs in `seeds` are made from test patterns, tones and made-up uploaders; `heif` starts
+from the samples of its own tests. The targets for one decoder take packets, which
 an example writes from a file:
 
 ```sh

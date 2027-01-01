@@ -57,20 +57,13 @@ unsafe extern "C" {
         err: *mut c_char,
         errlen: c_int,
     ) -> c_int;
-    fn cvpx_enc_next(c: *mut RawEnc, data: *mut *const u8, size: *mut usize, pts: *mut i64, key: *mut c_int, invisible: *mut c_int) -> c_int;
+    fn cvpx_enc_next(c: *mut RawEnc, data: *mut *const u8, size: *mut usize, pts: *mut i64, key: *mut c_int) -> c_int;
     fn cvpx_enc_close(c: *mut RawEnc);
     fn cvpx_enc_colour(c: *mut RawEnc, cs: c_int, range: c_int, warn: *mut c_char, warnlen: c_int);
     fn cvpx_dec_open(vp8: c_int, threads: c_int, err: *mut c_char, errlen: c_int) -> *mut RawDec;
     fn cvpx_dec_decode(c: *mut RawDec, data: *const u8, size: usize, err: *mut c_char, errlen: c_int) -> c_int;
     fn cvpx_dec_next(c: *mut RawDec, p: *mut Raw) -> c_int;
     fn cvpx_dec_close(c: *mut RawDec);
-    fn cvpx_version() -> *const c_char;
-}
-
-/// libvpx's version string, e.g. "v1.17.0".
-pub fn version() -> String {
-    // SAFETY: libvpx returns a static NUL-terminated string.
-    unsafe { CStr::from_ptr(cvpx_version()) }.to_string_lossy().into_owned()
 }
 
 /// libvpxenc.c / libvpxdec.c: FFMIN(av_cpu_count(), MAX_VPX_THREADS).
@@ -121,25 +114,12 @@ pub struct Packet {
     pub keyframe: bool,
 }
 
-/// What a WebM/MP4 muxer needs for the vpcC / CodecPrivate record (the level it works out
-/// from the size and frame rate, as FFmpeg's vpcc.c does).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CodecInfo {
-    pub profile: u8,
-    pub bit_depth: u8,
-    /// vpcC chroma_subsampling: 1 = 4:2:0 collocated with luma (FFmpeg's choice when the chroma
-    /// location is not "left").
-    pub chroma_subsampling: u8,
-    pub full_range: bool,
-}
-
 pub struct Encoder {
     raw: *mut RawEnc,
     width: u32,
     height: u32,
     /// The duration of a picture given with duration 0.
     default_duration: u64,
-    full_range: bool,
 }
 
 // SAFETY: the libvpx context is used from one thread at a time (&mut self).
@@ -199,12 +179,7 @@ impl Encoder {
         } else {
             1
         };
-        Ok(Encoder { raw, width: s.width, height: s.height, default_duration, full_range: false })
-    }
-
-    /// For the muxer's vpcC / CodecPrivate.
-    pub fn codec_info(&self) -> CodecInfo {
-        CodecInfo { profile: 0, bit_depth: 8, chroma_subsampling: 1, full_range: self.full_range }
+        Ok(Encoder { raw, width: s.width, height: s.height, default_duration })
     }
 
     /// The colour the pictures carry, as libvpxenc.c passes the encoder's `colorspace` and
@@ -235,7 +210,6 @@ impl Encoder {
         if !w.is_empty() {
             log::warn!("{w}");
         }
-        self.full_range = range;
         Ok(())
     }
 
@@ -281,9 +255,9 @@ impl Encoder {
         }
         let mut out = Vec::new();
         loop {
-            let (mut data, mut size, mut opts, mut key, mut invisible) = (std::ptr::null(), 0usize, 0i64, 0, 0);
+            let (mut data, mut size, mut opts, mut key) = (std::ptr::null(), 0usize, 0i64, 0);
             // SAFETY: valid handle and out pointers.
-            if unsafe { cvpx_enc_next(self.raw, &mut data, &mut size, &mut opts, &mut key, &mut invisible) } == 0 {
+            if unsafe { cvpx_enc_next(self.raw, &mut data, &mut size, &mut opts, &mut key) } == 0 {
                 break;
             }
             // SAFETY: libvpx gave `size` bytes valid until the next encoder call.

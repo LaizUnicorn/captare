@@ -1,12 +1,12 @@
 //! Whole-image editor operations (ShareX image editor's "Image" menu:
-//! crop, auto crop, resize image, resize canvas, rotate 90/180/custom, flip).
+//! crop, auto crop, resize image, resize canvas, rotate 90/180, flip).
 //!
 //! Every function takes the source image by reference and returns a new image; none of
 //! them panic on empty images or extreme parameters.
 
 use image::{imageops, Rgba as Px, RgbaImage};
 
-use crate::{clamp_size, Anchor, Rgba};
+use crate::{clamp_size, Rgba};
 use captare_core::Rect;
 
 /// Resampling filter for [`resize_image`].
@@ -127,25 +127,6 @@ pub fn resize_canvas_margins(img: &RgbaImage, top: i32, right: i32, bottom: i32,
     out
 }
 
-/// Set the canvas to `width`×`height`, placing the image at `anchor`.
-pub fn resize_canvas(img: &RgbaImage, width: u32, height: u32, anchor: Anchor, fill: Rgba) -> RgbaImage {
-    let (nw, nh) = clamp_size(width.max(1) as u64, height.max(1) as u64);
-    let (dw, dh) = (nw as i64 - img.width() as i64, nh as i64 - img.height() as i64);
-    let x = match anchor {
-        Anchor::TopLeft | Anchor::Left | Anchor::BottomLeft => 0,
-        Anchor::Top | Anchor::Center | Anchor::Bottom => dw / 2,
-        _ => dw,
-    };
-    let y = match anchor {
-        Anchor::TopLeft | Anchor::Top | Anchor::TopRight => 0,
-        Anchor::Left | Anchor::Center | Anchor::Right => dh / 2,
-        _ => dh,
-    };
-    let mut out = RgbaImage::from_pixel(nw, nh, Px(fill.0));
-    imageops::overlay(&mut out, img, x, y);
-    out
-}
-
 /// Crop to `r` (clamped to the image).
 pub fn crop(img: &RgbaImage, r: Rect) -> RgbaImage {
     crate::tools::crop(img, r)
@@ -169,15 +150,6 @@ pub fn rotate_90_ccw(img: &RgbaImage) -> RgbaImage {
 
 pub fn rotate_180(img: &RgbaImage) -> RgbaImage {
     imageops::rotate180(img)
-}
-
-/// Rotate by any angle (degrees, clockwise). `auto_resize` grows the canvas so nothing
-/// is clipped; otherwise the canvas size is kept and corners are clipped.
-pub fn rotate(img: &RgbaImage, degrees: f32, auto_resize: bool) -> RgbaImage {
-    if img.width() == 0 || img.height() == 0 {
-        return img.clone();
-    }
-    crate::effects::apply_one(img.clone(), &crate::ImageEffect::Rotate { degrees, upsize: auto_resize, clip: true })
 }
 
 pub fn flip_horizontal(img: &RgbaImage) -> RgbaImage {
@@ -338,10 +310,6 @@ mod tests {
     #[test]
     fn canvas_ops() {
         let i = img(10, 10);
-        let c = resize_canvas(&i, 20, 30, Anchor::BottomRight, Rgba::WHITE);
-        assert_eq!(c.dimensions(), (20, 30));
-        assert_eq!(c.get_pixel(0, 0).0, [255, 255, 255, 255]);
-        assert_eq!(c.get_pixel(19, 29), i.get_pixel(9, 9));
         let m = resize_canvas_margins(&i, 1, 2, 3, 4, Rgba::TRANSPARENT);
         assert_eq!(m.dimensions(), (16, 14));
         assert_eq!(resize_canvas_margins(&i, -20, 0, 0, 0, Rgba::BLACK).dimensions(), (10, 10));
@@ -355,8 +323,6 @@ mod tests {
         assert_eq!(rotate_90_cw(&i).dimensions(), (10, 30));
         assert_eq!(rotate_90_ccw(&i).dimensions(), (10, 30));
         assert_eq!(rotate_180(&i).get_pixel(0, 0), i.get_pixel(29, 9));
-        assert!(rotate(&i, 30.0, true).width() > 30);
-        assert_eq!(rotate(&i, 30.0, false).dimensions(), (30, 10));
         assert_eq!(flip_horizontal(&i).get_pixel(0, 0), i.get_pixel(29, 0));
         assert_eq!(flip_vertical(&i).get_pixel(0, 0), i.get_pixel(0, 9));
         let c = cut_out(&i, true, 10, 20);
