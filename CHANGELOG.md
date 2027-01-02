@@ -3,6 +3,13 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.51 - 2027-01-02
+
+### Fixed
+
+- Image Effects now has its own sliders icon instead of sharing the Favorites star, with consistent SVG proportions
+- Task Settings and Destination Settings now have distinct sidebar icons, and external icon themes no longer map Image Effects to a star
+
 ## 0.1.50 - 2027-01-01
 
 ### Fixed
