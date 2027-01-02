@@ -650,7 +650,14 @@ impl Http {
                 .read_to_vec()
                 .map_err(|e| {
                     log::warn!("#{}: HTTP {status}, reading the answer failed after {} ms: {}", call.id, call.start.elapsed().as_millis(), describe_error(&e));
-                    anyhow!("reading response failed: {}", sanitize_error(&e.to_string()))
+                    let message = format!("reading response failed: {}", sanitize_error(&e.to_string()));
+                    if sent_body {
+                        // The server may already have stored the body even though its answer
+                        // was lost. Retrying or trying a fallback could store a duplicate.
+                        crate::UnusableAnswer::new(format!("{message}; the upload may have been stored"), "").into()
+                    } else {
+                        anyhow!(message)
+                    }
                 })?;
             log_answer(call, url.host_str().unwrap_or_default(), status, &headers, &bytes);
             let (body, binary) = match String::from_utf8(bytes) {
@@ -840,7 +847,15 @@ impl Http {
             } else {
                 let via = self.proxy_for(url).map(|p| format!(", through the {p}")).unwrap_or_default();
                 log::warn!("#{}: {} failed after {ms} ms, {sent} of {len} bytes sent{via}: {}", call.id, url.host_str().unwrap_or_default(), describe_error(&e));
-                anyhow!("request to {} failed: {}", redact_url(url.as_str()), sanitize_error(&e.to_string()))
+                let message = format!("request to {} failed: {}", redact_url(url.as_str()), sanitize_error(&e.to_string()));
+                if !download && sent > 0 {
+                    // Bytes were handed to the transport, so the server may have received
+                    // the complete upload even though no answer arrived. Do not retry or
+                    // fall back: either could create a second server-side copy.
+                    crate::UnusableAnswer::new(format!("{message}; the upload may have been stored"), "").into()
+                } else {
+                    anyhow!(message)
+                }
             }
         })
     }
@@ -1299,6 +1314,31 @@ mod tests {
         assert_eq!(json_shape("https://x"), None);
         let h = useful_headers([("WWW-Authenticate", "Digest nonce=N"), ("Set-Cookie", "c"), ("Retry-After", "5")].into_iter());
         assert_eq!(h, ", www-authenticate: Digest, retry-after: 5");
+    }
+
+    #[test]
+    fn lost_upload_answers_stop_retries_and_fallbacks() {
+        let http = Http::with_timeout(&crate::mock::insecure_settings(), Duration::from_secs(2)).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mon = Monitor { progress: &|_, _| {}, cancel: &cancel };
+
+        // The server reads the complete body and hangs up without an answer.
+        let lost = raw_server(|mut s| {
+            let mut body = [0; 5];
+            s.read_exact(&mut body).unwrap();
+        });
+        let e = http.send(Request::post(lost).body(Body::Bytes(b"hello".to_vec())), &mon).unwrap_err();
+        assert!(crate::is_unusable_answer(&e) && crate::stops_fallbacks(&e) && !crate::is_retryable(&e), "{e:#}");
+
+        // The answer starts, but its body is cut off after the upload was accepted.
+        let truncated = raw_server(|mut s| {
+            use std::io::Write;
+            let mut body = [0; 5];
+            s.read_exact(&mut body).unwrap();
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort").unwrap();
+        });
+        let e = http.send(Request::post(truncated).body(Body::Bytes(b"hello".to_vec())), &mon).unwrap_err();
+        assert!(crate::is_unusable_answer(&e) && crate::stops_fallbacks(&e) && !crate::is_retryable(&e), "{e:#}");
     }
 
     #[test]

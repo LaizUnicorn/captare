@@ -604,14 +604,16 @@ impl History {
     }
 
     pub fn delete(&self, id: i64) -> Result<()> {
-        let file: Option<String> = self.conn.query_row("SELECT COALESCE(file_path, found_path) FROM history WHERE id=?1", params![id], |r| r.get(0)).optional()?.flatten();
+        let tx = self.conn.unchecked_transaction()?;
+        let file: Option<String> = tx.query_row("SELECT COALESCE(file_path, found_path) FROM history WHERE id=?1", params![id], |r| r.get(0)).optional()?.flatten();
         if let Some(f) = file {
-            self.leave_out(Path::new(&f))?;
+            Self::leave_out_on(&tx, Path::new(&f))?;
         }
-        self.conn.execute("DELETE FROM file_hashes WHERE path=(SELECT file_path FROM history WHERE id=?1)", params![id])?;
-        self.conn.execute("DELETE FROM history WHERE id=?1", params![id])?;
-        self.conn.execute("UPDATE archive_files SET history_id=NULL WHERE history_id=?1", params![id])?;
-        self.conn.execute("UPDATE backup_files SET history_id=NULL WHERE history_id=?1", params![id])?;
+        tx.execute("DELETE FROM file_hashes WHERE path=(SELECT file_path FROM history WHERE id=?1)", params![id])?;
+        tx.execute("DELETE FROM history WHERE id=?1", params![id])?;
+        tx.execute("UPDATE archive_files SET history_id=NULL WHERE history_id=?1", params![id])?;
+        tx.execute("UPDATE backup_files SET history_id=NULL WHERE history_id=?1", params![id])?;
+        tx.commit()?;
         log::debug!("entry {id} deleted");
         Ok(())
     }
@@ -1320,6 +1322,31 @@ mod tests {
         h.update_urls(&e).unwrap();
         let back = h.get(e.id).unwrap().unwrap();
         assert_eq!((back.file_path, back.url.as_deref()), (Some(PathBuf::from("/shots/bug.png")), Some("https://x.example/a")));
+    }
+
+    #[test]
+    fn delete_rolls_back_every_related_row_on_error() {
+        let h = History::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        std::fs::write(&path, b"AAAA").unwrap();
+        let mut e = HistoryEntry::new(EntryKind::Image, "a.png");
+        e.file_path = Some(path.clone());
+        let id = h.add(&e).unwrap();
+        let rec = crate::integrity::Record { hash: "sha3-256:ab".into(), size: 4, modified: 9, verified: 0, corrupt: false };
+        h.record_hash(&path, &rec).unwrap();
+        h.conn
+            .execute("INSERT INTO archive_files (archive, member, kind, size, modified, history_id) VALUES ('a.7z', 'a.png', 'image', 4, 0, ?1)", params![id])
+            .unwrap();
+        h.conn
+            .execute_batch("CREATE TRIGGER fail_archive_detach BEFORE UPDATE ON archive_files BEGIN SELECT RAISE(ABORT, 'forced detach failure'); END;")
+            .unwrap();
+        let e = h.delete(id).unwrap_err();
+        assert!(format!("{e:#}").contains("forced detach failure"), "{e:#}");
+        assert!(h.get(id).unwrap().is_some(), "the history row must survive a rolled-back delete");
+        assert!(h.hash_record(&path).unwrap().is_some(), "the hash must survive too");
+        let markers: i64 = h.conn.query_row("SELECT COUNT(*) FROM left_out", [], |r| r.get(0)).unwrap();
+        assert_eq!(markers, 0, "the leave-out marker must roll back as well");
     }
 
     #[test]

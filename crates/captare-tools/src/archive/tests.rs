@@ -91,7 +91,7 @@ fn roundtrip(format: ArchiveFormat, lock: Lock, unlock: Unlock) -> (Archived, Lo
     // A second copy goes beside it, not over it.
     assert!(extract_all(&out.path, &unlock, &scratch, &dest).unwrap().0.ends_with("2020-01 (2)"));
     // Originals go only now, and the emptied folder (desktop.ini aside) with them.
-    assert_eq!(remove_originals(g), Removed { files: 2, kept: 0, failed: 0 });
+    assert_eq!(remove_originals(g, &out.hashes), Removed { files: 2, kept: 0, failed: 0 });
     assert!(!dir.path().join("2020-01").exists());
     (out, lock_kind, dir)
 }
@@ -131,6 +131,44 @@ fn a_cut_off_archive_is_an_error() {
         fs::File::options().write(true).open(&a.path).unwrap().set_len(a.size / 2).unwrap();
         assert!(list(&a.path, &Unlock::default(), &dir.path().join("s")).is_err(), "{format:?} read as if it were whole");
     }
+}
+
+#[test]
+fn archive_member_and_decompressed_size_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let g = plan(&[dir.path().to_path_buf()], 90).into_iter().find(|g| g.stem == "2020-01").unwrap();
+    let a = make(&g, &Options { format: ArchiveFormat::Zip, level: ArchiveLevel::Fast, lock: Lock::None }, &AtomicBool::new(false)).unwrap();
+    let scratch = dir.path().join("limited-scratch");
+    let e = each_file_with_limits(&a.path, &Unlock::default(), &scratch, Limits { members: 1, bytes: u64::MAX }, &mut |_, _| Ok(true)).unwrap_err();
+    assert!(format!("{e:#}").contains("too many files"), "{e:#}");
+    let e = each_file_with_limits(
+        &a.path,
+        &Unlock::default(),
+        &scratch,
+        Limits { members: 10, bytes: 4 },
+        &mut |_, data| {
+            std::io::copy(data, &mut std::io::sink())?;
+            Ok(true)
+        },
+    )
+    .unwrap_err();
+    assert!(format!("{e:#}").contains("size limit"), "{e:#}");
+}
+
+#[test]
+fn encrypted_scratch_copy_has_a_size_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    file(&dir.path().join("2020-01/a.png"), b"AAAA", 400 * DAY);
+    let g = plan(&[dir.path().to_path_buf()], 90).remove(0);
+    let pair = keys::KeyPair::generate(KeyKind::Classic);
+    let key_file = dir.path().join("key.txt");
+    fs::write(&key_file, pair.identity_file_text()).unwrap();
+    let lock = Lock::Keys { keys: vec![pair.public.clone()], preferred: KeyKind::Classic, key_file: None };
+    let a = make(&g, &Options { format: ArchiveFormat::Zip, level: ArchiveLevel::Fast, lock }, &AtomicBool::new(false)).unwrap();
+    let unlock = Unlock { password: None, key_file: Some(key_file) };
+    let e = plain_archive(&a.path, &unlock, &dir.path().join("scratch"), Limits { members: 10, bytes: 4 }).unwrap_err();
+    assert!(format!("{e:#}").contains("size limit"), "{e:#}");
 }
 
 #[test]
@@ -209,8 +247,22 @@ fn changed_files_are_kept_and_names_never_clash() {
     assert!(a2.path.to_string_lossy().ends_with("2020-01 (2).zip"));
     // a.png changes after packing: it stays, and so does its folder.
     file(&g.members[0].path, b"edited since", Duration::from_secs(1));
-    assert_eq!(remove_originals(&g), Removed { files: 1, kept: 1, failed: 0 });
+    assert_eq!(remove_originals(&g, &a1.hashes), Removed { files: 1, kept: 1, failed: 0 });
     assert!(g.members[0].path.exists());
+}
+
+#[test]
+fn same_size_same_age_replacement_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    file(&dir.path().join("2020-01/a.png"), b"AAAA", 400 * DAY);
+    let g = plan(&[dir.path().to_path_buf()], 90).remove(0);
+    let a = make(&g, &Options { format: ArchiveFormat::Zip, level: ArchiveLevel::Fast, lock: Lock::None }, &AtomicBool::new(false)).unwrap();
+    let path = g.members[0].path.clone();
+    let modified = g.members[0].modified;
+    fs::write(&path, b"BBBB").unwrap();
+    fs::File::options().write(true).open(&path).unwrap().set_modified(modified).unwrap();
+    assert_eq!(remove_originals(&g, &a.hashes), Removed { files: 0, kept: 1, failed: 0 });
+    assert_eq!(fs::read(path).unwrap(), b"BBBB", "different content must never be deleted");
 }
 
 #[test]
@@ -235,7 +287,8 @@ fn private_keys_are_never_packed() {
     assert!(groups.iter().flat_map(|g| &g.members).all(|m| !m.name.contains("key")));
     // The folder's captures are still packed; the key stays, and its folder with it.
     let g = groups.iter().find(|g| g.stem == "2020-01").unwrap();
-    assert_eq!(remove_originals(g).files, 2);
+    let a = make(g, &Options { format: ArchiveFormat::Zip, level: ArchiveLevel::Fast, lock: Lock::None }, &AtomicBool::new(false)).unwrap();
+    assert_eq!(remove_originals(g, &a.hashes).files, 2);
     assert!(dir.path().join("2020-01/captare-archive-key.txt").exists());
 }
 

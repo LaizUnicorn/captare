@@ -224,8 +224,6 @@ pub(crate) fn store_directly(server: &str) {
 /// place is untouched.
 pub(crate) struct PartFile {
     tmp: PathBuf,
-    /// Its name, free again once the file is gone.
-    _name: Unfinished,
     dest: PathBuf,
     f: Option<File>,
     pub(crate) written: u64,
@@ -240,11 +238,14 @@ fn here(what: String) -> impl FnOnce(io::Error) -> anyhow::Error {
 
 impl PartFile {
     pub(crate) fn create(dest: &Path, max: u64) -> Result<PartFile> {
-        let name = dest.file_name().ok_or_else(|| anyhow!("invalid destination path"))?.to_string_lossy().into_owned();
-        let place = dest.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        let unfinished = Unfinished::name(&place, &name);
-        let mut part = PartFile { tmp: dest.with_file_name(&unfinished.name), _name: unfinished, dest: dest.to_path_buf(), f: None, written: 0, max };
-        part.f = Some(captare_core::fsutil::create_private_file(&part.tmp).map_err(here(format!("cannot create {}", part.tmp.display())))?);
+        if dest.file_name().is_none() {
+            bail!("invalid destination path");
+        }
+        // A UUID name is not predictable or shared with another Captare process. Creation
+        // is create-new-only: a stale file is never removed or truncated underneath us.
+        let tmp = dest.with_file_name(format!(".captare-{}.part", uuid::Uuid::new_v4().simple()));
+        let mut part = PartFile { tmp, dest: dest.to_path_buf(), f: None, written: 0, max };
+        part.f = Some(captare_core::fsutil::create_new_private_file(&part.tmp).map_err(here(format!("cannot create {}", part.tmp.display())))?);
         Ok(part)
     }
 
@@ -294,23 +295,17 @@ impl PartFile {
     /// Move it to its place, or beside it (`name (1).png`) when that is taken.
     pub(crate) fn commit_unique(mut self) -> Result<PathBuf> {
         self.finish()?;
-        // An empty file holds the name, and has the permissions a new file gets here.
-        let (dest, holder) = captare_core::fsutil::create_unique(&self.dest)?;
-        let moved = holder
-            .metadata()
-            .and_then(|m| if cfg!(unix) { std::fs::set_permissions(&self.tmp, m.permissions()) } else { Ok(()) })
-            .and_then(|()| {
-                drop(holder);
-                captare_core::fsutil::move_into_place(&self.tmp, &dest)
-            });
-        if let Err(e) = moved {
-            // Only the empty holder, never something else that came to be there.
-            if std::fs::metadata(&dest).is_ok_and(|m| m.len() == 0) {
-                let _ = std::fs::remove_file(&dest);
-            }
-            return Err(here(format!("cannot write {}", dest.display()))(e));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.tmp, std::fs::Permissions::from_mode(0o644))
+                .map_err(here(format!("cannot write {}", self.tmp.display())))?;
         }
-        Ok(dest)
+        // The no-replace move keeps the name reserved until the rename/hard link itself.
+        // There is no interval in which another process can take the name and have its
+        // non-empty file replaced (or have its empty placeholder removed by our cleanup).
+        captare_core::fsutil::move_into_place_unique(&self.tmp, &self.dest)
+            .map_err(here(format!("cannot write {}", self.dest.display())))
     }
 }
 
@@ -385,6 +380,8 @@ mod tests {
         let count = || std::fs::read_dir(dir.path()).unwrap().count();
         let mut a = PartFile::create(&dest, 100).unwrap();
         let mut b = PartFile::create(&dest, 100).unwrap();
+        assert_ne!(a.tmp, b.tmp, "temporary names must not be shared between processes or transfers");
+        assert!(a.tmp.file_name().is_some_and(|n| n.to_string_lossy().starts_with(".captare-")));
         a.write(b"AAAA").unwrap();
         b.write(b"BB").unwrap();
         assert!(a.complete(5).is_err() && a.complete(3).is_err() && a.complete(4).is_ok() && a.complete(0).is_ok());

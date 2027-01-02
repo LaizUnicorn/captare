@@ -705,9 +705,24 @@ pub(crate) fn ask_delete_file(file: PathBuf, cx: &mut App) {
             return;
         }
         let f = file.clone();
-        let ids = cx.background_spawn(async move { hist.lock().ok().and_then(|h| h.ids_for_file(&f).ok()).unwrap_or_default() }).await;
+        let ids = cx
+            .background_spawn(async move {
+                let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+                h.ids_for_file(&f).map_err(|e| anyhow::anyhow!(e))
+            })
+            .await;
+        let ids = match ids {
+            Ok(ids) if !ids.is_empty() => ids,
+            Ok(_) => vec![0],
+            Err(e) => {
+                cx.update(|cx| {
+                    crate::pipeline::error(tr("Cannot delete file"), &e, cx);
+                    page_notice(Page::History, trf!("Cannot delete the file: {error}", error = format!("{e:#}")), true, cx);
+                });
+                return;
+            }
+        };
         // Without an entry only the file goes (no entry has the number 0).
-        let ids = if ids.is_empty() { vec![0] } else { ids };
         cx.update(|cx| delete_entries(ids.into_iter().enumerate().map(|(i, id)| (id, (i == 0).then(|| file.clone()))).collect(), cx));
     })
     .detach();
@@ -723,13 +738,15 @@ fn delete_entries(entries: Vec<(i64, Option<PathBuf>)>, cx: &mut App) {
         let failed: Vec<String> = cx
             .background_spawn(async move {
                 let delete = |id: i64, file: Option<PathBuf>| {
+                    // Do not delete the file if its history record cannot be locked or
+                    // updated: that would leave a stale entry without reporting failure.
+                    let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
                     if let Some(p) = &file {
                         crate::deleting::delete(p, to_trash)?;
                     }
-                    if let Ok(h) = hist.lock() {
-                        h.delete(id)?;
-                        log::debug!("history: entry {id} removed, {}", file.as_ref().map_or("its file stays".into(), |p| format!("{} deleted", p.display())));
-                    }
+                    h.delete(id)?;
+                    log::debug!("history: entry {id} removed, {}", file.as_ref().map_or("its file stays".into(), |p| format!("{} deleted", p.display())));
+                    drop(h);
                     crate::pipeline::remove_thumbnail(id);
                     anyhow::Ok(())
                 };

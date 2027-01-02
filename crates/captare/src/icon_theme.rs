@@ -6,7 +6,7 @@
 //! falls back to the built-in icon.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
 /// `"captare"` (built-in), `"system"`, or an icon theme directory name.
@@ -28,6 +28,9 @@ pub fn set(theme: &str) {
     }
     if let Ok(mut r) = RESOLVED.write() {
         *r = None;
+    }
+    if let Ok(mut c) = CACHE.lock() {
+        *c = None;
     }
 }
 
@@ -122,8 +125,16 @@ fn icon_roots() -> Vec<PathBuf> {
     roots
 }
 
+fn valid_theme_name(name: &str) -> bool {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") {
+        return false;
+    }
+    let mut parts = Path::new(name).components();
+    matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none()
+}
+
 fn theme_dir(name: &str) -> Option<PathBuf> {
-    if name.is_empty() || name.contains('/') || name.contains("..") {
+    if !valid_theme_name(name) {
         return None;
     }
     icon_roots().into_iter().map(|r| r.join(name)).find(|d| d.join("index.theme").is_file())
@@ -196,7 +207,7 @@ pub fn names(name: &str) -> &'static [&'static str] {
         "palette" => &["color-management", "preferences-desktop-color"],
         "ruler" => &["measure", "kruler"],
         "image" | "sticker" => &["image-x-generic", "insert-image"],
-        "effects" => &["draw-brush", "format-fill-color", "games-highscores"],
+        "effects" => &["draw-brush", "format-fill-color", "image-adjust"],
         "folder" => &["folder", "document-open-folder"],
         "settings" => &["configure", "settings-configure"],
         "keyboard" => &["input-keyboard", "preferences-desktop-keyboard"],
@@ -315,4 +326,36 @@ pub fn resolve(theme: &str, name: &str) -> Option<PathBuf> {
         return found;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_theme_clears_both_caches() {
+        CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(("old".into(), "effects".into()), None);
+        *RESOLVED.write().unwrap() = Some(Some("old".into()));
+        set(BUILTIN);
+        assert!(CACHE.lock().unwrap().is_none());
+        assert!(RESOLVED.read().unwrap().is_none());
+    }
+
+    #[test]
+    fn theme_names_cannot_escape_icon_roots() {
+        for good in ["breeze", "My Theme", "hicolor"] {
+            assert!(valid_theme_name(good), "{good}");
+        }
+        for bad in ["", ".", "..", "../theme", "a/b", "a\\b", "C:\\Temp\\theme", "C:theme", "\\\\server\\share\\theme", "/tmp/theme"] {
+            assert!(!valid_theme_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn effects_fallback_is_not_a_favorite_or_score_icon() {
+        let effects = names("effects");
+        assert!(effects.contains(&"image-adjust"));
+        assert!(!effects.contains(&"games-highscores"));
+        assert!(!effects.contains(&"starred") && !effects.contains(&"emblem-favorite"));
+    }
 }

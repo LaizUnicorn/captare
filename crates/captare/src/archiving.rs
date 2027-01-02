@@ -256,8 +256,9 @@ enum Before {
 }
 
 /// Look for a group's files in the archives made for it before, and compare them.
-fn archived_already(g: &Group, known: &ArchivedBefore, opener: &Opener) -> Vec<Before> {
+fn archived_already(g: &Group, known: &ArchivedBefore, opener: &Opener) -> (Vec<Before>, HashMap<usize, archive::Hashed>) {
     let mut archives: BTreeMap<&Path, Vec<usize>> = BTreeMap::new();
+    let mut verified = HashMap::new();
     for (i, m) in g.members.iter().enumerate() {
         let date = chrono::DateTime::<chrono::Local>::from(m.modified).timestamp_millis();
         for f in known.get(&(m.name.clone(), m.size, date)).into_iter().flatten() {
@@ -272,8 +273,13 @@ fn archived_already(g: &Group, known: &ArchivedBefore, opener: &Opener) -> Vec<B
         // One file can be recorded for several History entries.
         files.dedup();
         let members: Vec<_> = files.iter().map(|&i| &g.members[i]).collect();
-        match archive::holds(path, &members, &opener.unlock, &opener.scratch) {
-            Ok(held) => files.iter().zip(held).filter(|(_, h)| *h).for_each(|(&i, _)| out[i] = Before::Yes),
+        match archive::holds_with_hashes(path, &members, &opener.unlock, &opener.scratch) {
+            Ok(held) => files.iter().zip(held).for_each(|(&i, h)| {
+                if let Some(h) = h {
+                    out[i] = Before::Yes;
+                    verified.insert(i, h);
+                }
+            }),
             Err(e) if archive::locked_out(&e).is_some() => {
                 log::warn!("{} files stay beside {}, which can't be opened to check them: {e:#}", files.len(), path.display());
                 files.iter().for_each(|&i| {
@@ -285,18 +291,23 @@ fn archived_already(g: &Group, known: &ArchivedBefore, opener: &Opener) -> Vec<B
             Err(e) => log::warn!("{} can't be read; its files that are still here are packed again: {e:#}", path.display()),
         }
     }
-    out
+    (out, verified)
 }
 
 /// Archive one group on this computer. Files an earlier run archived but couldn't delete
 /// are only deleted, not packed again.
 #[allow(clippy::too_many_arguments)]
 fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, opener: &Opener, want_pq: bool, history: &Mutex<History>, integrity: &captare_core::integrity::Integrity, s: &mut Summary) {
-    let before = archived_already(&g, known, opener);
-    let (mut again, mut new) = (Vec::new(), Vec::new());
-    for (m, b) in std::mem::take(&mut g.members).into_iter().zip(before) {
+    let (before, verified) = archived_already(&g, known, opener);
+    let (mut again, mut again_hashes, mut new) = (Vec::new(), Vec::new(), Vec::new());
+    for ((i, m), b) in std::mem::take(&mut g.members).into_iter().enumerate().zip(before) {
         match b {
-            Before::Yes => again.push(m),
+            Before::Yes => {
+                again.push(m);
+                if let Some(h) = verified.get(&i) {
+                    again_hashes.push(h.clone());
+                }
+            }
             Before::No => new.push(m),
             Before::Locked => s.not_deleted += 1,
         }
@@ -308,7 +319,7 @@ fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, opener: &
     };
     if !again.is_empty() {
         log::info!("{}: {} files are in an archive already; only deleting them", g.stem, again.len());
-        count(s, archive::remove_originals(&Group { members: again, ..g.clone() }));
+        count(s, archive::remove_originals(&Group { members: again, ..g.clone() }, &again_hashes));
     }
     if new.is_empty() {
         return;
@@ -364,7 +375,7 @@ fn archive_group(mut g: Group, opts: &Options, known: &ArchivedBefore, opener: &
     HAS_ARCHIVES.store(true, Ordering::Relaxed);
     // Its hash, while it's fresh in the disk cache: tells later whether it's still whole.
     crate::integrity::record_file(history, integrity, &made.path);
-    count(s, archive::remove_originals(&g));
+    count(s, archive::remove_originals(&g, &made.hashes));
     s.archives += 1;
     s.bytes_in += g.bytes();
     s.bytes_out += made.size;

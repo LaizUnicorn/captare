@@ -29,6 +29,7 @@ use captare_core::config::{ArchiveFormat, ArchiveLevel};
 use chrono::{Datelike, Local, TimeZone};
 
 pub use age::secrecy::{ExposeSecret, SecretString};
+pub use formats::Hashed;
 pub use keys::KeyKind;
 
 /// Call `f` with the name and contents of each file in an unlocked archive; `false` stops.
@@ -288,6 +289,9 @@ pub struct Options {
 pub struct Archived {
     pub path: PathBuf,
     pub size: u64,
+    /// Content fingerprints verified while making the archive. They are also used to
+    /// prove that an original has not been replaced before it is deleted.
+    pub hashes: Vec<Hashed>,
     /// The kind of key it was locked to, if any.
     pub key_kind: Option<KeyKind>,
 }
@@ -380,20 +384,21 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
     log::info!("archiving {} files ({} bytes) into {}, {:?} level, {lock}", group.members.len(), group.bytes(), final_path.display(), opts.level);
     let tmp = with_suffix(&final_path, ".partial");
     let mut cleanup = Cleanup(vec![tmp.clone()]);
+    let hashed;
 
     if !wrap {
         let pw = match &opts.lock {
             Lock::Password(p) => Some(p.expose_secret()),
             _ => None,
         };
-        let hashed = formats::write(fmt, opts.level, pw, &group.members, &tmp, cancel)?;
+        hashed = formats::write(fmt, opts.level, pw, &group.members, &tmp, cancel)?;
         log::debug!("{} files packed ({} ms); reading the archive back", hashed.len(), start.elapsed().as_millis());
         formats::verify(&hashed, |f| formats::read_file(fmt, &tmp, pw, f)).context("the archive didn't read back correctly")?;
         log::debug!("every file in the archive matches its original ({} ms)", start.elapsed().as_millis());
     } else {
         let inner = with_suffix(&final_path, INNER);
         cleanup.0.push(inner.clone());
-        let hashed = formats::write(fmt, opts.level, None, &group.members, &inner, cancel)?;
+        hashed = formats::write(fmt, opts.level, None, &group.members, &inner, cancel)?;
         log::debug!("{} files packed ({} ms); reading the archive back", hashed.len(), start.elapsed().as_millis());
         formats::verify(&hashed, |f| formats::read_file(fmt, &inner, None, f)).context("the archive didn't read back correctly")?;
         log::debug!("every file in the archive matches its original ({} ms); encrypting it", start.elapsed().as_millis());
@@ -438,7 +443,7 @@ pub fn make(group: &Group, opts: &Options, cancel: &AtomicBool) -> Result<Archiv
     let size = fs::metadata(&final_path)?.len();
     drop(cleanup);
     log::info!("made and checked {}: {size} bytes ({} ms)", final_path.display(), start.elapsed().as_millis());
-    Ok(Archived { path: final_path, size, key_kind: recipients.map(|(k, _)| k) })
+    Ok(Archived { path: final_path, size, hashes: hashed, key_kind: recipients.map(|(k, _)| k) })
 }
 
 /// Copy `src` to `dst` as it is, or encrypted on its own with age when locked (password:
@@ -497,7 +502,9 @@ pub fn decrypt_file(path: &Path, unlock: &Unlock, dest_dir: &Path) -> Result<Pat
     let (out, file) = captare_core::fsutil::create_unique(&dest_dir.join(plain))?;
     let mut cleanup = Cleanup(vec![out.clone()]);
     let mut w = BufWriter::new(file);
-    io::copy(&mut r, &mut w)?;
+    let mut remaining = DEFAULT_LIMITS.bytes;
+    let mut bounded = BoundedReader { inner: &mut *r, remaining: &mut remaining };
+    io::copy(&mut bounded, &mut w)?;
     w.flush()?;
     cleanup.0.clear();
     log::debug!("decrypted {} to {}", path.display(), out.display());
@@ -559,24 +566,47 @@ fn is_name_end(rest: &str) -> bool {
 
 /// Which of `members` are in `archive`, byte for byte. An error when it can't be read.
 pub fn holds(archive: &Path, members: &[&Member], unlock: &Unlock, scratch: &Path) -> Result<Vec<bool>> {
+    Ok(holds_with_hashes(archive, members, unlock, scratch)?.into_iter().map(|h| h.is_some()).collect())
+}
+
+/// As [`holds`], but also returns the verified content fingerprint for each match. The
+/// fingerprint is what makes a later original-deletion decision safe even if size and
+/// modification time are unchanged.
+pub fn holds_with_hashes(archive: &Path, members: &[&Member], unlock: &Unlock, scratch: &Path) -> Result<Vec<Option<Hashed>>> {
     let index: HashMap<&str, usize> = members.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
-    let mut held = vec![false; members.len()];
+    let mut held = vec![None; members.len()];
     each_file(archive, unlock, scratch, &mut |name, data| {
         if let Some(&i) = index.get(name) {
             let packed = formats::hash_all(data)?;
-            held[i] = File::open(&members[i].path).and_then(|mut f| formats::hash_all(&mut f)).is_ok_and(|original| original == packed);
+            let original = File::open(&members[i].path).and_then(|mut f| formats::hash_all(&mut f));
+            if original.is_ok_and(|original| original == packed) {
+                held[i] = Some(Hashed { name: members[i].name.clone(), len: packed.0, hash: packed.1 });
+            }
         }
         Ok(true)
     })?;
     Ok(held)
 }
 
-/// Remove a group's originals once its archive is verified: only files still the same
-/// size and age as when packed, and the period folder when nothing else is left in it.
-pub fn remove_originals(group: &Group) -> Removed {
+/// Remove a group's originals once its archive is verified. `hashes` are the fingerprints
+/// verified while making or reading that archive. A file is deleted only when its current
+/// size, age, length and BLAKE3 content still match; a same-size replacement with a restored
+/// timestamp is kept. The period folder is removed when nothing else is left in it.
+pub fn remove_originals(group: &Group, hashes: &[Hashed]) -> Removed {
+    let mut expected: HashMap<&str, Option<Hashed>> = HashMap::new();
+    for h in hashes {
+        // Duplicate names are ambiguous: never delete based on one of them.
+        expected.entry(h.name.as_str()).and_modify(|old| *old = None).or_insert_with(|| Some(h.clone()));
+    }
     let mut r = Removed::default();
     for m in &group.members {
-        let same = fs::symlink_metadata(&m.path).is_ok_and(|meta| meta.is_file() && meta.len() == m.size && meta.modified().ok() == Some(m.modified));
+        let fingerprint = expected.get(m.name.as_str()).and_then(|h| h.as_ref());
+        let same_meta = fs::symlink_metadata(&m.path).is_ok_and(|meta| meta.is_file() && meta.len() == m.size && meta.modified().ok() == Some(m.modified));
+        let same = same_meta && fingerprint.is_some_and(|h| {
+            File::open(&m.path)
+                .and_then(|mut f| formats::hash_all(&mut f))
+                .is_ok_and(|(len, hash)| len == m.size && len == h.len && hash == h.hash)
+        });
         if !same {
             log::warn!("{} changed or went away since it was archived; not deleting it", m.path.display());
             r.kept += 1;
@@ -673,10 +703,52 @@ fn decrypt_reader(archive: &Path, unlock: &Unlock) -> Result<Box<dyn Read>> {
     Ok(Box::new(r))
 }
 
+/// Resource limits for reading an untrusted archive. The byte limit applies to the
+/// decompressed data a callback actually consumes, across all members in one pass.
+#[derive(Clone, Copy)]
+struct Limits {
+    members: usize,
+    bytes: u64,
+}
+
+const DEFAULT_LIMITS: Limits = Limits { members: 100_000, bytes: 64 * 1024 * 1024 * 1024 };
+
+fn size_limit_error() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "archive exceeds the decompressed size limit")
+}
+
+/// A reader that charges every byte consumed to one shared remaining budget. When the
+/// budget is exhausted it probes once more, so an exactly-at-limit member is allowed but
+/// one additional byte is an error.
+struct BoundedReader<'r, 'a> {
+    inner: &'r mut dyn Read,
+    remaining: &'a mut u64,
+}
+
+impl Read for BoundedReader<'_, '_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if *self.remaining == 0 {
+            let mut probe = [0u8; 1];
+            return match self.inner.read(&mut probe) {
+                Ok(0) => Ok(0),
+                Ok(_) => Err(size_limit_error()),
+                Err(e) => Err(e),
+            };
+        }
+        let max = if *self.remaining < buf.len() as u64 { *self.remaining as usize } else { buf.len() };
+        let n = self.inner.read(&mut buf[..max])?;
+        *self.remaining -= n as u64;
+        Ok(n)
+    }
+}
+
 /// The archive's format and the plain (decrypted) archive file to read: `archive`
 /// itself, or for an age-wrapped 7z/zip a decrypted copy kept in `scratch` (a private
 /// folder the caller cleans up).
-fn plain_archive(archive: &Path, unlock: &Unlock, scratch: &Path) -> Result<(ArchiveFormat, Option<PathBuf>)> {
+fn plain_archive(archive: &Path, unlock: &Unlock, scratch: &Path, limits: Limits) -> Result<(ArchiveFormat, Option<PathBuf>)> {
     let name = archive.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let fmt = ArchiveFormat::from_file_name(&name).ok_or_else(|| anyhow!("not an archive"))?;
     if !name.to_ascii_lowercase().ends_with(".age") {
@@ -698,7 +770,9 @@ fn plain_archive(archive: &Path, unlock: &Unlock, scratch: &Path) -> Result<(Arc
         let part = with_suffix(&copy, ".partial");
         let cleanup = Cleanup(vec![part.clone()]);
         let mut w = BufWriter::new(captare_core::fsutil::create_private_file(&part)?);
-        io::copy(&mut r, &mut w)?;
+        let mut remaining = limits.bytes;
+        let mut bounded = BoundedReader { inner: &mut *r, remaining: &mut remaining };
+        io::copy(&mut bounded, &mut w)?;
         w.flush()?;
         drop(w);
         fs::rename(&part, &copy)?;
@@ -707,13 +781,33 @@ fn plain_archive(archive: &Path, unlock: &Unlock, scratch: &Path) -> Result<(Arc
     Ok((fmt, Some(copy)))
 }
 
-fn each_file(archive: &Path, unlock: &Unlock, scratch: &Path, f: &mut dyn FnMut(&str, &mut dyn Read) -> Result<bool>) -> Result<()> {
-    let (fmt, plain) = plain_archive(archive, unlock, scratch)?;
+fn each_file_with_limits(
+    archive: &Path,
+    unlock: &Unlock,
+    scratch: &Path,
+    limits: Limits,
+    f: &mut dyn FnMut(&str, &mut dyn Read) -> Result<bool>,
+) -> Result<()> {
+    let (fmt, plain) = plain_archive(archive, unlock, scratch, limits)?;
     let pw = unlock.password.as_ref().map(|p| p.expose_secret().to_string());
+    let mut count = 0usize;
+    let mut remaining = limits.bytes;
+    let mut bounded = |name: &str, data: &mut dyn Read| -> Result<bool> {
+        count += 1;
+        if count > limits.members {
+            bail!("archive has too many files (limit {})", limits.members);
+        }
+        let mut reader = BoundedReader { inner: data, remaining: &mut remaining };
+        f(name, &mut reader)
+    };
     match plain {
-        Some(p) => formats::read_file(fmt, &p, pw.as_deref(), f),
-        None => formats::read_stream(fmt, decrypt_reader(archive, unlock)?, f),
+        Some(p) => formats::read_file(fmt, &p, pw.as_deref(), &mut bounded),
+        None => formats::read_stream(fmt, decrypt_reader(archive, unlock)?, &mut bounded),
     }
+}
+
+fn each_file(archive: &Path, unlock: &Unlock, scratch: &Path, f: &mut dyn FnMut(&str, &mut dyn Read) -> Result<bool>) -> Result<()> {
+    each_file_with_limits(archive, unlock, scratch, DEFAULT_LIMITS, f)
 }
 
 /// Names and sizes of the files in an archive.

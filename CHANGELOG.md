@@ -3,6 +3,20 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.52 - 2027-01-02
+
+### Fixed
+
+- Local uploads no longer overwrite another process's file when choosing a unique name, and
+  a lost upload response is not retried or sent to a fallback and stored twice
+- Secret redaction preserves the error kind that controls retries and fallback destinations
+- Archived originals are deleted only when their content still matches the verified archive;
+  same-size replacements with unchanged timestamps are kept, and archive listing/extraction
+  has member and decompressed-size limits
+- History deletion is atomic and reports database/lock failures instead of leaving stale entries
+- Icon theme changes clear cached lookups, Windows theme paths cannot escape icon folders,
+  and external Image Effects icons no longer fall back to a scores icon
+
 ## 0.1.51 - 2027-01-02
 
 ### Fixed

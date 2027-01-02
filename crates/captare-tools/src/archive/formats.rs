@@ -15,7 +15,7 @@ use super::Member;
 
 /// Name, length and hash of a file as it went into an archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Hashed {
+pub struct Hashed {
     pub name: String,
     pub len: u64,
     pub hash: blake3::Hash,

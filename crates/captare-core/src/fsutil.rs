@@ -1,7 +1,7 @@
 //! Filesystem helpers that are careful about permissions, atomicity and path safety.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -158,6 +158,13 @@ pub fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
+    create_new_private_file(path)
+}
+
+/// Create a new private file without removing or following anything already at `path`.
+/// Callers that need a fresh temporary name use a UUID and this operation, so another
+/// process cannot make us delete or truncate its file.
+pub fn create_new_private_file(path: &Path) -> std::io::Result<fs::File> {
     secure_open(OpenOptions::new().write(true).create_new(true), 0o600).open(path)
 }
 
@@ -175,15 +182,90 @@ pub fn to_disk(f: &fs::File) -> std::io::Result<()> {
     }
 }
 
+fn sync_parent(path: &Path) {
+    #[cfg(unix)]
+    if let Some(d) = path.parent().and_then(|d| fs::File::open(d).ok()) {
+        let _ = d.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 /// Rename a finished file to its place (replacing what is there), and the renaming onto the
 /// disk too.
 pub fn move_into_place(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::rename(from, to)?;
-    #[cfg(unix)]
-    if let Some(d) = to.parent().and_then(|d| fs::File::open(d).ok()) {
-        let _ = d.sync_all();
-    }
+    sync_parent(to);
     Ok(())
+}
+
+/// Move `from` to `to` without replacing an existing directory entry. On Unix a hard link
+/// is the atomic no-replace operation; on Windows `MoveFileExW` without the replace flag
+/// provides the same guarantee.
+#[cfg(unix)]
+fn move_into_place_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    // The destination is complete already. A leftover temporary name is harmless and is
+    // cleaned up by the owner's `Drop`; failing the commit after a successful link could
+    // make a caller upload a second copy.
+    if let Err(e) = fs::remove_file(from) {
+        log::warn!("cannot remove the unfinished file {}: {e}", from.display());
+    }
+    sync_parent(to);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn move_into_place_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+
+    let from_wide: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to_wide: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: both paths are NUL-terminated and live through the call. Flags zero means
+    // that an existing destination is an error rather than something to replace.
+    if let Err(e) = unsafe { MoveFileExW(PCWSTR(from_wide.as_ptr()), PCWSTR(to_wide.as_ptr()), MOVE_FILE_FLAGS(0)) } {
+        if fs::symlink_metadata(to).is_ok() {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", to.display())));
+        }
+        return Err(io::Error::other(e));
+    }
+    sync_parent(to);
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn move_into_place_no_replace(_from: &Path, _to: &Path) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "atomic no-replace moves are unsupported on this platform"))
+}
+
+fn unique_candidate(path: &Path, i: u32) -> PathBuf {
+    if i == 0 {
+        return path.to_path_buf();
+    }
+    let stem = path.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
+    let ext = path.extension().map(|s| s.to_string_lossy());
+    let mut name = format!("{stem} ({i})");
+    if let Some(ext) = ext {
+        name.push('.');
+        name.push_str(&ext);
+    }
+    path.parent().unwrap_or(Path::new(".")).join(name)
+}
+
+/// Move a finished file to the first free name at or beside `path`, without ever replacing
+/// a file another process may have created in the meantime.
+pub fn move_into_place_unique(from: &Path, path: &Path) -> io::Result<PathBuf> {
+    for i in 0..10_000u32 {
+        let candidate = unique_candidate(path, i);
+        match move_into_place_no_replace(from, &candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("could not find a free file name for {}", path.display())))
 }
 
 /// Create a new file without following symlinks and without clobbering an existing file.
@@ -194,20 +276,8 @@ pub fn create_unique(path: &Path) -> Result<(PathBuf, fs::File)> {
 
 /// [`create_unique`], also passing over the names that are `taken`.
 pub fn create_unique_except(path: &Path, taken: impl Fn(&Path) -> bool) -> Result<(PathBuf, fs::File)> {
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext = path.extension().map(|s| s.to_string_lossy().into_owned());
-    let dir = path.parent().unwrap_or(Path::new("."));
     for i in 0..10_000u32 {
-        let candidate = if i == 0 {
-            path.to_path_buf()
-        } else {
-            let mut n = format!("{stem} ({i})");
-            if let Some(ext) = &ext {
-                n.push('.');
-                n.push_str(ext);
-            }
-            dir.join(n)
-        };
+        let candidate = unique_candidate(path, i);
         if taken(&candidate) {
             continue;
         }
@@ -433,6 +503,47 @@ mod tests {
         let b = write_unique(&p, b"2").unwrap();
         assert_eq!(a, p);
         assert_eq!(b, dir.path().join("a (1).png"));
+    }
+
+    #[test]
+    fn unique_move_never_replaces_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a.png");
+        let tmp = dir.path().join("finished.tmp");
+        fs::write(&dest, b"old").unwrap();
+        fs::write(&tmp, b"new").unwrap();
+        let moved = move_into_place_unique(&tmp, &dest).unwrap();
+        assert_eq!(moved, dir.path().join("a (1).png"));
+        assert_eq!(fs::read(&dest).unwrap(), b"old");
+        assert_eq!(fs::read(&moved).unwrap(), b"new");
+        assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn concurrent_unique_moves_keep_every_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a.png");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut workers = Vec::new();
+        for byte in *b"AB" {
+            let tmp = dir.path().join(format!("{byte}.tmp"));
+            fs::write(&tmp, [byte]).unwrap();
+            let barrier = barrier.clone();
+            let dest = dest.clone();
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                move_into_place_unique(&tmp, &dest).map(|path| (path, byte))
+            }));
+        }
+        let mut moved = Vec::new();
+        for worker in workers {
+            moved.push(worker.join().unwrap().unwrap());
+        }
+        assert_eq!(moved.len(), 2);
+        assert_ne!(moved[0].0, moved[1].0, "one destination must not replace the other");
+        for (path, byte) in moved {
+            assert_eq!(fs::read(path).unwrap(), [byte]);
+        }
     }
 
     #[cfg(unix)]

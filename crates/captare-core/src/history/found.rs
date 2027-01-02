@@ -97,9 +97,10 @@ impl History {
     }
 
     /// The user takes a file out of the list: it isn't found again (one that is gone can't be).
-    pub(super) fn leave_out(&self, path: &Path) -> Result<()> {
+    /// This can be called inside a caller's transaction.
+    pub(super) fn leave_out_on(conn: &rusqlite::Connection, path: &Path) -> Result<()> {
         if path.exists() {
-            self.conn.execute("INSERT OR IGNORE INTO left_out (mark) VALUES (?1)", params![mark(path)])?;
+            conn.execute("INSERT OR IGNORE INTO left_out (mark) VALUES (?1)", params![mark(path)])?;
         }
         Ok(())
     }

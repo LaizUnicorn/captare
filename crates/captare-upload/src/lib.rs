@@ -890,6 +890,15 @@ pub(crate) fn hide_secrets(e: anyhow::Error, secrets: &Secrets, id: &str) -> any
     if is_unusable_answer(&e) {
         return UnusableAnswer { message: out, response: String::new() }.into();
     }
+    if is_refused(&e) {
+        return Refused(out).into();
+    }
+    if e.is::<UploadsDisabled>() {
+        return UploadsDisabled.into();
+    }
+    if e.is::<NoUploader>() {
+        return NoUploader.into();
+    }
     if let Some(s) = e.downcast_ref::<HttpStatus>() {
         return HttpStatus { status: s.status, message: out }.into();
     }
@@ -1065,6 +1074,17 @@ mod tests {
         let m = e.to_string();
         assert!(!m.contains("tok-123456") && m.contains("[hidden]"), "{m}");
         assert!(m.contains("zzz-999999"), "only this destination's secrets are known to be in the request");
+    }
+
+    #[test]
+    fn redaction_preserves_non_retryable_error_kinds() {
+        let mut secrets = Secrets::default();
+        secrets.set("webdav.password", "pw-test");
+        let e = super::hide_secrets(Refused("bad password pw-test".into()).into(), &secrets, "webdav");
+        assert!(is_refused(&e) && !is_retryable(&e), "{e:#}");
+        assert!(!e.to_string().contains("pw-test") && e.to_string().contains("[hidden]"), "{e}");
+        let e = super::hide_secrets(UploadsDisabled.into(), &secrets, "webdav");
+        assert!(is_disabled(&e) && !is_retryable(&e) && stops_fallbacks(&e), "{e:#}");
     }
 
     #[test]
