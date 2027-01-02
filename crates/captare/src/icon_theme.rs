@@ -196,7 +196,7 @@ pub fn names(name: &str) -> &'static [&'static str] {
         "palette" => &["color-management", "preferences-desktop-color"],
         "ruler" => &["measure", "kruler"],
         "image" | "sticker" => &["image-x-generic", "insert-image"],
-        "effects" => &["draw-star", "games-highscores"],
+        "effects" => &["draw-brush", "format-fill-color", "games-highscores"],
         "folder" => &["folder", "document-open-folder"],
         "settings" => &["configure", "settings-configure"],
         "keyboard" => &["input-keyboard", "preferences-desktop-keyboard"],
