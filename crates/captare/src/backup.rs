@@ -750,7 +750,7 @@ pub fn start(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_secs(3 * 60)).await;
         loop {
-            let due = cx.update(|cx| is_due(&AppState::config(cx).backup, chrono::Local::now().timestamp()) && !is_running());
+            let due = cx.update(|cx| is_due(&AppState::config(cx).backup, chrono::Local::now().timestamp()) && !is_running() && !crate::archiving::is_running());
             if due {
                 log::debug!("a scheduled backup is due");
                 cx.update(|cx| run(false, cx));

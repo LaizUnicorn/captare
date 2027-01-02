@@ -2560,8 +2560,8 @@ pub(crate) async fn keep_found(texts: Vec<String>, task: &TaskSettings, ctx: &Na
 
 /// Save uploaded `text` as a file and give it to its History entry, unless it is sent
 /// somewhere that keeps it secret.
-async fn save_uploaded_text(text: String, mut entry: HistoryEntry, task: &TaskSettings, kind: DataKind, cx: &mut AsyncApp) -> HistoryEntry {
-    if headless::secret_text(&headless::destination_of(task, kind, "text.txt")) {
+async fn save_uploaded_text(text: String, mut entry: HistoryEntry, task: &TaskSettings, kind: DataKind, name: &str, cx: &mut AsyncApp) -> HistoryEntry {
+    if headless::secret_text(&headless::destination_of(task, kind, name)) {
         log::debug!("{}not saved as a file: it is sent as a secret", trail::current());
         return entry;
     }
@@ -2736,9 +2736,9 @@ async fn settle_batch(files: &[crate::import::Prepared], task: &TaskSettings, cx
         return Some(names);
     }
     let config = cx.update(|cx| AppState::config(cx).with_task(task));
-    if config.upload.name_files_by_pattern {
+    let bump_auto_inc = config.upload.name_files_by_pattern;
+    if bump_auto_inc {
         names = headless::names_by_pattern(&task.filename_template, &names, config.output.auto_increment);
-        cx.update(|cx| AppState::update_config(cx, |c| c.output.auto_increment += files.len() as u64));
     }
     let mut by_dest = std::collections::BTreeMap::<String, Vec<usize>>::new();
     for (i, f) in files.iter().enumerate() {
@@ -2758,6 +2758,10 @@ async fn settle_batch(files: &[crate::import::Prepared], task: &TaskSettings, cx
         for (i, n) in at.into_iter().zip(new) {
             names[i] = n;
         }
+    }
+    if bump_auto_inc {
+        let n = files.len() as u64;
+        cx.update(|cx| AppState::update_config(cx, |c| c.output.auto_increment += n));
     }
     Some(names)
 }
@@ -2826,6 +2830,7 @@ fn upload_prepared(files: Vec<crate::import::Prepared>, workflow: Option<String>
             if !record_path {
                 plan.entry.file_path = None;
             }
+            plan.entry.file_name = name.clone();
             let then = Afterwards { task: task.clone(), entry: plan.entry.clone(), temporary: f.path != f.original || !record_path };
             // `after_capture` didn't run on this branch, so don't let a default copy task
             // block `upload.clear_clipboard`.
@@ -2851,7 +2856,7 @@ pub fn upload_text(text: String, workflow: Option<String>, cx: &mut App) {
     log::info!("{t}upload of text ({} characters){}", text.chars().count(), trail::workflow(workflow.as_deref()));
     t.spawn(cx, async move |cx| {
         let (entry, data) = headless::text_upload(text.clone(), &cx.update(|cx| AppState::config(cx).upload.clone()));
-        let entry = save_uploaded_text(text, entry, &task, DataKind::Text, cx).await;
+        let entry = save_uploaded_text(text, entry, &task, DataKind::Text, data.name(), cx).await;
         let then = Afterwards { task: task.clone(), entry: entry.clone(), temporary: false };
         let mut upload_task = task.clone();
         upload_task.after_capture.clear();
@@ -3042,7 +3047,7 @@ pub fn upload_content(content: anyhow::Result<captare_capture::clipboard::Clipbo
                 } else if !trimmed.is_empty() && text_as_file {
                     // "Upload clipboard text as a file": to the file destination, as a .txt.
                     let (entry, data) = headless::text_file_upload(t.clone(), &us);
-                    let entry = save_uploaded_text(t, entry, &task, DataKind::File, cx).await;
+                    let entry = save_uploaded_text(t, entry, &task, DataKind::File, data.name(), cx).await;
                     let then = Afterwards { task: task.clone(), entry: entry.clone(), temporary: false };
                     let mut upload_task = task.clone();
                     upload_task.after_capture.clear();

@@ -219,6 +219,7 @@ fn move_into_place_no_replace(from: &Path, to: &Path) -> io::Result<()> {
 fn move_into_place_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
     use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
 
     let from_wide: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -226,7 +227,8 @@ fn move_into_place_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     // SAFETY: both paths are NUL-terminated and live through the call. Flags zero means
     // that an existing destination is an error rather than something to replace.
     if let Err(e) = unsafe { MoveFileExW(PCWSTR(from_wide.as_ptr()), PCWSTR(to_wide.as_ptr()), MOVE_FILE_FLAGS(0)) } {
-        if fs::symlink_metadata(to).is_ok() {
+        let code = e.code();
+        if code == ERROR_ALREADY_EXISTS.to_hresult() || code == ERROR_FILE_EXISTS.to_hresult() || fs::symlink_metadata(to).is_ok() {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", to.display())));
         }
         return Err(io::Error::other(e));

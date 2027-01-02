@@ -992,8 +992,6 @@ fn dispatch_inner(cmd: Command, reply: Option<crate::command::Responder>, cx: &m
                         log::info!("setting changed in the file: {change}");
                     }
                     let before = std::mem::replace(&mut AppState::get_mut(cx).config, c);
-                    let integrity = AppState::config(cx).integrity.clone();
-                    crate::integrity::settings_changed(&before.integrity, &integrity, cx);
                     apply_config(&before, cx);
                 }
                 Err(e) => pipeline::error(tr("The settings file can't be read; the current settings stay in use"), &e.into(), cx),

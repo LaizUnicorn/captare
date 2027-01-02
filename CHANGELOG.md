@@ -3,6 +3,25 @@
 What changed in each version of Captare, newest first. Captare shows this list on its
 About page and, when there is an update, in the update window.
 
+## 0.1.53 - 2027-01-02
+
+### Fixed
+
+- Uploading secret text via a custom file extension now checks the actual filename when deciding
+  not to save it to disk
+- AppImage updates re-verify the downloaded file's SHA-256 after waiting for recording/edits
+  to finish, matching the other installers
+- Cancelling the Same File Names dialog no longer increments the auto-increment counter, and
+  uploaded files record their renamed filename in History
+- Deleting a History entry no longer holds the History database lock during Recycle Bin or
+  network file deletion
+- Windows atomic no-replace moves now check `ERROR_ALREADY_EXISTS` / `ERROR_FILE_EXISTS`
+  directly instead of relying on a post-failure metadata check
+- Playback helper stderr errors are joined before falling back to the generic exit-status error
+- OAuth token parsing saturates oversized `expires_in` values instead of overflowing
+- Scheduled backups skip starting while archiving is running, and config reload no longer
+  notifies integrity settings twice
+
 ## 0.1.52 - 2027-01-02
 
 ### Fixed

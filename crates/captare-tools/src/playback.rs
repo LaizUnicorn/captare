@@ -36,6 +36,7 @@ struct HelperState {
     stopped: AtomicBool,
     cancelled: AtomicBool,
     child: Mutex<Option<Child>>,
+    stderr: Mutex<Option<std::thread::JoinHandle<()>>>,
     error: Mutex<Option<String>>,
 }
 
@@ -73,12 +74,20 @@ impl Helper {
 
     fn reap(&self, kill: bool) {
         self.0.stopped.store(true, Ordering::SeqCst);
-        if let Some(mut c) = self.0.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let status = if let Some(mut c) = self.0.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
             if kill {
                 let _ = c.kill();
             }
-            if let Ok(status) = c.wait()
-                && !kill
+            c.wait().ok()
+        } else {
+            None
+        };
+        if !kill {
+            // Let the stderr reader finish before falling back to the generic exit status.
+            if let Some(j) = self.0.stderr.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = j.join();
+            }
+            if let Some(status) = status
                 && !status.success()
                 && !self.cancelled()
             {
@@ -100,7 +109,7 @@ impl Helper {
         let out = child.stdout.take().context("no output from captare-media")?;
         if let Some(err) = child.stderr.take() {
             let helper = self.clone();
-            std::thread::spawn(move || {
+            let j = std::thread::spawn(move || {
                 let mut err = BufReader::new(err);
                 let mut text = Vec::new();
                 let _ = err.by_ref().take(4096).read_to_end(&mut text);
@@ -115,6 +124,7 @@ impl Helper {
                     log::warn!("{what}: {trimmed}");
                 }
             });
+            *self.0.stderr.lock().unwrap_or_else(|e| e.into_inner()) = Some(j);
         }
         *slot = Some(child);
         Ok(Some(out))

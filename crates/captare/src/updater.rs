@@ -819,6 +819,8 @@ fn install(kind: InstallKind, file: &Path, sha: &str) -> Result<Restart> {
     match kind {
         InstallKind::AppImage => {
             let current = programs::appimage().ok_or_else(|| anyhow!("Captare doesn't run from an AppImage"))?;
+            // Re-verify after waiting for recording/edits, matching the other installers.
+            drop(lock_and_check(file, sha)?);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

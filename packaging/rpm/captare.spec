@@ -7,7 +7,7 @@
 %global __provides_exclude_from ^%{_prefix}/lib/captare/.*$
 
 Name:           captare
-Version:        0.1.52
+Version:        0.1.53
 Release:        1%{?dist}
 Summary:        Screenshot, screen recording, annotation and upload tool
 License:        GPL-3.0-or-later
@@ -90,6 +90,9 @@ chmod 644 %{buildroot}%{_datadir}/kio/servicemenus/captare.desktop
 %{_mandir}/man1/captare*.1*
 
 %changelog
+* Sat Jan 02 2027 Captare contributors - 0.1.53-1
+- Secret text routing, AppImage SHA-256 re-check, upload naming, History delete locking, and OAuth/playback hardening
+
 * Sat Jan 02 2027 Captare contributors - 0.1.52-1
 - Upload, archive, history, and icon-theme reliability fixes
 

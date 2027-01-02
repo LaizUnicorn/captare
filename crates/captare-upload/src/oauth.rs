@@ -351,7 +351,7 @@ fn parse_tokens(resp: &Response) -> Result<Tokens> {
                 expires_in.map_or("that does not expire".to_string(), |e| format!("for {e} s")),
                 if refresh.is_some() { "with a" } else { "without a" }
             );
-            Ok(Tokens { access_token: a, refresh_token: refresh, expires_at: expires_in.map(|e| now + e).unwrap_or(0) })
+            Ok(Tokens { access_token: a, refresh_token: refresh, expires_at: expires_in.map(|e| now.saturating_add(e)).unwrap_or(0) })
         }
         _ => {
             let message = format!("token request failed (HTTP {}): {}", resp.status, error.unwrap_or_else(|| snippet(&resp.body)));
@@ -894,5 +894,20 @@ mod tests {
         let q = wait_for_redirect(&listener, &cancel, &|q| param(q, "state") == Some("GOOD")).unwrap();
         assert_eq!(param(&q, "code"), Some("C"));
         client.join().unwrap();
+    }
+
+    #[test]
+    fn parse_tokens_saturates_huge_expires_in() {
+        let r = crate::http::Response {
+            status: 200,
+            headers: vec![],
+            body: format!(r#"{{"access_token":"tok","expires_in":{}}}"#, i64::MAX),
+            binary: None,
+            url: String::new(),
+            sent_body: false,
+        };
+        let t = parse_tokens(&r).unwrap();
+        assert_eq!(t.access_token, "tok");
+        assert_eq!(t.expires_at, i64::MAX);
     }
 }

@@ -738,15 +738,17 @@ fn delete_entries(entries: Vec<(i64, Option<PathBuf>)>, cx: &mut App) {
         let failed: Vec<String> = cx
             .background_spawn(async move {
                 let delete = |id: i64, file: Option<PathBuf>| {
-                    // Do not delete the file if its history record cannot be locked or
-                    // updated: that would leave a stale entry without reporting failure.
-                    let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+                    // Fail closed before deleting the file if the history mutex is poisoned,
+                    // without holding the lock across potentially slow Recycle Bin / network deletes.
+                    drop(hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?);
                     if let Some(p) = &file {
                         crate::deleting::delete(p, to_trash)?;
                     }
-                    h.delete(id)?;
-                    log::debug!("history: entry {id} removed, {}", file.as_ref().map_or("its file stays".into(), |p| format!("{} deleted", p.display())));
-                    drop(h);
+                    if id != 0 {
+                        let h = hist.lock().map_err(|_| anyhow::anyhow!("the history database is unavailable"))?;
+                        h.delete(id)?;
+                        log::debug!("history: entry {id} removed, {}", file.as_ref().map_or("its file stays".into(), |p| format!("{} deleted", p.display())));
+                    }
                     crate::pipeline::remove_thumbnail(id);
                     anyhow::Ok(())
                 };
